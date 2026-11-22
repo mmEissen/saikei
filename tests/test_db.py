@@ -1,4 +1,7 @@
+import concurrent.futures
+import multiprocessing
 import pathlib
+import shutil
 
 import alembic.autogenerate
 import alembic.command
@@ -6,6 +9,7 @@ import alembic.runtime.migration
 import alembic.script
 import pytest
 import sqlalchemy
+import sqlalchemy.orm
 
 from aiprojman import db, models
 
@@ -134,3 +138,75 @@ class TestOpenDatabase:
 
         # Assert
         assert differences == []
+
+    def test_concurrent_opens_all_succeed(self, tmp_path: pathlib.Path) -> None:
+        # Arrange
+        path = tmp_path / "aiprojman.db"
+        context = multiprocessing.get_context("spawn")
+
+        # Act
+        with concurrent.futures.ProcessPoolExecutor(4, mp_context=context) as pool:
+            results = list(pool.map(_open_and_report, [path] * 4))
+
+        # Assert
+        assert results == ["ok"] * 4
+
+    def test_batch_migration_with_child_goals(self, tmp_path: pathlib.Path) -> None:
+        # Arrange: a copy of the shipped migrations plus a batch migration that rebuilds `goal`
+        scripts = tmp_path / "migrations"
+        shutil.copytree(
+            pathlib.Path(db.__file__).parent / "migrations",
+            scripts,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        (scripts / "versions" / "0002_rebuild_goal.py").write_text(
+            _REBUILD_GOAL_MIGRATION
+        )
+        engine = db.open_database(tmp_path / "aiprojman.db")
+        with sqlalchemy.orm.Session(engine) as session:
+            root = models.Goal(title="Root", rank=1)
+            session.add(root)
+            session.flush()
+            session.add(models.Goal(parent_id=root.id, title="Child", rank=0))
+            session.commit()
+        config = db.alembic_config(engine)
+        config.set_main_option("script_location", str(scripts))
+
+        # Act
+        alembic.command.upgrade(config, "head")
+
+        # Assert
+        assert _current_revision(engine) == "0002"
+        with engine.connect() as connection:
+            tables = sqlalchemy.inspect(connection).get_table_names()
+            foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar()
+        assert "_alembic_tmp_goal" not in tables
+        assert foreign_keys == 1
+
+
+def _open_and_report(path: pathlib.Path) -> str:
+    try:
+        db.open_database(path).dispose()
+    except Exception as error:  # noqa: BLE001 -- reported back to the test as text
+        return repr(error)
+    return "ok"
+
+
+_REBUILD_GOAL_MIGRATION = """
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0002"
+down_revision = "0001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    with op.batch_alter_table("goal", recreate="always") as batch:
+        batch.alter_column("title", existing_type=sa.String(), type_=sa.Text())
+
+
+def downgrade() -> None:
+    pass
+"""
