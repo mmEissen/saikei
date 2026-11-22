@@ -52,6 +52,7 @@ class TestVersion:
         # Assert
         assert actual == aiprojman.__version__
 
+
 # tests/test_cli.py
 class TestVersion:
     def test_happy_path(self) -> None:
