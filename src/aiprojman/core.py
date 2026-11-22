@@ -1,5 +1,6 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
+import os
 import pathlib
 
 import sqlalchemy
@@ -51,13 +52,31 @@ def init_project(
         raise ProjectExistsError(folder)
     database.parent.mkdir(exist_ok=True)
     (database.parent / ".gitignore").write_text("*\n")
-    engine = db.open_database(database)
+    # Build the database under a temporary name and move it into place only when complete:
+    # a failed or interrupted init leaves no half-made project behind, and os.link refuses
+    # to overwrite, so parallel inits cannot both succeed.
+    building = database.with_name(f"{database.name}.init-{os.getpid()}")
     try:
-        with sqlalchemy.orm.Session(engine) as session:
-            session.add(models.Goal(title=title, description=description, rank=0))
-            session.commit()
+        engine = db.open_database(building)
+        try:
+            with sqlalchemy.orm.Session(engine) as session:
+                session.add(models.Goal(title=title, description=description, rank=0))
+                session.commit()
+            with engine.connect() as connection:
+                # Fold the WAL into the main file so the file alone holds everything.
+                connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
+        finally:
+            engine.dispose()
+        try:
+            os.link(building, database)
+        except FileExistsError as error:
+            raise ProjectExistsError(folder) from error
     finally:
-        engine.dispose()
+        for leftover in (
+            building,
+            *(building.with_name(building.name + s) for s in ("-wal", "-shm")),
+        ):
+            leftover.unlink(missing_ok=True)
     return database
 
 
