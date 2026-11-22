@@ -202,3 +202,59 @@ class TestInit:
 
         # Assert
         assert not [r for r in caplog.records if r.name.startswith("alembic")]
+
+
+class TestBranch:
+    def test_happy_path(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "1", "Child", "--goal", "Do it"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == "2\n"
+
+    def test_refuses_missing_parent(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "99", "X"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+
+    def test_rejects_empty_title(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "1", ""])
+
+        # Assert
+        assert result.exit_code == 2
+        assert "must not be empty" in result.output
+
+    def test_rejects_non_numeric_parent(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "abc", "X"])
+
+        # Assert
+        assert result.exit_code == 2
+
+    def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "1", "X"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "run `aiprojman init` first" in result.output

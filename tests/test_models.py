@@ -25,7 +25,7 @@ class TestGoal:
             child = models.Goal(
                 parent_id=root.id,
                 title="Tree view",
-                description="**md**",
+                goal="**md**",
                 status=models.Status.DOING,
                 rank=3,
                 pruned_at=pruned_at,
@@ -41,7 +41,7 @@ class TestGoal:
             # Assert
             assert loaded.parent_id == root_id
             assert loaded.title == "Tree view"
-            assert loaded.description == "**md**"
+            assert loaded.goal == "**md**"
             assert loaded.status is models.Status.DOING
             assert loaded.rank == 3
             assert loaded.pruned_at == pruned_at
@@ -61,7 +61,7 @@ class TestGoal:
             loaded = session.get_one(models.Goal, goal_id)
 
             # Assert
-            assert loaded.description == ""
+            assert loaded.goal == ""
             assert loaded.status is models.Status.TODO
             assert loaded.pruned_at is None
             assert loaded.parent_id is None

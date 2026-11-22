@@ -1,5 +1,7 @@
 """Finding, opening, and upgrading a project's database."""
 
+import collections.abc
+import contextlib
 import pathlib
 import sqlite3
 import time
@@ -9,6 +11,7 @@ import alembic.config
 import sqlalchemy
 import sqlalchemy.event
 import sqlalchemy.exc
+import sqlalchemy.orm
 
 DATABASE_PATH = pathlib.PurePath(".aiprojman", "aiprojman.db")
 
@@ -81,3 +84,18 @@ def open_database(path: pathlib.Path) -> sqlalchemy.Engine:
     _enable_wal(engine)
     alembic.command.upgrade(alembic_config(engine), "head")
     return engine
+
+
+@contextlib.contextmanager
+def write_session(
+    engine: sqlalchemy.Engine,
+) -> collections.abc.Generator[sqlalchemy.orm.Session]:
+    """Open a session that holds the database's write lock from its first statement.
+
+    Without it, SQLite takes the lock only at the first write, so values read before that
+    may already be stale when the write happens (e.g. the CLI and UI changing ranks at the
+    same time). Other writers wait (busy timeout) until the caller commits or leaves the block.
+    """
+    with sqlalchemy.orm.Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        yield session

@@ -4,6 +4,7 @@ import logging
 import pathlib
 
 import click
+import sqlalchemy
 
 from aiprojman import core, db, web
 
@@ -39,10 +40,7 @@ def version() -> None:
 )
 def ui(host: str, port: int) -> None:
     """Start the web UI."""
-    try:
-        core.open_project(pathlib.Path.cwd()).dispose()
-    except db.ProjectNotFoundError as error:
-        raise click.ClickException(f"{error} — run `aiprojman init` first") from error
+    _open_project().dispose()
     _logger.info("starting web ui url=http://%s:%d", host, port)
     if not core.is_local_host(host):
         _logger.warning(
@@ -52,14 +50,15 @@ def ui(host: str, port: int) -> None:
     web.run(host, port)
 
 
-def _require_title(_ctx: click.Context, _param: click.Parameter, value: str) -> str:
-    if not value.strip():
-        raise click.BadParameter("must not be empty")
-    return value
+def _open_project() -> sqlalchemy.Engine:
+    try:
+        return core.open_project(pathlib.Path.cwd())
+    except db.ProjectNotFoundError as error:
+        raise click.ClickException(f"{error} — run `aiprojman init` first") from error
 
 
 @main.command()
-@click.argument("title", callback=_require_title)
+@click.argument("title")
 @click.option(
     "--goal", default="", help="What the project as a whole sets out to achieve."
 )
@@ -67,6 +66,29 @@ def init(title: str, goal: str) -> None:
     """Start a project in the current folder, with TITLE as its root goal."""
     try:
         database = core.init_project(pathlib.Path.cwd(), title, goal)
+    except core.EmptyTitleError as error:
+        raise click.BadParameter(str(error), param_hint="TITLE") from error
     except core.ProjectExistsError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Created {database}")
+
+
+@main.command()
+@click.argument("parent_id", type=int)
+@click.argument("title")
+@click.option("--goal", default="", help="What this sub-goal sets out to achieve.")
+def branch(parent_id: int, title: str, goal: str) -> None:
+    """Create a sub-goal of PARENT_ID titled TITLE and print its id.
+
+    The new goal is to do and ranks directly above its parent.
+    """
+    engine = _open_project()
+    try:
+        goal_id = core.create_goal(engine, parent_id, title, goal)
+    except core.EmptyTitleError as error:
+        raise click.BadParameter(str(error), param_hint="TITLE") from error
+    except (core.GoalNotFoundError, core.GoalPrunedError, core.GoalDoneError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    click.echo(goal_id)

@@ -23,6 +23,18 @@ def is_local_host(host: str) -> bool:
     return host in _LOCAL_HOSTS
 
 
+class EmptyTitleError(ValueError):
+    """A goal title is empty or only whitespace."""
+
+    def __init__(self) -> None:
+        super().__init__("title must not be empty")
+
+
+def _require_title(title: str) -> None:
+    if not title.strip():
+        raise EmptyTitleError
+
+
 class ProjectExistsError(Exception):
     """The folder already holds a project."""
 
@@ -30,9 +42,7 @@ class ProjectExistsError(Exception):
         super().__init__(f"an aiprojman project already exists in {folder}")
 
 
-def init_project(
-    folder: pathlib.Path, title: str, description: str = ""
-) -> pathlib.Path:
+def init_project(folder: pathlib.Path, title: str, goal: str = "") -> pathlib.Path:
     """Start a project in ``folder``: create its database and root goal.
 
     The ``.aiprojman`` folder gets a ``.gitignore`` so the database stays out of git.
@@ -47,6 +57,7 @@ def init_project(
     ProjectExistsError
         If ``folder`` already holds a project; nothing is changed.
     """
+    _require_title(title)
     database = folder / db.DATABASE_PATH
     if database.exists():
         raise ProjectExistsError(folder)
@@ -60,7 +71,7 @@ def init_project(
         engine = db.open_database(building)
         try:
             with sqlalchemy.orm.Session(engine) as session:
-                session.add(models.Goal(title=title, description=description, rank=0))
+                session.add(models.Goal(title=title, goal=goal, rank=0))
                 session.commit()
             with engine.connect() as connection:
                 # Fold the WAL into the main file so the file alone holds everything.
@@ -89,3 +100,55 @@ def open_project(folder: pathlib.Path) -> sqlalchemy.Engine:
         If there is no project at or above ``folder``.
     """
     return db.open_database(db.find_database(folder))
+
+
+class GoalNotFoundError(Exception):
+    def __init__(self, goal_id: int) -> None:
+        super().__init__(f"goal {goal_id} does not exist")
+
+
+class GoalPrunedError(Exception):
+    def __init__(self, goal_id: int) -> None:
+        super().__init__(f"goal {goal_id} is pruned")
+
+
+class GoalDoneError(Exception):
+    def __init__(self, goal_id: int) -> None:
+        super().__init__(
+            f"goal {goal_id} is done; a done goal cannot get new sub-goals"
+        )
+
+
+def create_goal(
+    engine: sqlalchemy.Engine, parent_id: int, title: str, goal: str = ""
+) -> int:
+    """Branch a new to-do sub-goal off ``parent_id`` and return its id.
+
+    The new goal ranks directly above its parent: every goal ranked higher than the parent
+    moves up one step, keeping their order and ties, and the new goal takes the freed step.
+
+    Raises
+    ------
+    EmptyTitleError, GoalNotFoundError, GoalPrunedError, GoalDoneError
+        Nothing is changed.
+    """
+    _require_title(title)
+    with db.write_session(engine) as session:
+        parent = session.get(models.Goal, parent_id)
+        if parent is None:
+            raise GoalNotFoundError(parent_id)
+        if parent.pruned_at is not None:
+            raise GoalPrunedError(parent_id)
+        if parent.status is models.Status.DONE:
+            raise GoalDoneError(parent_id)
+        session.execute(
+            sqlalchemy.update(models.Goal)
+            .where(models.Goal.rank < parent.rank)
+            .values(rank=models.Goal.rank - 1)
+        )
+        child = models.Goal(
+            parent_id=parent_id, title=title, goal=goal, rank=parent.rank - 1
+        )
+        session.add(child)
+        session.commit()
+        return child.id

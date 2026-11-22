@@ -1,10 +1,13 @@
 import concurrent.futures
+import datetime
 import multiprocessing
 import pathlib
+import threading
 
 import alembic.command
 import pytest
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.orm
 
 import aiprojman
@@ -73,7 +76,7 @@ class TestInitProject:
         assert (tmp_path / ".aiprojman" / ".gitignore").read_text() == "*\n"
         [root] = _goals(db.open_database(actual))
         assert root.title == "AiProjMan"
-        assert root.description == "Build a tool"
+        assert root.goal == "Build a tool"
         assert root.parent_id is None
         assert root.rank == 0
         assert root.status is models.Status.TODO
@@ -143,6 +146,15 @@ class TestInitProject:
         assert sorted(results) == ["exists", "exists", "exists", "ok"]
         assert len(_goals(core.open_project(tmp_path))) == 1
 
+    @pytest.mark.parametrize(
+        "title", [pytest.param("", id="empty"), pytest.param("   ", id="blank")]
+    )
+    def test_refuses_empty_title(self, tmp_path: pathlib.Path, title: str) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.EmptyTitleError):
+            core.init_project(tmp_path, title)
+        assert not (tmp_path / ".aiprojman").exists()
+
 
 class TestOpenProject:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
@@ -169,3 +181,161 @@ def _init_and_report(folder: pathlib.Path) -> str:
     except core.ProjectExistsError:
         return "exists"
     return "ok"
+
+
+@pytest.fixture
+def project_engine(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
+    core.init_project(tmp_path, "Root")
+    return core.open_project(tmp_path)
+
+
+def _root_id(engine: sqlalchemy.Engine) -> int:
+    [root] = [goal for goal in _goals(engine) if goal.parent_id is None]
+    return root.id
+
+
+def _ranks(engine: sqlalchemy.Engine) -> dict[str, int]:
+    return {goal.title: goal.rank for goal in _goals(engine)}
+
+
+def _update(engine: sqlalchemy.Engine, title: str, **values: object) -> None:
+    with sqlalchemy.orm.Session(engine) as session:
+        session.execute(
+            sqlalchemy.update(models.Goal)
+            .where(models.Goal.title == title)
+            .values(**values)
+        )
+        session.commit()
+
+
+class TestCreateGoal:
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        root_id = _root_id(project_engine)
+
+        # Act
+        goal_id = core.create_goal(project_engine, root_id, "Child", "Do it")
+
+        # Assert
+        with sqlalchemy.orm.Session(project_engine) as session:
+            child = session.get_one(models.Goal, goal_id)
+            assert child.parent_id == root_id
+            assert child.title == "Child"
+            assert child.goal == "Do it"
+            assert child.status is models.Status.TODO
+            assert child.rank == -1
+        assert _ranks(project_engine)["Root"] == 0
+
+    def test_places_directly_above_parent_keeping_order(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        root_id = _root_id(project_engine)
+        a_id = core.create_goal(project_engine, root_id, "A")
+        core.create_goal(project_engine, root_id, "B")
+
+        # Act
+        core.create_goal(project_engine, a_id, "C")
+
+        # Assert
+        ranks = _ranks(project_engine)
+        assert ranks == {"Root": 0, "B": -1, "A": -2, "C": -3}
+        assert sorted(ranks, key=ranks.__getitem__) == ["C", "A", "B", "Root"]
+
+    def test_keeps_ties(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        root_id = _root_id(project_engine)
+        core.create_goal(project_engine, root_id, "A")
+        core.create_goal(project_engine, root_id, "B")
+        _update(project_engine, "A", rank=-5)
+        _update(project_engine, "B", rank=-5)
+
+        # Act
+        core.create_goal(project_engine, root_id, "C")
+
+        # Assert
+        ranks = _ranks(project_engine)
+        assert ranks["A"] == ranks["B"]
+        assert ranks["A"] < ranks["C"] == -1
+
+    def test_refuses_missing_parent(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        before = _ranks(project_engine)
+
+        # Act / Assert
+        with pytest.raises(core.GoalNotFoundError):
+            core.create_goal(project_engine, 999, "Orphan")
+        assert _ranks(project_engine) == before
+
+    def test_refuses_pruned_parent(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        child_id = core.create_goal(project_engine, _root_id(project_engine), "Old")
+        _update(project_engine, "Old", pruned_at=datetime.datetime(2026, 11, 22))
+        before = _ranks(project_engine)
+
+        # Act / Assert
+        with pytest.raises(core.GoalPrunedError):
+            core.create_goal(project_engine, child_id, "New")
+        assert _ranks(project_engine) == before
+
+    def test_refuses_done_parent(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        child_id = core.create_goal(
+            project_engine, _root_id(project_engine), "Finished"
+        )
+        _update(project_engine, "Finished", status=models.Status.DONE)
+        before = _ranks(project_engine)
+
+        # Act / Assert
+        with pytest.raises(core.GoalDoneError):
+            core.create_goal(project_engine, child_id, "New")
+        assert _ranks(project_engine) == before
+
+    def test_concurrent_branch_keeps_child_above_parent(
+        self, tmp_path: pathlib.Path, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange: right before this connection shifts ranks, another connection branches
+        root_id = _root_id(project_engine)
+        parent_id = core.create_goal(project_engine, root_id, "Parent")
+        other_engine = core.open_project(tmp_path)
+        other = threading.Thread(
+            target=core.create_goal, args=(other_engine, root_id, "Other")
+        )
+
+        def interleave(*args: object) -> None:
+            statement = args[2]
+            if (
+                isinstance(statement, str)
+                and statement.startswith("UPDATE")
+                and not other.is_alive()
+            ):
+                other.start()
+                # Without a lock held, the other branch completes within this wait.
+                other.join(timeout=0.3)
+
+        sqlalchemy.event.listen(project_engine, "before_cursor_execute", interleave)
+
+        # Act
+        child_id = core.create_goal(project_engine, parent_id, "Child")
+        other.join()
+
+        # Assert
+        with sqlalchemy.orm.Session(project_engine) as session:
+            child = session.get_one(models.Goal, child_id)
+            parent = session.get_one(models.Goal, parent_id)
+            assert child.rank < parent.rank
+        assert "Other" in _ranks(project_engine)
+
+    @pytest.mark.parametrize(
+        "title", [pytest.param("", id="empty"), pytest.param("   ", id="blank")]
+    )
+    def test_refuses_empty_title(
+        self, project_engine: sqlalchemy.Engine, title: str
+    ) -> None:
+        # Arrange
+        before = _ranks(project_engine)
+
+        # Act / Assert
+        with pytest.raises(core.EmptyTitleError):
+            core.create_goal(project_engine, _root_id(project_engine), title)
+        assert _ranks(project_engine) == before
