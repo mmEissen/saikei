@@ -9,6 +9,9 @@ requires-python = ">=3.14,<4"
 authors = [{ name = "Momo Sophie Eissenhauer" }]
 dependencies = ["click (>=8.5.1,<9.0.0)", "markdown (>=3.11.3,<4.0.0)", "peewee (>=4.5.3,<5.0.0)", "peewee-migrate (>=2.3.0,<3.0.0)", "flask (>=3.1.3,<4.0.0)"]
 
+[project.scripts]
+aiprojman = "aiprojman.cli:main"
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
