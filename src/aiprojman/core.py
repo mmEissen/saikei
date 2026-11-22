@@ -133,7 +133,7 @@ def create_goal(
         Nothing is changed.
     """
     _require_title(title)
-    with sqlalchemy.orm.Session(engine) as session:
+    with db.write_session(engine) as session:
         parent = session.get(models.Goal, parent_id)
         if parent is None:
             raise GoalNotFoundError(parent_id)

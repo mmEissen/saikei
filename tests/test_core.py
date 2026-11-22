@@ -2,10 +2,12 @@ import concurrent.futures
 import datetime
 import multiprocessing
 import pathlib
+import threading
 
 import alembic.command
 import pytest
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.orm
 
 import aiprojman
@@ -288,6 +290,42 @@ class TestCreateGoal:
         with pytest.raises(core.GoalDoneError):
             core.create_goal(project_engine, child_id, "New")
         assert _ranks(project_engine) == before
+
+    def test_concurrent_branch_keeps_child_above_parent(
+        self, tmp_path: pathlib.Path, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange: right before this connection shifts ranks, another connection branches
+        root_id = _root_id(project_engine)
+        parent_id = core.create_goal(project_engine, root_id, "Parent")
+        other_engine = core.open_project(tmp_path)
+        other = threading.Thread(
+            target=core.create_goal, args=(other_engine, root_id, "Other")
+        )
+
+        def interleave(*args: object) -> None:
+            statement = args[2]
+            if (
+                isinstance(statement, str)
+                and statement.startswith("UPDATE")
+                and not other.is_alive()
+            ):
+                other.start()
+                other.join(
+                    timeout=1
+                )  # without a lock held, the other branch completes here
+
+        sqlalchemy.event.listen(project_engine, "before_cursor_execute", interleave)
+
+        # Act
+        child_id = core.create_goal(project_engine, parent_id, "Child")
+        other.join()
+
+        # Assert
+        with sqlalchemy.orm.Session(project_engine) as session:
+            child = session.get_one(models.Goal, child_id)
+            parent = session.get_one(models.Goal, parent_id)
+            assert child.rank < parent.rank
+        assert "Other" in _ranks(project_engine)
 
     @pytest.mark.parametrize(
         "title", [pytest.param("", id="empty"), pytest.param("   ", id="blank")]

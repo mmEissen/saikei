@@ -2,6 +2,7 @@ import concurrent.futures
 import multiprocessing
 import pathlib
 import shutil
+import sqlite3
 
 import alembic.autogenerate
 import alembic.command
@@ -232,3 +233,21 @@ def upgrade() -> None:
 def downgrade() -> None:
     pass
 """
+
+
+class TestWriteSession:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        # Arrange
+        path = tmp_path / "aiprojman.db"
+        engine = db.open_database(path)
+        other = sqlite3.connect(path, timeout=0)
+
+        # Act / Assert: the write lock is held from the start, before any statement
+        with (
+            db.write_session(engine),
+            pytest.raises(sqlite3.OperationalError, match="locked"),
+        ):
+            other.execute("BEGIN IMMEDIATE")
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        other.close()
