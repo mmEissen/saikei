@@ -5,14 +5,28 @@
     Goal: Build a minimum viable product that can prove feasibility of the design
     - Framework
       Goal: Implement the framework on which the MVP can be built
-      - Entrypoints
+      - Entrypoints - Done
         Goal: create the raw entrypoints for the agent (CLI) and the human (web UI)
-      - Data framework
+      - Data framework - Done
         Goal: Define the data framework and basic models of the system. Including Picking an ORM, database, migration system, decide where the data is saved (in-project vs system wide)
-      - Project setup
+      - Project setup - Done
         Goal: Provide a way to start a new project
       - Goal Lifecycle
-        Goal: Provide a way to create, render, and edit a goal
-      - Branching
-        Goal: Provide a way to branch (split) a goal into smaller sub-goals
+        Goal: Provide a way to create (branch), render, edit, prioritise a goal from the CLI and UI
+        - Create (Branch) Goal
+          Goal: A new sub-goal can be created from the CLI or the UI
+        - Render Goals
+          Goal: The CLI and UI have ways to render the tree and the goals
+          - CLI render list
+            Goal: the CLI can render a list of goals with ID in order of priorities. By default only todo and doing.
+          - CLI render goal
+            Goal: the CLI can render a specific goal (passed by ID) in markdown, showing the title and the root goal.
+          - UI render tree
+            Goal: the UI can render the tree of goals like defined in the mockup. It also shows the goal id in the title
+          - UI details view
+            Goal: When clicking a goal in the UI it opens a details view for that goal to the side, showing the root goal
+        - Edit Goal
+          Goal: The title and the root_goal can be updated in the UI and CLI
+        - Prioritise Goal
+          Goal: A goal can be re-prioritised through dragging in the ui and in the CLI
 
