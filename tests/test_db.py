@@ -97,7 +97,7 @@ class TestOpenDatabase:
         engine = db.open_database(path)
 
         # Assert
-        assert _current_revision(engine) == _head(engine) == "0001"
+        assert _current_revision(engine) == _head(engine) == "0002"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -111,6 +111,28 @@ class TestOpenDatabase:
 
         # Assert
         assert _current_revision(engine) == _head(engine)
+
+    def test_upgrade_keeps_goal_text(self, tmp_path: pathlib.Path) -> None:
+        # Arrange
+        path = tmp_path / "aiprojman.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0001")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO goal (title, description, status, rank, created_at, updated_at)"
+                " VALUES ('Root', 'keep me', 'todo', 0, '2026-11-22', '2026-11-22')"
+            )
+        engine.dispose()
+
+        # Act
+        engine = db.open_database(path)
+
+        # Assert
+        with engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql("SELECT goal FROM goal").scalar()
+                == "keep me"
+            )
 
     def test_enables_wal_and_foreign_keys(self, tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -159,10 +181,10 @@ class TestOpenDatabase:
             scripts,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        (scripts / "versions" / "0002_rebuild_goal.py").write_text(
-            _REBUILD_GOAL_MIGRATION
-        )
         engine = db.open_database(tmp_path / "aiprojman.db")
+        (scripts / "versions" / "test_rebuild_goal.py").write_text(
+            _REBUILD_GOAL_MIGRATION.format(down_revision=_head(engine))
+        )
         with sqlalchemy.orm.Session(engine) as session:
             root = models.Goal(title="Root", rank=1)
             session.add(root)
@@ -176,7 +198,7 @@ class TestOpenDatabase:
         alembic.command.upgrade(config, "head")
 
         # Assert
-        assert _current_revision(engine) == "0002"
+        assert _current_revision(engine) == "test_rebuild"
         with engine.connect() as connection:
             tables = sqlalchemy.inspect(connection).get_table_names()
             foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar()
@@ -196,8 +218,8 @@ _REBUILD_GOAL_MIGRATION = """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0002"
-down_revision = "0001"
+revision = "test_rebuild"
+down_revision = "{down_revision}"
 branch_labels = None
 depends_on = None
 

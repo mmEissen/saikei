@@ -37,7 +37,7 @@ class Goal(Base):
         sqlalchemy.ForeignKey("goal.id")
     )
     title: sqlalchemy.orm.Mapped[str]
-    description: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
+    goal: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
     status: sqlalchemy.orm.Mapped[Status] = sqlalchemy.orm.mapped_column(
         sqlalchemy.Enum(Status, native_enum=False, values_callable=_enum_values),
         default=Status.TODO,

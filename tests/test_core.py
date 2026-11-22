@@ -73,7 +73,7 @@ class TestInitProject:
         assert (tmp_path / ".aiprojman" / ".gitignore").read_text() == "*\n"
         [root] = _goals(db.open_database(actual))
         assert root.title == "AiProjMan"
-        assert root.description == "Build a tool"
+        assert root.goal == "Build a tool"
         assert root.parent_id is None
         assert root.rank == 0
         assert root.status is models.Status.TODO

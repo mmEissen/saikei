@@ -30,9 +30,7 @@ class ProjectExistsError(Exception):
         super().__init__(f"an aiprojman project already exists in {folder}")
 
 
-def init_project(
-    folder: pathlib.Path, title: str, description: str = ""
-) -> pathlib.Path:
+def init_project(folder: pathlib.Path, title: str, goal: str = "") -> pathlib.Path:
     """Start a project in ``folder``: create its database and root goal.
 
     The ``.aiprojman`` folder gets a ``.gitignore`` so the database stays out of git.
@@ -60,7 +58,7 @@ def init_project(
         engine = db.open_database(building)
         try:
             with sqlalchemy.orm.Session(engine) as session:
-                session.add(models.Goal(title=title, description=description, rank=0))
+                session.add(models.Goal(title=title, goal=goal, rank=0))
                 session.commit()
             with engine.connect() as connection:
                 # Fold the WAL into the main file so the file alone holds everything.
