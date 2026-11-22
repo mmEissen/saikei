@@ -1,0 +1,83 @@
+"""Finding, opening, and upgrading a project's database."""
+
+import pathlib
+import sqlite3
+import time
+
+import alembic.command
+import alembic.config
+import sqlalchemy
+import sqlalchemy.event
+import sqlalchemy.exc
+
+DATABASE_PATH = pathlib.PurePath(".aiprojman", "aiprojman.db")
+
+
+class ProjectNotFoundError(Exception):
+    """No folder from the start folder upwards contains a project database."""
+
+    def __init__(self, start: pathlib.Path) -> None:
+        super().__init__(f"no aiprojman project found in {start} or any parent folder")
+
+
+def find_database(start: pathlib.Path) -> pathlib.Path:
+    """Return the absolute path of the nearest project database at or above ``start``.
+
+    Raises
+    ------
+    ProjectNotFoundError
+        If neither ``start`` nor any of its parent folders contains one.
+    """
+    folder = start.resolve()
+    if folder.is_file():
+        folder = folder.parent
+    for candidate in (folder, *folder.parents):
+        database = candidate / DATABASE_PATH
+        if database.is_file():
+            return database
+    raise ProjectNotFoundError(start)
+
+
+def alembic_config(engine: sqlalchemy.Engine) -> alembic.config.Config:
+    """Return an Alembic config that migrates ``engine`` with the migrations shipped in this package."""
+    config = alembic.config.Config()
+    config.set_main_option("script_location", "aiprojman:migrations")
+    config.attributes["engine"] = engine
+    return config
+
+
+_LOCK_WAIT_SECONDS = 5.0
+
+
+def _set_pragmas(dbapi_connection: sqlite3.Connection, _record: object) -> None:
+    dbapi_connection.execute(f"PRAGMA busy_timeout={int(_LOCK_WAIT_SECONDS * 1000)}")
+    dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+
+def _enable_wal(engine: sqlalchemy.Engine) -> None:
+    # WAL lets the CLI and the web UI read while the other writes. The mode is stored in
+    # the file, so it is set once per open. Switching needs an exclusive lock and SQLite
+    # may report "locked" without waiting when another process is switching at the same
+    # time (fresh file), so retry until the deadline.
+    deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+    while True:
+        try:
+            with engine.connect() as connection:
+                mode = connection.exec_driver_sql("PRAGMA journal_mode=WAL").scalar()
+            if mode == "wal":
+                return
+        except sqlalchemy.exc.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() > deadline:
+                raise
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"could not switch {engine.url.database} to WAL mode")
+        time.sleep(0.05)
+
+
+def open_database(path: pathlib.Path) -> sqlalchemy.Engine:
+    """Open the database at ``path``, creating the file if missing, and upgrade it to the latest schema."""
+    engine = sqlalchemy.create_engine(f"sqlite:///{path}")
+    sqlalchemy.event.listen(engine, "connect", _set_pragmas)
+    _enable_wal(engine)
+    alembic.command.upgrade(alembic_config(engine), "head")
+    return engine
