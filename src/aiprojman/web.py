@@ -19,6 +19,7 @@ def create_app() -> flask.Flask:
 def run(host: str, port: int) -> None:
     """Serve the web UI with Flask's development server.
 
-    Blocks until the process is interrupted.
+    Blocks until the process is interrupted. Debug mode and ``.env`` loading are forced off,
+    so an exported ``FLASK_DEBUG`` cannot expose the Werkzeug debugger on a UI without auth.
     """
-    create_app().run(host=host, port=port)
+    create_app().run(host=host, port=port, debug=False, load_dotenv=False)
