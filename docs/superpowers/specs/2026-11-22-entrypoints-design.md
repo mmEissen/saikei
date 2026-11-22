@@ -17,7 +17,7 @@ The CLI and the web UI must always be able to do everything. The human gardens i
 - `src/aiprojman/core.py`: shared actions. For now one: `version() -> str`. It proves the pattern: both entrypoints call core, neither holds logic of its own.
 - `src/aiprojman/cli.py`: click group `main`, installed as the `aiprojman` command via `[project.scripts]`.
   - `aiprojman version`: prints `core.version()`.
-  - `aiprojman ui [--host 127.0.0.1] [--port 5000]`: starts the web UI and logs the URL.
+  - `aiprojman ui [--host 127.0.0.1] [--port 8765]`: starts the web UI and logs the URL.
 - `src/aiprojman/web.py`: `create_app() -> flask.Flask`. Route `/` renders a placeholder page (title, version from `core.version()`) from a template in `src/aiprojman/templates/`.
 - Logging: stdlib `logging`, configured once in the CLI group.
 - Tests: click `CliRunner` for `version` and `ui` (server start replaced by a fake), Flask test client for `/`, unit test for `core.version()`.

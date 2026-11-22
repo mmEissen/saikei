@@ -145,11 +145,11 @@ git commit -m "feat: add web ui placeholder page"
 
 **Interfaces:**
 - Consumes: `web.run(host: str, port: int) -> None`.
-- Produces: `aiprojman ui [--host TEXT] [--port INTEGER RANGE]`, defaults `127.0.0.1` and `5000`.
+- Produces: `aiprojman ui [--host TEXT] [--port INTEGER RANGE]`, defaults `127.0.0.1` and `8765`.
 
 - [ ] **Step 1: Write the failing tests** (in `class TestUi`, faking `web.run` via `monkeypatch.setattr(web, "run", fake)` where `fake` records its arguments)
 
-- `test_happy_path`: `invoke(cli.main, ["ui"])` → exit 0, fake called with `("127.0.0.1", 5000)`, `caplog` contains `http://127.0.0.1:5000`.
+- `test_happy_path`: `invoke(cli.main, ["ui"])` → exit 0, fake called with `("127.0.0.1", 8765)`, `caplog` contains `http://127.0.0.1:8765`.
 - `test_custom_host_and_port`: `["ui", "--host", "localhost", "--port", "8123"]` → fake called with `("localhost", 8123)`.
 - `test_rejects_invalid_port`, parametrized with `pytest.param("0", id="zero")`, `pytest.param("70000", id="above_max")`: exit code 2, fake not called.
 - `test_warns_when_reachable_from_network`: `["ui", "--host", "0.0.0.0"]` → `caplog` has a WARNING record containing `no authentication`.
@@ -162,13 +162,13 @@ Expected: FAIL with "No such command 'ui'".
 
 - [ ] **Step 3: Implement the `ui` command in `src/aiprojman/cli.py`**
 
-Options: `--host` default `"127.0.0.1"`; `--port` `type=click.IntRange(1, 65535)`, default `5000`. Log `INFO` `"starting web ui url=http://{host}:{port}"`, log the warning for non-local hosts, then call `web.run(host, port)`. The local-host check is a decision about the UI's exposure, so it lives in `core` as `core.is_local_host(host: str) -> bool`, with its own `TestIsLocalHost` (parametrized over the three local hosts → True, `0.0.0.0` and `192.168.1.10` → False).
+Options: `--host` default `"127.0.0.1"`; `--port` `type=click.IntRange(1, 65535)`, default `8765`. Log `INFO` `"starting web ui url=http://{host}:{port}"`, log the warning for non-local hosts, then call `web.run(host, port)`. The local-host check is a decision about the UI's exposure, so it lives in `core` as `core.is_local_host(host: str) -> bool`, with its own `TestIsLocalHost` (parametrized over the three local hosts → True, `0.0.0.0` and `192.168.1.10` → False).
 
 - [ ] **Step 4: Run all checks and try it**
 
 Run: `poetry run ruff format && poetry run ruff check && poetry run pyright && poetry run pytest -v`
 Expected: all clean, all PASS.
-Manual: `poetry run aiprojman ui`, open `http://127.0.0.1:5000`, page shows "aiprojman" and `0.1.0`; Ctrl+C stops it.
+Manual: `poetry run aiprojman ui`, open `http://127.0.0.1:8765`, page shows "aiprojman" and `0.1.0`; Ctrl+C stops it.
 
 - [ ] **Step 5: Commit**
 
