@@ -310,9 +310,8 @@ class TestCreateGoal:
                 and not other.is_alive()
             ):
                 other.start()
-                other.join(
-                    timeout=1
-                )  # without a lock held, the other branch completes here
+                # Without a lock held, the other branch completes within this wait.
+                other.join(timeout=0.3)
 
         sqlalchemy.event.listen(project_engine, "before_cursor_execute", interleave)
 
