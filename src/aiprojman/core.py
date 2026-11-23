@@ -1,5 +1,6 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
+import dataclasses
 import os
 import pathlib
 
@@ -152,3 +153,88 @@ def create_goal(
         session.add(child)
         session.commit()
         return child.id
+
+
+@dataclasses.dataclass(frozen=True)
+class GoalView:
+    """One line of the priority list. ``rank`` is renumbered over the listed goals: 0 is the
+    highest priority, tied goals share a number."""
+
+    rank: int
+    id: int
+    status: models.Status
+    title: str
+    parent_id: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class GoalDetails:
+    id: int
+    title: str
+    goal: str
+    status: models.Status
+    parent_id: int | None
+    parent_title: str | None
+    children: tuple[int, ...]
+    """Ids of the goal's non-pruned children, highest priority first."""
+
+
+def _by_priority() -> tuple[
+    sqlalchemy.ColumnElement[int], sqlalchemy.ColumnElement[int]
+]:
+    return models.Goal.rank.asc(), models.Goal.id.asc()
+
+
+def list_goals(engine: sqlalchemy.Engine, include_done: bool = False) -> list[GoalView]:
+    """Return the goals to do and doing (and done with ``include_done``), highest priority
+    first. Pruned goals are left out."""
+    statuses = [models.Status.TODO, models.Status.DOING]
+    if include_done:
+        statuses.append(models.Status.DONE)
+    query = (
+        sqlalchemy.select(models.Goal)
+        .where(models.Goal.pruned_at.is_(None), models.Goal.status.in_(statuses))
+        .order_by(*_by_priority())
+    )
+    views: list[GoalView] = []
+    with sqlalchemy.orm.Session(engine) as session:
+        previous_rank: int | None = None
+        shown_rank = -1
+        for goal in session.scalars(query):
+            if goal.rank != previous_rank:
+                shown_rank += 1
+                previous_rank = goal.rank
+            views.append(
+                GoalView(shown_rank, goal.id, goal.status, goal.title, goal.parent_id)
+            )
+    return views
+
+
+def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
+    """Return one goal with its parent and children, whatever its status.
+
+    Raises
+    ------
+    GoalNotFoundError
+    """
+    with sqlalchemy.orm.Session(engine) as session:
+        goal = session.get(models.Goal, goal_id)
+        if goal is None:
+            raise GoalNotFoundError(goal_id)
+        parent = (
+            None if goal.parent_id is None else session.get(models.Goal, goal.parent_id)
+        )
+        children = session.scalars(
+            sqlalchemy.select(models.Goal.id)
+            .where(models.Goal.parent_id == goal_id, models.Goal.pruned_at.is_(None))
+            .order_by(*_by_priority())
+        )
+        return GoalDetails(
+            id=goal.id,
+            title=goal.title,
+            goal=goal.goal,
+            status=goal.status,
+            parent_id=goal.parent_id,
+            parent_title=None if parent is None else parent.title,
+            children=tuple(children),
+        )
