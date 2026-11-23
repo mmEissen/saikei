@@ -56,7 +56,9 @@ A move takes a branch `B`, a placement (`above`, `below`, `tie`) and a target br
 
 Ranks are renumbered as needed inside the same write transaction (`db.write_session`); only relative order and equality are meaningful.
 
-Invariant after every move (tested over random trees and moves): every visible branch is above its parent; done ranks are unchanged; branches other than `B` and its lifted descendants keep their relative order and ties.
+Invariant after every move: every visible branch is above its parent; done ranks are unchanged; branches other than `B` and its lifted descendants keep their relative order and ties. Tested with explicit cases (edges: ties left and joined, moves relative to own ancestors and descendants, several done rows, rows disappearing), no randomised tests.
+
+A done branch never has a not-done child: Status Changes will only allow a parent to become done once all its children are done. So the two clamps never conflict.
 
 API: `core.move_branch(engine, branch_id, placement, target_id) -> MoveResult` with `Placement` an enum (`ABOVE`, `BELOW`, `TIE`). `core.step_branch(engine, branch_id, direction)` for the keyboard buttons, `direction` in `UP` (new row above the next row up), `DOWN` (new row below the next row down), `TIE_UP` (into the next row up); it finds the neighbouring row at request time and calls `move_branch` with a branch from that row. At the top or bottom of the movable range it is a no-op reported as clamped.
 
@@ -93,7 +95,7 @@ Both endpoints go through the existing request guard (htmx header, same origin).
 
 ## Tests
 
-- Core: each placement; ties joined and left; both clamps; lift keeps descendant order and ties; interleaving kept where possible (the `c2, x1, c1, B` example); every refusal with nothing changed; pruned branches ignored; `step_branch` each direction and at the range edges; property test of the invariant over random trees and moves.
+- Core: each placement; ties joined and left; both clamps; lift keeps descendant order and ties; interleaving kept where possible (the `c2, x1, c1, B` example); every refusal with nothing changed; pruned branches ignored; `step_branch` each direction and at the range edges; explicit edge cases for the invariant (see Rules).
 - CLI: each option, option exclusivity, clamp message, refusal exit codes.
 - Web: both endpoints happy path; 404 / 422 / 403 cases; panel buttons present for to-do, absent for done and trunk.
 - Drag behaviour (threshold, indicator, clamped spots, cancel, held refresh): manual check in the browser.

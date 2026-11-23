@@ -31,10 +31,10 @@
         Goal: The title and the goal can be updated in the UI and CLI
       - Create (Branch) Goal UI - Done
         Goal: A new sub-goal can be created from the UI
-      - Status Changes
-        Goal: CLI and UI are able to set the status of a goal
       - Goal Prioritisation
         Goal: A goal can be re-prioritised through dragging in the ui and in the CLI
+      - Status Changes
+        Goal: CLI and UI are able to set the status of a goal
       - Pruning (deleting)
         Goal: Be able to prune branches and leaves from the tree
     - AI skill

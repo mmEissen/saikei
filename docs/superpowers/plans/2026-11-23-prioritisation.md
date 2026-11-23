@@ -6,7 +6,7 @@
 
 **Architecture:** One core function `core.move_branch` owns every rule; `core.step_branch` wraps it for one-row steps. The CLI command and two web endpoints only translate input and errors. The page script adds pointer dragging on the tree SVG, which posts to the move endpoint.
 
-**Tech Stack:** Python, SQLAlchemy (SQLite), click, Flask + htmx + Jinja, plain JS. Tests: pytest, syrupy, click's CliRunner, Flask test client. No new dependencies (the random-move test uses stdlib `random` with fixed seeds).
+**Tech Stack:** Python, SQLAlchemy (SQLite), click, Flask + htmx + Jinja, plain JS. Tests: pytest, syrupy, click's CliRunner, Flask test client. No new dependencies. Explicit cases only, no randomised tests.
 
 **Spec:** `docs/superpowers/specs/2026-11-23-prioritisation-design.md`
 
@@ -23,7 +23,7 @@
 ## Review Focus
 
 1. Moving a branch that is tied with others: its row-mates must stay in their row; only the mover leaves. → test in Task 1 (`test_leaving_tie_keeps_row_mates`).
-2. A branch whose parent is done (allowed today by editing the DB, later by Status Changes): the clamps conflict; the lower clamp wins so the tree rule holds. → Task 1 (`test_parent_clamp_wins_over_done_clamp`).
+2. Moving a branch relative to its own descendant or ancestor (tie with a child, tie with the grandparent): the rules must still give a valid tree. → Task 1 (`test_tie_with_own_child_lifts_it`, `test_tie_with_grandparent_is_clamped`).
 3. Hidden branches (descendants of a pruned branch) must neither be lifted nor renumbered, and moving or targeting one is refused like a pruned branch. → Task 1 (`test_hidden_branches_untouched`, `test_refuses_hidden`).
 4. Stale UI: a drop or button press for a branch that was pruned or moved meanwhile must return a clear error or a valid move, never a 500. → Task 4 (`test_move_target_missing_is_422`, `test_step_pruned_is_404`).
 5. A click on a branch must still open the panel; drag only starts past the threshold. → Task 5 manual check (first item).
@@ -75,9 +75,6 @@ def test_parent_moving_down_leaves_children(...):
 def test_done_clamp(...):
     # d (done, child of Root) in top row; move c1 ABOVE d
     # -> c1 in a new row directly below d's row; message == "placed directly below the done branches"
-def test_parent_clamp_wins_over_done_clamp(...):
-    # B done and in the top row, c1 its child below it: move c1 ABOVE anything
-    # -> c1 directly above B (the only spot keeping the tree rule)
 def test_done_ranks_untouched(...):  # any move leaves done branches' rows and order as before
 def test_hidden_branches_untouched(...):
     # prune X (set pruned_at); x1 is hidden; record x1.rank and X.rank;
@@ -90,12 +87,26 @@ def test_refusals(...):
     # trunk -> TrunkMoveError; target == branch -> SameBranchMoveError
 def test_refuses_hidden(...):  # x1 under pruned X -> BranchPrunedError
 def test_no_change_is_fine(...):  # move c1 BELOW c2 when already there -> no error, rows same
-def test_random_moves_keep_invariants(...):
-    # seeds 0..49: random tree of ~12 branches (some done at the top, some ties,
-    # one pruned subtree), 20 random moves with random placement/target, skipping refused ones.
-    # After each: every visible non-trunk branch's row is above its parent's row;
-    # done branches' row grouping and order equal the starting ones;
-    # branches other than the mover and its descendants keep relative order and ties.
+def test_to_top(...):        # no done branches: move X ABOVE c2 -> X top row, x1 lifted above it:
+                             # [x1], [X], [c2], [c1], [B], [Root]
+def test_lift_grandchild(...):
+    # add g (child of c1) in a new row directly above c1: [c2], [x1], [g], [c1], [B], [X], [Root]
+    # move B ABOVE c2 -> [c2], [g], [c1], [B], [x1], [X], [Root]  (children and grandchild lifted in order)
+def test_lift_leaves_row_mates(...):
+    # c1 tied with x1: [c2], [c1, x1], [B], [X], [Root]; move B ABOVE c2
+    # -> [c2], [c1], [B], [x1], [X], [Root]  (x1 stays, only c1 leaves its row)
+def test_tie_with_own_child_lifts_it(...):
+    # move B TIE c1 -> [c2], [x1], [c1], [B], [X], [Root]  (c1 lifted into a new row above B)
+def test_tie_with_parent_is_clamped(...):   # c1 TIE B -> c1 directly above B, parent clamp message
+def test_tie_with_grandparent_is_clamped(...):  # c1 TIE Root -> c1 directly above B, parent clamp message
+def test_target_next_to_own_row(...):
+    # mover alone in its row, target in the row directly below: x1 BELOW c1
+    # -> [c2], [c1], [x1], [B], [X], [Root]  (row indices shift after x1's row disappears)
+def test_done_clamp_several_done_rows(...):
+    # d1, d2 done in rows 0 and 1; move c2 ABOVE d1 -> c2 directly below d2's row, done clamp message
+def test_tie_just_below_done_is_not_clamped(...):
+    # d done in row 0, c2 in row 1: move x1 TIE c2 -> [d], [c2, x1], ...; message is None
+def test_doing_branch_moves(...):   # c2 status doing: move c2 BELOW x1 works like a to-do branch
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
