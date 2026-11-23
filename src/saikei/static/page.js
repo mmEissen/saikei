@@ -253,14 +253,14 @@
     if (!indicator) {
       indicator = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       indicator.setAttribute("class", "drop-indicator");
-      svg.appendChild(indicator);
+      // Behind the branches, so the dragged branch stays on top.
+      svg.insertBefore(indicator, svg.querySelector("g.branches"));
     }
-    const height = spot.gap ? 2 : 12;
+    const height = spot.gap ? 4 : 12;
     indicator.setAttribute("x", "0");
     indicator.setAttribute("width", svg.getAttribute("width"));
     indicator.setAttribute("y", String(spot.y - height / 2));
     indicator.setAttribute("height", String(height));
-    indicator.classList.toggle("tie", !spot.gap);
   }
 
   function endDrag() {
