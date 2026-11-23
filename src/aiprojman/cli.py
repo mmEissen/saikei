@@ -66,7 +66,7 @@ def init(title: str, goal: str) -> None:
     """Start a project in the current folder, with TITLE as its root goal."""
     try:
         database = core.init_project(pathlib.Path.cwd(), title, goal)
-    except core.EmptyTitleError as error:
+    except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
     except core.ProjectExistsError as error:
         raise click.ClickException(str(error)) from error
@@ -85,7 +85,7 @@ def branch(parent_id: int, title: str, goal: str) -> None:
     engine = _open_project()
     try:
         goal_id = core.create_goal(engine, parent_id, title, goal)
-    except core.EmptyTitleError as error:
+    except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
     except (core.GoalNotFoundError, core.GoalPrunedError, core.GoalDoneError) as error:
         raise click.ClickException(str(error)) from error
@@ -161,7 +161,7 @@ def _format_goal(details: core.GoalDetails) -> str:
     return (
         f"# {details.title} (#{details.id})\n"
         "\n"
-        f"Status: {details.status.value}\n"
+        f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"

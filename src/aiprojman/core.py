@@ -3,6 +3,7 @@
 import dataclasses
 import os
 import pathlib
+import unicodedata
 
 import sqlalchemy
 import sqlalchemy.orm
@@ -24,7 +25,11 @@ def is_local_host(host: str) -> bool:
     return host in _LOCAL_HOSTS
 
 
-class EmptyTitleError(ValueError):
+class InvalidTitleError(ValueError):
+    """A goal title breaks the title rules."""
+
+
+class EmptyTitleError(InvalidTitleError):
     """A goal title is empty or only whitespace."""
 
     def __init__(self) -> None:
@@ -34,6 +39,12 @@ class EmptyTitleError(ValueError):
 def _require_title(title: str) -> None:
     if not title.strip():
         raise EmptyTitleError
+    # Titles are one line in every list and heading; a line break or tab would split or
+    # misalign them. Control characters (category Cc) cover both, and terminal escapes.
+    if any(unicodedata.category(character) == "Cc" for character in title):
+        raise InvalidTitleError(
+            "title must be a single line without tabs or control characters"
+        )
 
 
 class ProjectExistsError(Exception):
@@ -177,6 +188,7 @@ class GoalDetails:
     parent_title: str | None
     children: tuple[int, ...]
     """Ids of the goal's non-pruned children, highest priority first."""
+    pruned: bool
 
 
 def _by_priority() -> tuple[
@@ -237,4 +249,5 @@ def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
             parent_id=goal.parent_id,
             parent_title=None if parent is None else parent.title,
             children=tuple(children),
+            pruned=goal.pruned_at is not None,
         )

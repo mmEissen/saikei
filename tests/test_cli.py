@@ -393,3 +393,39 @@ class TestShow:
 
         # Assert
         assert result.exit_code == 2
+
+
+class TestShowPruned:
+    def test_marks_pruned_goal(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+        engine = core.open_project(project)
+        with sqlalchemy.orm.Session(engine) as session:
+            session.execute(
+                sqlalchemy.update(models.Goal)
+                .where(models.Goal.id == 2)
+                .values(pruned_at=sqlalchemy.func.now())
+            )
+            session.commit()
+        engine.dispose()
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "2"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert "Status: todo (pruned)\n" in result.output
+
+
+class TestBranchTitle:
+    def test_rejects_multiline_title(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "1", "Two\nlines"])
+
+        # Assert
+        assert result.exit_code == 2
+        assert "single line" in result.output

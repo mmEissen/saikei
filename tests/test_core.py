@@ -427,6 +427,7 @@ class TestGetGoal:
             parent_id=tree["A"],
             parent_title="A",
             children=(),
+            pruned=False,
         )
 
     def test_root_with_children(
@@ -468,3 +469,46 @@ class TestGetGoal:
         # Arrange / Act / Assert
         with pytest.raises(core.GoalNotFoundError):
             core.get_goal(project_engine, 999)
+
+
+class TestRequireSingleLineTitle:
+    @pytest.mark.parametrize(
+        "title",
+        [
+            pytest.param("Two\nlines", id="newline"),
+            pytest.param("Tab\there", id="tab"),
+            pytest.param("Escape\x1b[31m", id="control_character"),
+        ],
+    )
+    def test_create_goal_refuses(
+        self, project_engine: sqlalchemy.Engine, title: str
+    ) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.InvalidTitleError, match="single line"):
+            core.create_goal(project_engine, _root_id(project_engine), title)
+
+    def test_init_project_refuses(self, tmp_path: pathlib.Path) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.InvalidTitleError):
+            core.init_project(tmp_path, "Two\nlines")
+        assert not (tmp_path / ".aiprojman").exists()
+
+    def test_empty_title_is_an_invalid_title(self) -> None:
+        # Arrange / Act / Assert
+        assert issubclass(core.EmptyTitleError, core.InvalidTitleError)
+
+
+class TestGetGoalPruned:
+    def test_marks_pruned_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        pruned = core.get_goal(project_engine, tree["A"])
+        live = core.get_goal(project_engine, tree["B"])
+
+        # Assert
+        assert pruned.pruned is True
+        assert live.pruned is False
