@@ -179,6 +179,12 @@ class GoalView:
 
 
 @dataclasses.dataclass(frozen=True)
+class GoalRef:
+    id: int
+    title: str
+
+
+@dataclasses.dataclass(frozen=True)
 class GoalDetails:
     id: int
     title: str
@@ -186,8 +192,8 @@ class GoalDetails:
     status: models.Status
     parent_id: int | None
     parent_title: str | None
-    children: tuple[int, ...]
-    """Ids of the goal's non-pruned children, highest priority first."""
+    children: tuple[GoalRef, ...]
+    """The goal's non-pruned children, highest priority first."""
     pruned: bool
 
 
@@ -236,8 +242,8 @@ def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
         parent = (
             None if goal.parent_id is None else session.get(models.Goal, goal.parent_id)
         )
-        children = session.scalars(
-            sqlalchemy.select(models.Goal.id)
+        children = session.execute(
+            sqlalchemy.select(models.Goal.id, models.Goal.title)
             .where(models.Goal.parent_id == goal_id, models.Goal.pruned_at.is_(None))
             .order_by(*_by_priority())
         )
@@ -248,7 +254,7 @@ def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
             status=goal.status,
             parent_id=goal.parent_id,
             parent_title=None if parent is None else parent.title,
-            children=tuple(children),
+            children=tuple(GoalRef(id=row.id, title=row.title) for row in children),
             pruned=goal.pruned_at is not None,
         )
 

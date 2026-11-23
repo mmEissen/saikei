@@ -439,7 +439,10 @@ class TestGetGoal:
         # Assert
         assert details.parent_id is None
         assert details.parent_title is None
-        assert details.children == (tree["A"], tree["B"])
+        assert details.children == (
+            core.GoalRef(tree["A"], "A"),
+            core.GoalRef(tree["B"], "B"),
+        )
 
     def test_leaves_out_pruned_children(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
@@ -451,7 +454,7 @@ class TestGetGoal:
         details = core.get_goal(project_engine, tree["Root"])
 
         # Assert
-        assert details.children == (tree["B"],)
+        assert details.children == (core.GoalRef(tree["B"], "B"),)
 
     def test_shows_done_goal(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
