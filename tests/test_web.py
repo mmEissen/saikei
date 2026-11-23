@@ -178,89 +178,6 @@ class TestGoalsAreClickable:
         assert body.count('hx-target="#panel"') == 4
 
 
-class TestRenderGoalText:
-    def test_happy_path(self) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text("*hi*")
-
-        # Assert
-        assert "<em>hi</em>" in rendered
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            pytest.param("<script>alert(1)</script>", id="script"),
-            pytest.param('<img src=x onerror="alert(1)">', id="img_onerror"),
-        ],
-    )
-    def test_escapes_raw_html(self, text: str) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text(text)
-
-        # Assert
-        assert "<script" not in rendered
-        assert "<img" not in rendered
-        assert "&lt;" in rendered
-
-    def test_keeps_links(self) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text("[x](https://e.org)")
-
-        # Assert
-        assert '<a href="https://e.org">x</a>' in rendered
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            pytest.param("[x](javascript:alert(1))", id="inline"),
-            pytest.param("[x](JavaScript:alert(1))", id="mixed_case"),
-            pytest.param("[r]\n\n[r]: javascript:alert(1)", id="reference"),
-            pytest.param("[x](javascript&#58;alert(1))", id="entity_encoded"),
-            pytest.param("![i](javascript:alert(1))", id="image"),
-        ],
-    )
-    def test_drops_unsafe_link_schemes(self, text: str) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text(text)
-
-        # Assert
-        assert "javascript" not in html.unescape(rendered).lower()
-
-    @pytest.mark.parametrize(
-        ("text", "href"),
-        [
-            pytest.param("[x](https://e.org)", "https://e.org", id="https"),
-            pytest.param("[x](mailto:a@e.org)", "mailto:a@e.org", id="mailto"),
-            pytest.param("[x](#goal-3)", "#goal-3", id="fragment"),
-            pytest.param("<https://e.org>", "https://e.org", id="autolink"),
-        ],
-    )
-    def test_keeps_safe_links(self, text: str, href: str) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text(text)
-
-        # Assert
-        assert f'href="{href}"' in rendered
-
-    def test_renders_code_spans_as_typed(self) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text("`a<b && c -> d`")
-
-        # Assert
-        assert "<code>a&lt;b &amp;&amp; c -&gt; d</code>" in rendered
-
-    def test_renders_blockquotes(self) -> None:
-        # Arrange / Act
-        rendered = web.render_goal_text("> quote")
-
-        # Assert
-        assert "<blockquote>" in rendered
-
-    def test_empty(self) -> None:
-        # Arrange / Act / Assert
-        assert web.render_goal_text("  ") == "(none)"
-
-
 class TestGoalPanel:
     def test_happy_path(
         self, database: pathlib.Path, snapshot: syrupy.assertion.SnapshotAssertion
@@ -284,7 +201,7 @@ class TestGoalPanel:
         body = client.get("/goals/2").get_data(as_text=True)
 
         # Assert
-        assert "A (#2)" in body
+        assert 'value="A"' in body and "#2" in body
         assert 'hx-get="/goals/1"' in body  # parent
         assert 'hx-get="/goals/4"' in body  # child
         assert 'href="#goal-4"' in body
@@ -297,7 +214,46 @@ class TestGoalPanel:
         body = client.get("/goals/1").get_data(as_text=True)
 
         # Assert
-        assert "(none)" in body
+        assert "></textarea>" in body
+
+    def test_escapes_goal_text(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 2, goal="</textarea><script>x</script>")
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/2").get_data(as_text=True)
+
+        # Assert
+        assert "&lt;/textarea&gt;&lt;script&gt;" in body
+        assert "<script>" not in body
+
+    def test_fields_save_automatically(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/2").get_data(as_text=True)
+
+        # Assert
+        assert 'name="title"' in body and 'value="A"' in body
+        assert 'name="goal"' in body
+        assert 'hx-post="/goals/2/title"' in body
+        assert 'hx-post="/goals/2/goal"' in body
+        assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
+        assert body.count('hx-target="#save-status"') == 2
+        assert 'id="save-status"' in body
+
+    def test_live_reload_pauses_while_editing(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/2").get_data(as_text=True)
+
+        # Assert
+        assert 'hx-trigger="sse:tree-changed[' in body
+        assert "document.activeElement" in body and ".goal-panel" in body
 
     @pytest.mark.parametrize(
         "path",
@@ -320,6 +276,174 @@ class TestGoalPanel:
 
         # Act / Assert
         assert client.get("/goals/4").status_code == 404
+
+
+HTMX = {"HX-Request": "true"}
+
+
+def _title(database: pathlib.Path, goal_id: int) -> str:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_goal(engine, goal_id).title
+    finally:
+        engine.dispose()
+
+
+class TestSaveTitle:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/title", data={"title": "A2"}, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 200
+        assert "Saved" in response.get_data(as_text=True)
+        assert _title(database, 2) == "A2"
+
+    def test_invalid_title(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/title", data={"title": ""}, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 422
+        assert "must not be empty" in response.get_data(as_text=True)
+        assert _title(database, 2) == "A"
+
+    def test_missing_goal(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post(
+                "/goals/99/title", data={"title": "X"}, headers=HTMX
+            ).status_code
+            == 404
+        )
+
+    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 2, pruned_at=sqlalchemy.func.now())
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post("/goals/4/title", data={"title": "X"}, headers=HTMX).status_code
+            == 404
+        )
+
+    def test_missing_field(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert client.post("/goals/2/title", data={}, headers=HTMX).status_code == 400
+
+    def test_refuses_requests_not_from_htmx(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/title", data={"title": "X"})
+
+        # Assert
+        assert response.status_code == 403
+        assert _title(database, 2) == "A"
+
+    def test_refuses_foreign_origin(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+        headers = {**HTMX, "Origin": "https://evil.example"}
+
+        # Act
+        response = client.post("/goals/2/title", data={"title": "X"}, headers=headers)
+
+        # Assert
+        assert response.status_code == 403
+        assert _title(database, 2) == "A"
+
+    def test_accepts_own_origin(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+        headers = {**HTMX, "Origin": "http://localhost"}
+
+        # Act / Assert
+        assert (
+            client.post(
+                "/goals/2/title", data={"title": "X"}, headers=headers
+            ).status_code
+            == 200
+        )
+
+
+class TestHostCheck:
+    def test_refuses_foreign_host_names(self, database: pathlib.Path) -> None:
+        # Arrange: DNS rebinding — an attacker's domain resolving to this machine
+        client = web.create_app(database).test_client()
+
+        # Act
+        page = client.get("/", base_url="http://evil.example:8765")
+        save = client.post(
+            "/goals/2/title",
+            data={"title": "X"},
+            headers={**HTMX, "Origin": "http://evil.example:8765"},
+            base_url="http://evil.example:8765",
+        )
+
+        # Assert
+        assert page.status_code == 403
+        assert save.status_code == 403
+        assert _title(database, 2) == "A"
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            pytest.param("http://localhost:8765", id="localhost"),
+            pytest.param("http://127.0.0.1:8765", id="ipv4"),
+            pytest.param("http://[::1]:8765", id="ipv6"),
+            pytest.param("http://192.168.1.20:8765", id="lan_ip"),
+        ],
+    )
+    def test_accepts_local_names_and_ips(
+        self, database: pathlib.Path, base_url: str
+    ) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert client.get("/", base_url=base_url).status_code == 200
+
+
+class TestSaveGoal:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/goals/2/goal", data={"goal": "line 1\nline 2"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        engine = core.open_project(database.parent.parent)
+        assert core.get_goal(engine, 2).goal == "line 1\nline 2"
+        engine.dispose()
+
+    def test_allows_empty(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post("/goals/2/goal", data={"goal": ""}, headers=HTMX).status_code
+            == 200
+        )
 
 
 class TestIndex:
@@ -531,3 +655,28 @@ class TestPanelWiring:
             "data-close-panel",
         ):
             assert needle in script
+
+
+class TestHtmxConfig:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        page = client.get("/").get_data(as_text=True)
+
+        # Assert
+        assert '<meta name="htmx-config"' in page
+        assert "422" in page
+
+
+class TestEscapeLeavesFieldFirst:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert ".blur()" in script

@@ -1,9 +1,11 @@
 {%- macro goal_link(goal_id, title) -%}
 <a href="#goal-{{ goal_id }}" hx-get="/goals/{{ goal_id }}" hx-target="#panel">{{ title }} (#{{ goal_id }})</a>
 {%- endmacro -%}
-<div class="goal-panel" data-goal-id="{{ goal.id }}" hx-get="/goals/{{ goal.id }}" hx-trigger="sse:tree-changed" hx-target="#panel">
+{%- set autosave = 'input changed delay:500ms, blur changed' -%}
+<div class="goal-panel" data-goal-id="{{ goal.id }}" hx-get="/goals/{{ goal.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.goal-panel'))]" hx-target="#panel">
   <header>
-    <h2>{{ goal.title }} (#{{ goal.id }})</h2>
+    <input class="title-field" name="title" value="{{ goal.title }}" aria-label="Title" autocomplete="off" hx-post="/goals/{{ goal.id }}/title" hx-trigger="{{ autosave }}" hx-target="#save-status">
+    <span class="goal-id">#{{ goal.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
   <p class="status status-{{ goal.status.value }}">{{ goal.status.value }}</p>
@@ -15,6 +17,7 @@
   </dl>
   <section>
     <h3>Root goal</h3>
-    <div class="goal-text">{{ goal_text }}</div>
+    <textarea class="goal-field" name="goal" rows="3" aria-label="Root goal" placeholder="What this goal sets out to achieve" hx-post="/goals/{{ goal.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status">{{ goal.goal }}</textarea>
   </section>
+  <p id="save-status" class="save-status" aria-live="polite"></p>
 </div>

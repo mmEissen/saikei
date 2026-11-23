@@ -1,17 +1,13 @@
 """Web UI entrypoint, used by the human."""
 
 import collections.abc
-import html
+import ipaddress
 import pathlib
 import sqlite3
 import time
 import urllib.parse
-import xml.etree.ElementTree
 
 import flask
-import markdown
-import markdown.treeprocessors
-import markupsafe
 
 from aiprojman import core, db, layout
 
@@ -50,10 +46,33 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     def goal(goal_id: int) -> str:
         if goal_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
-        details = core.get_goal(engine, goal_id)
-        return flask.render_template(
-            "goal.html", goal=details, goal_text=render_goal_text(details.goal)
-        )
+        return flask.render_template("goal.html", goal=core.get_goal(engine, goal_id))
+
+    @app.post("/goals/<int:goal_id>/title")
+    def save_title(goal_id: int) -> tuple[str, int]:
+        title = require_shown_goal_and_field(goal_id, "title")
+        try:
+            core.edit_title(engine, goal_id, title)
+        except core.InvalidTitleError as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        return flask.render_template("save_status.html", error=None), 200
+
+    @app.post("/goals/<int:goal_id>/goal")
+    def save_goal(goal_id: int) -> tuple[str, int]:
+        core.edit_goal(engine, goal_id, require_shown_goal_and_field(goal_id, "goal"))
+        return flask.render_template("save_status.html", error=None), 200
+
+    def require_shown_goal_and_field(goal_id: int, field: str) -> str:
+        if goal_id not in {node.id for node in core.tree_nodes(engine)}:
+            flask.abort(404)
+        value = flask.request.form.get(field)
+        if value is None:
+            flask.abort(400)
+        return value
+
+    @app.before_request
+    def guard() -> None:
+        _guard_request(flask.request)
 
     @app.get("/events")
     def events() -> flask.Response:
@@ -66,42 +85,34 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     return app
 
 
-_SAFE_URL_SCHEMES = frozenset({"", "http", "https", "mailto"})
+def _is_local_or_ip(hostname: str) -> bool:
+    if hostname == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return True
 
 
-def _is_safe_url(url: str) -> bool:
-    # Browsers decode entities and ignore whitespace and control characters inside a scheme
-    # ("java\tscript:"), so normalise the same way before reading the scheme.
-    cleaned = "".join(ch for ch in html.unescape(url) if ch > " " and ch != "\x7f")
-    return urllib.parse.urlsplit(cleaned).scheme.lower() in _SAFE_URL_SCHEMES
+def _guard_request(request: flask.Request) -> None:
+    """Refuse requests a website other than this UI could make.
 
-
-class _DropUnsafeUrls(markdown.treeprocessors.Treeprocessor):
-    """Removes link and image targets with any scheme but http, https or mailto."""
-
-    def run(self, root: xml.etree.ElementTree.Element) -> None:
-        for element in root.iter():
-            for attribute in ("href", "src"):
-                value = element.get(attribute)
-                if value is not None and not _is_safe_url(value):
-                    del element.attrib[attribute]
-
-
-def render_goal_text(text: str) -> markupsafe.Markup:
-    """Render a goal's text from markdown for the panel.
-
-    The agent writes goal text, and it must never run as markup in the page: raw HTML is
-    not interpreted (it shows as text), and link/image targets other than http, https,
-    mailto, relative or ``#...`` are dropped. Markdown syntax works as usual.
+    - The ``Host`` must be ``localhost`` or an IP address: DNS rebinding (an attacker's
+      domain resolving to this machine) needs a domain name, and would otherwise make the
+      attacker's page same-origin with this UI.
+    - Changes (non-GET) must come from htmx (``HX-Request``, a header a plain cross-site
+      form cannot set) and, when the browser sends an ``Origin``, from this UI's origin.
     """
-    if not text.strip():
-        return markupsafe.Markup("(none)")
-    renderer = markdown.Markdown()
-    renderer.preprocessors.deregister("html_block")
-    renderer.inlinePatterns.deregister("html")
-    # After inline processing and unescaping, so the final URLs are checked.
-    renderer.treeprocessors.register(_DropUnsafeUrls(renderer), "drop_unsafe_urls", -1)
-    return markupsafe.Markup(renderer.convert(text))
+    if not _is_local_or_ip(urllib.parse.urlsplit(f"//{request.host}").hostname or ""):
+        flask.abort(403)
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if request.headers.get("HX-Request") != "true":
+        flask.abort(403)
+    origin = request.headers.get("Origin")
+    if origin is not None and origin.rstrip("/") != request.host_url.rstrip("/"):
+        flask.abort(403)
 
 
 def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:

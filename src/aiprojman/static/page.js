@@ -57,9 +57,17 @@
     if (event.target.closest("[data-close-panel]")) closePanel();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && openGoalId()) {
-      closePanel();
-      return;
+    if (event.key === "Escape") {
+      // In a field, Escape first leaves it (which saves); a second Escape closes the panel.
+      const field = event.target.closest && event.target.closest(".goal-panel input, .goal-panel textarea");
+      if (field) {
+        field.blur();
+        return;
+      }
+      if (openGoalId()) {
+        closePanel();
+        return;
+      }
     }
     // Goals in the tree are focusable; Enter or Space opens them like a click.
     const goal = event.target.closest && event.target.closest(".goal-tree g.goal");
@@ -68,6 +76,28 @@
       goal.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
   });
+
+  // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
+  document.body.addEventListener("htmx:beforeRequest", (event) => {
+    if (event.detail.elt.closest(".goal-panel input, .goal-panel textarea")) {
+      const status = document.getElementById("save-status");
+      if (status) status.textContent = "Saving…";
+    }
+  });
+
+  // The root goal text area grows with its content (CSS field-sizing where supported).
+  if (!CSS.supports("field-sizing", "content")) {
+    const grow = (area) => {
+      area.style.height = "auto";
+      area.style.height = `${area.scrollHeight}px`;
+    };
+    document.addEventListener("input", (event) => {
+      if (event.target.matches && event.target.matches(".goal-field")) grow(event.target);
+    });
+    document.body.addEventListener("htmx:afterSwap", () => {
+      document.querySelectorAll(".goal-field").forEach(grow);
+    });
+  }
 
   const match = /^#goal-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/goals/${match[1]}`, { target: "#panel", swap: "innerHTML" });
