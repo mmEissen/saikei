@@ -182,10 +182,10 @@ def _assert_layout_rules(
         # trunk corner never inside another goal's square or label
         assert not any(a <= p.col <= b for a, b, _ in spans_on(goal.row, goal.id))
         # single-child incoming edge never runs over another goal's square or label
-        if not tied:
-            for a, b, _ in spans_on(goal.row, goal.id):
-                if a < goal.col and b > p.col:
-                    over_labels += 1
+        if not tied and any(
+            a < goal.col and b > p.col for a, b, _ in spans_on(goal.row, goal.id)
+        ):
+            over_labels += 1
     assert over_labels <= allow_edge_crossings
     # no trunk runs through another goal's square
     for parent_id, kids in children.items():
