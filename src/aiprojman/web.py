@@ -5,9 +5,12 @@ import html
 import pathlib
 import sqlite3
 import time
+import urllib.parse
+import xml.etree.ElementTree
 
 import flask
 import markdown
+import markdown.treeprocessors
 import markupsafe
 
 from aiprojman import core, db, layout
@@ -63,15 +66,42 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     return app
 
 
+_SAFE_URL_SCHEMES = frozenset({"", "http", "https", "mailto"})
+
+
+def _is_safe_url(url: str) -> bool:
+    # Browsers decode entities and ignore whitespace and control characters inside a scheme
+    # ("java\tscript:"), so normalise the same way before reading the scheme.
+    cleaned = "".join(ch for ch in html.unescape(url) if ch > " " and ch != "\x7f")
+    return urllib.parse.urlsplit(cleaned).scheme.lower() in _SAFE_URL_SCHEMES
+
+
+class _DropUnsafeUrls(markdown.treeprocessors.Treeprocessor):
+    """Removes link and image targets with any scheme but http, https or mailto."""
+
+    def run(self, root: xml.etree.ElementTree.Element) -> None:
+        for element in root.iter():
+            for attribute in ("href", "src"):
+                value = element.get(attribute)
+                if value is not None and not _is_safe_url(value):
+                    del element.attrib[attribute]
+
+
 def render_goal_text(text: str) -> markupsafe.Markup:
     """Render a goal's text from markdown for the panel.
 
-    Raw HTML in the text is escaped first: the agent writes goal text, and it must never
-    run as markup in the page. Markdown syntax (emphasis, lists, links) still works.
+    The agent writes goal text, and it must never run as markup in the page: raw HTML is
+    not interpreted (it shows as text), and link/image targets other than http, https,
+    mailto, relative or ``#...`` are dropped. Markdown syntax works as usual.
     """
     if not text.strip():
         return markupsafe.Markup("(none)")
-    return markupsafe.Markup(markdown.markdown(html.escape(text, quote=False)))
+    renderer = markdown.Markdown()
+    renderer.preprocessors.deregister("html_block")
+    renderer.inlinePatterns.deregister("html")
+    # After inline processing and unescaping, so the final URLs are checked.
+    renderer.treeprocessors.register(_DropUnsafeUrls(renderer), "drop_unsafe_urls", -1)
+    return markupsafe.Markup(renderer.convert(text))
 
 
 def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:

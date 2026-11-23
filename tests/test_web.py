@@ -1,4 +1,5 @@
 import collections.abc
+import html
 import html.parser
 import pathlib
 import threading
@@ -207,6 +208,53 @@ class TestRenderGoalText:
 
         # Assert
         assert '<a href="https://e.org">x</a>' in rendered
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("[x](javascript:alert(1))", id="inline"),
+            pytest.param("[x](JavaScript:alert(1))", id="mixed_case"),
+            pytest.param("[r]\n\n[r]: javascript:alert(1)", id="reference"),
+            pytest.param("[x](javascript&#58;alert(1))", id="entity_encoded"),
+            pytest.param("![i](javascript:alert(1))", id="image"),
+        ],
+    )
+    def test_drops_unsafe_link_schemes(self, text: str) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text(text)
+
+        # Assert
+        assert "javascript" not in html.unescape(rendered).lower()
+
+    @pytest.mark.parametrize(
+        ("text", "href"),
+        [
+            pytest.param("[x](https://e.org)", "https://e.org", id="https"),
+            pytest.param("[x](mailto:a@e.org)", "mailto:a@e.org", id="mailto"),
+            pytest.param("[x](#goal-3)", "#goal-3", id="fragment"),
+            pytest.param("<https://e.org>", "https://e.org", id="autolink"),
+        ],
+    )
+    def test_keeps_safe_links(self, text: str, href: str) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text(text)
+
+        # Assert
+        assert f'href="{href}"' in rendered
+
+    def test_renders_code_spans_as_typed(self) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text("`a<b && c -> d`")
+
+        # Assert
+        assert "<code>a&lt;b &amp;&amp; c -&gt; d</code>" in rendered
+
+    def test_renders_blockquotes(self) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text("> quote")
+
+        # Assert
+        assert "<blockquote>" in rendered
 
     def test_empty(self) -> None:
         # Arrange / Act / Assert
