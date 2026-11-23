@@ -59,7 +59,7 @@
 - `test_child_below_parent_terminates`: child rank 5, parent rank 0 → returns, both goals placed.
 - `test_empty`: `layout_tree([])` → no goals, no edges.
 
-Interleave fixture (from the spec's case): root 1 (0); A 2 (-6), B 3 (-3) children of 1; A's children 4 (-7), 5 (-4); B's child 6 (-5) — so 6 sits between A's children.
+Interleave fixture: root 1 (rank 0); A 2 (-3) and B 3 (-2) children of 1; A's children 4 (-6) and 5 (-4); B's child 6 (-5). Rows top to bottom: 4, 6, 5, A, B, root — B's child sits between A's children, every child above its parent.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -122,7 +122,7 @@ Expected: FAIL (`tree_nodes`, `/tree`, new `create_app` signature missing).
 
 - [ ] **Step 4: Implement**
 
-`core.tree_nodes`: query non-pruned goals, then drop any whose ancestor chain hits a pruned or missing goal. `web.create_app(database)`: open the engine once (`db.open_database`), `/tree` renders `tree.svg.j2` from `layout.layout_tree(core.tree_nodes(engine))`; `/` renders the page including the same fragment. SVG `<style>` holds both palettes (`@media (prefers-color-scheme: dark)`), label halo, edge style. `page.css` holds header, legend and the scroll container. First-load scroll to bottom: inline `onload`-free approach via `page.js` in Task 3 — for now the container renders without it.
+`core.tree_nodes`: query non-pruned goals, then drop any whose ancestor chain hits a pruned or missing goal. `web.create_app(database)`: open the engine once (`db.open_database`), `/tree` renders `tree.svg.j2` from `layout.layout_tree(core.tree_nodes(engine))`; `/` renders the page including the same fragment. SVG `<style>` holds both palettes (`@media (prefers-color-scheme: dark)`), label halo, edge style. `page.css` holds header, legend and the scroll container. First-load scroll to the bottom comes with `page.js` in Task 3.
 
 - [ ] **Step 5: Run tests, create snapshots, look at them**
 
