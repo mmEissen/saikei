@@ -38,5 +38,5 @@
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
   </section>
-  <p id="save-status" class="save-status" aria-live="polite"></p>
+  <p id="save-status" class="save-status" aria-live="polite">{% if message %}<span class="saved">{{ message }}</span>{% endif %}</p>
 </div>

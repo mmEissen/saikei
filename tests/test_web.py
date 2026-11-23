@@ -1220,6 +1220,32 @@ class TestSetStatus:
         assert _order(database)[0] == 3
         assert _status(database, 3) is models.Status.DOING
 
+    @pytest.mark.parametrize(
+        ("branch_id", "status", "message"),
+        [
+            pytest.param(4, "doing", "#1, #2 now doing", id="summary"),
+            pytest.param(4, "done", "Saved", id="no_side_effects"),
+        ],
+    )
+    def test_reports_result(
+        self, database: pathlib.Path, branch_id: int, status: str, message: str
+    ) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            f"/branches/{branch_id}/status", data={"status": status}, headers=HTMX
+        )
+
+        # Assert
+        shown = re.search(
+            r'id="save-status"[^>]*><span class="saved">([^<]*)</span>',
+            response.get_data(as_text=True),
+        )
+        assert shown is not None
+        assert shown[1] == message
+
     def test_stale_token(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()

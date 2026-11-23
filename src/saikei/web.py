@@ -112,7 +112,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error("invalid status")
         confirmed = flask.request.form.get("confirm")
         try:
-            core.set_status(engine, branch_id, status, confirmed=confirmed)
+            change = core.set_status(engine, branch_id, status, confirmed=confirmed)
         except core.ConfirmationNeededError as error:
             return flask.make_response(
                 flask.render_template(
@@ -131,7 +131,9 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error(str(error))
         return flask.make_response(
             flask.render_template(
-                "branch.html", branch=core.get_branch(engine, branch_id)
+                "branch.html",
+                branch=core.get_branch(engine, branch_id),
+                message=change.summary or "Saved",
             )
         )
 
