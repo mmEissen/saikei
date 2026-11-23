@@ -144,22 +144,6 @@ lingua = ["lingua (>=4.16)"]
 testing = ["pytest"]
 
 [[package]]
-name = "markdown"
-version = "3.11.3"
-description = "Python implementation of John Gruber's Markdown."
-optional = false
-python-versions = ">=3.11"
-groups = ["main"]
-files = [
-    {file = "markdown-3.11.3-py3-none-any.whl", hash = "sha256:e1a31a112232504d753e5c01bb8c2de90d3f0ba986b063e10770cf7695b09e73"},
-    {file = "markdown-3.11.3.tar.gz", hash = "sha256:81eb91631dc97ad1efbc76019ef0f80fe90ca49ddf81546752d79989c3bfff3e"},
-]
-
-[package.extras]
-docs = ["ghp-import (==2.1.0)", "justhtml (==3.11.2)", "mdx_gh_links (==0.4)", "mkdocstrings (==1.0.6)", "mkdocstrings-python (==1.16.8)", "pygments (==2.21.0)", "pymdown-extensions (==11.0.2)", "zensical (==0.0.62)"]
-testing = ["coverage", "pyyaml"]
-
-[[package]]
 name = "markupsafe"
 version = "3.0.4"
 description = "Safely add untrusted strings to HTML/XML markup."
@@ -607,4 +591,4 @@ watchdog = ["watchdog (>=2.3)"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4"
-content-hash = "1c2078d8bb6e7b16e9c1d3a64b86b72f44d79f1e170d17d0bc0db828212f2aee"
+content-hash = "a41496cc4cb7ffc983b2bcd217ce682a51a4b61571ae9c23d12d25049e0b0b99"

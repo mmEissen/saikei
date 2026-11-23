@@ -544,3 +544,97 @@ class TestTreeNodes:
 
         # Assert
         assert sorted(n.title for n in nodes) == ["B", "Root"]
+
+
+class TestEditTitle:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange / Act
+        core.edit_title(project_engine, tree["A"], "A2")
+
+        # Assert
+        assert core.get_goal(project_engine, tree["A"]).title == "A2"
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            pytest.param("", id="empty"),
+            pytest.param("   ", id="blank"),
+            pytest.param("a\nb", id="multiline"),
+        ],
+    )
+    def test_refuses_invalid_title(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int], title: str
+    ) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.InvalidTitleError):
+            core.edit_title(project_engine, tree["A"], title)
+        assert core.get_goal(project_engine, tree["A"]).title == "A"
+
+    def test_refuses_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.GoalNotFoundError):
+            core.edit_title(project_engine, 999, "X")
+
+    def test_refuses_pruned_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        # Act / Assert
+        with pytest.raises(core.GoalPrunedError):
+            core.edit_title(project_engine, tree["A"], "X")
+        assert core.get_goal(project_engine, tree["A"]).title == "A"
+
+    def test_edits_done_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", status=models.Status.DONE)
+
+        # Act
+        core.edit_title(project_engine, tree["A"], "Finished A")
+
+        # Assert
+        assert core.get_goal(project_engine, tree["A"]).title == "Finished A"
+
+
+class TestEditGoal:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange / Act
+        core.edit_goal(project_engine, tree["A"], "line 1\nline 2")
+
+        # Assert
+        assert core.get_goal(project_engine, tree["A"]).goal == "line 1\nline 2"
+
+    def test_allows_empty(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        core.edit_goal(project_engine, tree["A"], "something")
+
+        # Act
+        core.edit_goal(project_engine, tree["A"], "")
+
+        # Assert
+        assert core.get_goal(project_engine, tree["A"]).goal == ""
+
+    def test_refuses_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.GoalNotFoundError):
+            core.edit_goal(project_engine, 999, "X")
+
+    def test_refuses_pruned_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        # Act / Assert
+        with pytest.raises(core.GoalPrunedError):
+            core.edit_goal(project_engine, tree["A"], "X")
+        assert core.get_goal(project_engine, tree["A"]).goal == ""

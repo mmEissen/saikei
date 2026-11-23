@@ -48,18 +48,62 @@
       markSelected();
     }
   });
-  // A panel reload that fails (its goal was pruned or removed) closes the panel.
+  function isPanelField(element) {
+    return Boolean(element && element.closest && element.closest(".goal-panel input, .goal-panel textarea"));
+  }
+
+  function showSaveError(message) {
+    const status = document.getElementById("save-status");
+    if (!status) return;
+    const error = document.createElement("span");
+    error.className = "error";
+    error.textContent = message;
+    status.replaceChildren(error);
+  }
+
+  // A panel reload that fails (its goal was pruned or removed) closes the panel; a field's
+  // save that fails says so, instead of leaving "Saving…" on screen.
   document.body.addEventListener("htmx:responseError", (event) => {
-    if (event.detail.target && event.detail.target.id === "panel") closePanel();
+    if (isPanelField(event.detail.elt)) {
+      const code = event.detail.xhr.status;
+      showSaveError(code === 404 ? "Not saved: this goal no longer exists" : `Not saved (error ${code})`);
+    } else if (event.detail.target && event.detail.target.id === "panel") {
+      closePanel();
+    }
+  });
+  document.body.addEventListener("htmx:sendError", (event) => {
+    if (isPanelField(event.detail.elt)) showSaveError("Not saved: the server is not reachable");
+  });
+
+  // Live reloads of the panel are skipped while focus is inside it (so typing is never
+  // overwritten). Remember a skipped one and catch up as soon as focus leaves the panel.
+  let reloadSkipped = false;
+  document.body.addEventListener("htmx:sseMessage", () => {
+    if (document.activeElement && document.activeElement.closest(".goal-panel")) reloadSkipped = true;
+  });
+  document.addEventListener("focusout", (event) => {
+    if (!reloadSkipped || !panel.contains(event.target)) return;
+    if (event.relatedTarget && panel.contains(event.relatedTarget)) return;
+    reloadSkipped = false;
+    const id = openGoalId();
+    if (id) htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML" });
   });
 
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-close-panel]")) closePanel();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && openGoalId()) {
-      closePanel();
-      return;
+    if (event.key === "Escape") {
+      // In a field, Escape first leaves it (which saves); a second Escape closes the panel.
+      const field = event.target.closest && event.target.closest(".goal-panel input, .goal-panel textarea");
+      if (field) {
+        field.blur();
+        return;
+      }
+      if (openGoalId()) {
+        closePanel();
+        return;
+      }
     }
     // Goals in the tree are focusable; Enter or Space opens them like a click.
     const goal = event.target.closest && event.target.closest(".goal-tree g.goal");
@@ -68,6 +112,28 @@
       goal.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
   });
+
+  // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
+  document.body.addEventListener("htmx:beforeRequest", (event) => {
+    if (event.detail.elt.closest(".goal-panel input, .goal-panel textarea")) {
+      const status = document.getElementById("save-status");
+      if (status) status.textContent = "Saving…";
+    }
+  });
+
+  // The root goal text area grows with its content (CSS field-sizing where supported).
+  if (!CSS.supports("field-sizing", "content")) {
+    const grow = (area) => {
+      area.style.height = "auto";
+      area.style.height = `${area.scrollHeight}px`;
+    };
+    document.addEventListener("input", (event) => {
+      if (event.target.matches && event.target.matches(".goal-field")) grow(event.target);
+    });
+    document.body.addEventListener("htmx:afterSwap", () => {
+      document.querySelectorAll(".goal-field").forEach(grow);
+    });
+  }
 
   const match = /^#goal-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/goals/${match[1]}`, { target: "#panel", swap: "innerHTML" });

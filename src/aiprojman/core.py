@@ -284,3 +284,39 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
         for g in sorted(goals.values(), key=lambda g: (g.rank, g.id))
         if is_visible(g.id)
     ]
+
+
+def edit_title(engine: sqlalchemy.Engine, goal_id: int, title: str) -> None:
+    """Change a goal's title. Same rules as creating: not empty, a single line.
+
+    Raises
+    ------
+    EmptyTitleError, InvalidTitleError, GoalNotFoundError, GoalPrunedError
+        Nothing is changed.
+    """
+    _require_title(title)
+    with db.write_session(engine) as session:
+        _editable_goal(session, goal_id).title = title
+        session.commit()
+
+
+def edit_goal(engine: sqlalchemy.Engine, goal_id: int, goal: str) -> None:
+    """Change a goal's root goal text (any text, including empty).
+
+    Raises
+    ------
+    GoalNotFoundError, GoalPrunedError
+        Nothing is changed.
+    """
+    with db.write_session(engine) as session:
+        _editable_goal(session, goal_id).goal = goal
+        session.commit()
+
+
+def _editable_goal(session: sqlalchemy.orm.Session, goal_id: int) -> models.Goal:
+    goal = session.get(models.Goal, goal_id)
+    if goal is None:
+        raise GoalNotFoundError(goal_id)
+    if goal.pruned_at is not None:
+        raise GoalPrunedError(goal_id)
+    return goal
