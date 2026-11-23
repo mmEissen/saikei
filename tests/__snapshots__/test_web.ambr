@@ -7,7 +7,11 @@
       <span class="branch-id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
-    <p class="status status-doing">doing</p>
+    <div class="status-buttons" role="group" aria-label="Status">
+      <button type="button" aria-pressed="false" hx-post="/branches/2/status" hx-vals='{"status": "todo"}' hx-target="#panel">todo</button>
+      <button type="button" class="status-doing" aria-pressed="true" hx-post="/branches/2/status" hx-vals='{"status": "doing"}' hx-target="#panel">doing</button>
+      <button type="button" aria-pressed="false" hx-post="/branches/2/status" hx-vals='{"status": "done"}' hx-target="#panel">done</button>
+    </div>
     <dl>
       <dt>Parent</dt>
       <dd><a href="#branch-1" hx-get="/branches/1" hx-target="#panel">Root (#1)</a></dd>

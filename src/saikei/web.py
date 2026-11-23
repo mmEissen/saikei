@@ -9,7 +9,7 @@ import urllib.parse
 
 import flask
 
-from saikei import core, db, layout
+from saikei import core, db, layout, models
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -73,13 +73,8 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         try:
             child_id = core.create_branch(engine, branch_id, title)
         except (core.InvalidTitleError, core.BranchDoneError) as error:
-            # Show the error in the status line; keep the panel (and the typed title).
-            response = flask.make_response(
-                flask.render_template("save_status.html", error=str(error)), 422
-            )
-            response.headers["HX-Retarget"] = "#save-status"
-            response.headers["HX-Reswap"] = "innerHTML"
-            return response
+            # Keep the panel (and the typed title).
+            return status_line_error(str(error))
         # Enter: continue on the new branch (its goal text); Shift+Enter: stay here and
         # add the next sub-branch.
         shown, focus = (branch_id, "new-child") if stay else (child_id, "goal-text")
@@ -107,6 +102,47 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         except ValueError:
             return flask.render_template("save_status.html", error="invalid move"), 422
         return moved(lambda: core.step_branch(engine, branch_id, parsed))
+
+    @app.post("/branches/<int:branch_id>/status")
+    def set_status(branch_id: int) -> flask.Response:
+        value = require_shown_branch_and_field(branch_id, "status")
+        try:
+            status = models.Status(value)
+        except ValueError:
+            return status_line_error("invalid status")
+        confirmed = flask.request.form.get("confirm")
+        try:
+            core.set_status(engine, branch_id, status, confirmed=confirmed)
+        except core.ConfirmationNeededError as error:
+            return flask.make_response(
+                flask.render_template(
+                    "branch.html",
+                    branch=core.get_branch(engine, branch_id),
+                    change=error.change,
+                ),
+                409,
+            )
+        except (
+            core.BranchNotFoundError,
+            core.BranchPrunedError,
+            core.BranchDoneError,
+            core.OpenChildrenError,
+        ) as error:
+            return status_line_error(str(error))
+        return flask.make_response(
+            flask.render_template(
+                "branch.html", branch=core.get_branch(engine, branch_id)
+            )
+        )
+
+    def status_line_error(message: str) -> flask.Response:
+        """A 422 shown in the panel's status line, leaving the rest of the panel as is."""
+        response = flask.make_response(
+            flask.render_template("save_status.html", error=message), 422
+        )
+        response.headers["HX-Retarget"] = "#save-status"
+        response.headers["HX-Reswap"] = "innerHTML"
+        return response
 
     def moved(
         move: collections.abc.Callable[[], core.MoveResult],

@@ -1168,3 +1168,123 @@ class TestDragFeedback:
         assert 'id="move-status"' in page
         assert 'target: "#move-status"' in script
         assert '"move-status"' in script
+
+
+def _status(database: pathlib.Path, branch_id: int) -> models.Status:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_branch(engine, branch_id).status
+    finally:
+        engine.dispose()
+
+
+class TestSetStatus:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/4/status", data={"status": "doing"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert 'data-branch-id="4"' in response.get_data(as_text=True)
+        assert _status(database, 4) is models.Status.DOING
+
+    def test_needs_confirm(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+        token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
+        dialog = client.post(
+            "/branches/3/status", data={"status": "doing"}, headers=HTMX
+        )
+        body = dialog.get_data(as_text=True)
+        assert dialog.status_code == 409
+        assert "#3 moves to top priority; #1 now doing" in body
+        assert token in body
+        assert _order(database) == [4, 2, 3, 1]
+
+        # Act
+        response = client.post(
+            "/branches/3/status",
+            data={"status": "doing", "confirm": token},
+            headers=HTMX,
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert _order(database)[0] == 3
+        assert _status(database, 3) is models.Status.DOING
+
+    def test_stale_token(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/status",
+            data={"status": "doing", "confirm": "00000000"},
+            headers=HTMX,
+        )
+
+        # Assert
+        assert response.status_code == 409
+        assert _order(database) == [4, 2, 3, 1]
+        assert _status(database, 3) is models.Status.TODO
+
+    def test_refusal(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/2/status", data={"status": "done"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 422
+        assert "has open sub-branches #4" in response.get_data(as_text=True)
+        assert response.headers["HX-Retarget"] == "#save-status"
+
+    def test_invalid_status(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/2/status", data={"status": "finished"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 422
+        assert "invalid status" in response.get_data(as_text=True)
+
+    def test_requires_htmx(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/branches/4/status", data={"status": "doing"})
+
+        # Assert
+        assert response.status_code == 403
+        assert _status(database, 4) is models.Status.TODO
+
+
+class TestStatusButtons:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        # Assert
+        assert body.count('hx-post="/branches/3/status"') == 3
+        for status in ("todo", "doing", "done"):
+            assert f'"status": "{status}"' in body
+        assert body.count('aria-pressed="true"') == 1
