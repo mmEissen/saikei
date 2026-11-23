@@ -76,3 +76,9 @@ h1 { font-size: 1.4rem; margin: 0; }
 .save-status { min-height: 1.2em; margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: #d1435b; }
 .new-child-field { display: block; width: calc(100% + 10px); margin-top: 8px; font-size: .9rem; }
+
+.branch-tree g.branch[data-status="todo"][data-parent-id]:not([data-parent-id=""]),
+.branch-tree g.branch[data-status="doing"][data-parent-id]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }
+.branch-tree g.branch.dragging { cursor: grabbing; opacity: .7; }
+.branch-tree .drop-indicator { fill: var(--doing); pointer-events: none; }
+.branch-tree .drop-indicator.tie { fill: var(--doing); opacity: .2; }

@@ -174,6 +174,152 @@
     });
   }
 
+  // Drag a branch up or down to reprioritise it. Drop spots are rows (tie) and the gaps
+  // between rows (new row); spots below the parent's row or in the done rows are not offered,
+  // so the nearest allowed spot is used. Live tree refreshes wait until the drag ends.
+  const DRAG_THRESHOLD = 4;
+  let drag = null;
+  let treeRefreshHeld = false;
+  let suppressClick = false;
+
+  function treeBranches() {
+    return Array.from(document.querySelectorAll(".branch-tree g.branch"));
+  }
+
+  function svgY(svg, clientY) {
+    const point = svg.createSVGPoint();
+    point.y = clientY;
+    return point.matrixTransform(svg.getScreenCTM().inverse()).y;
+  }
+
+  function dropSpots(g) {
+    const id = g.getAttribute("data-branch-id");
+    const ownRow = Number(g.getAttribute("data-row"));
+    const parent = document.querySelector(
+      `.branch-tree g.branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
+    );
+    const parentRow = Number(parent.getAttribute("data-row"));
+    const rows = [];
+    let lowestDone = -1;
+    for (const branch of treeBranches()) {
+      const row = Number(branch.getAttribute("data-row"));
+      const rect = branch.querySelector("rect");
+      const centre = Number(rect.getAttribute("y")) + Number(rect.getAttribute("height")) / 2;
+      if (!rows[row]) rows[row] = { centre, others: [] };
+      if (branch.getAttribute("data-branch-id") !== id) rows[row].others.push(branch.getAttribute("data-branch-id"));
+      if (branch.getAttribute("data-status") === "done") lowestDone = Math.max(lowestDone, row);
+    }
+    const aloneInRow = rows[ownRow].others.length === 0;
+    const spots = [];
+    rows.forEach((row, r) => {
+      if (r > lowestDone && r < parentRow && row.others.length) {
+        spots.push({ y: row.centre, placement: "tie", target: row.others[0], row: r, unchanged: r === ownRow });
+      }
+    });
+    // Gap i is a new row between rows i-1 and i.
+    for (let i = lowestDone + 1; i <= parentRow; i++) {
+      const above = rows[i - 1];
+      const below = rows[i];
+      const y = above ? (above.centre + below.centre) / 2 : below.centre - 7.5;
+      const move = above && above.others.length
+        ? { placement: "below", target: above.others[0] }
+        : { placement: "above", target: below.others[0] };
+      if (!move.target) continue;
+      spots.push({ y, gap: true, ...move, unchanged: aloneInRow && (i === ownRow || i === ownRow + 1) });
+    }
+    return spots;
+  }
+
+  function showIndicator(svg, spot) {
+    let indicator = svg.querySelector(".drop-indicator");
+    if (!indicator) {
+      indicator = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      indicator.setAttribute("class", "drop-indicator");
+      svg.appendChild(indicator);
+    }
+    const height = spot.gap ? 2 : 12;
+    indicator.setAttribute("x", "0");
+    indicator.setAttribute("width", svg.getAttribute("width"));
+    indicator.setAttribute("y", String(spot.y - height / 2));
+    indicator.setAttribute("height", String(height));
+    indicator.classList.toggle("tie", !spot.gap);
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    const { g, svg } = drag;
+    g.removeAttribute("transform");
+    g.classList.remove("dragging");
+    const indicator = svg.querySelector(".drop-indicator");
+    if (indicator) indicator.remove();
+    drag = null;
+    if (treeRefreshHeld) {
+      treeRefreshHeld = false;
+      htmx.ajax("GET", "/tree", { target: "#tree", swap: "innerHTML" });
+    }
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || drag) return;
+    const g = event.target.closest && event.target.closest(".branch-tree g.branch");
+    if (!g || g.getAttribute("data-status") === "done" || !g.getAttribute("data-parent-id")) return;
+    const svg = g.ownerSVGElement;
+    drag = { g, svg, pointerId: event.pointerId, startY: event.clientY, started: false, spot: null };
+  });
+  document.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.started) {
+      if (Math.abs(event.clientY - drag.startY) < DRAG_THRESHOLD) return;
+      drag.started = true;
+      drag.spots = dropSpots(drag.g);
+      drag.originY = svgY(drag.svg, drag.startY);
+      drag.g.setPointerCapture(event.pointerId);
+      drag.g.classList.add("dragging");
+    }
+    const y = svgY(drag.svg, event.clientY);
+    drag.g.setAttribute("transform", `translate(0 ${y - drag.originY})`);
+    drag.spot = drag.spots.reduce(
+      (best, spot) => (!best || Math.abs(spot.y - y) < Math.abs(best.y - y) ? spot : best),
+      null
+    );
+    if (drag.spot) showIndicator(drag.svg, drag.spot);
+  });
+  document.addEventListener("pointerup", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (drag.started) {
+      suppressClick = true;
+      const { g, spot } = drag;
+      if (spot && !spot.unchanged) {
+        htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/move`, {
+          values: { placement: spot.placement, target: spot.target },
+          swap: "none",
+        });
+      }
+    }
+    endDrag();
+  });
+  document.addEventListener("pointercancel", endDrag);
+  // A drag ends with a click on the branch; it must not open the panel.
+  document.addEventListener("click", (event) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && drag && drag.started) {
+      event.stopImmediatePropagation();
+      suppressClick = true;
+      endDrag();
+    }
+  }, true);
+  document.body.addEventListener("htmx:beforeRequest", (event) => {
+    if (drag && drag.started && event.detail.elt.id === "tree") {
+      event.preventDefault();
+      treeRefreshHeld = true;
+    }
+  });
+
   const match = /^#branch-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });
 })();

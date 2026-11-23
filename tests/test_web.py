@@ -1139,3 +1139,17 @@ class TestTreeRowData:
             'data-branch-id="1" data-row="3" data-parent-id="" data-status="todo"'
             in svg
         )
+
+
+class TestDragScript:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert "pointerdown" in script
+        assert "/move" in script
+        assert "placement" in script
