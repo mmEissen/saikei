@@ -1185,3 +1185,332 @@ class TestStepBranchSkipsOwnDescendants:
         # Assert
         assert result.message == "already at the top"
         assert _rows(project_engine) == [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]]
+
+
+DOING = models.Status.DOING
+DONE = models.Status.DONE
+TODO = models.Status.TODO
+
+
+def _statuses(engine: sqlalchemy.Engine) -> dict[str, models.Status]:
+    return {goal.title: goal.status for goal in _goals(engine)}
+
+
+def _set_statuses(
+    engine: sqlalchemy.Engine, status: models.Status, *titles: str
+) -> None:
+    for title in titles:
+        _update(engine, title, status=status)
+
+
+class TestStatusChange:
+    def test_token_is_stable(self) -> None:
+        # Arrange
+        change = core.StatusChange(3, DOING, True, (1, 2), (7,))
+
+        # Act
+        token = change.token
+
+        # Assert
+        assert token == core.StatusChange(3, DOING, True, (1, 2), (7,)).token
+        assert len(token) == 8
+        assert token != core.StatusChange(3, DOING, True, (1, 2), (9,)).token
+
+    def test_summary(self) -> None:
+        # Arrange / Act / Assert
+        assert (
+            core.StatusChange(3, DOING, True, (1, 2), (7, 9)).summary
+            == "#3 moves to top priority; #1, #2 now doing; #7, #9 back to todo"
+        )
+        assert (
+            core.StatusChange(3, DONE, True, (), ()).summary
+            == "#3 moves below the done branches"
+        )
+
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            pytest.param(core.StatusChange(3, DOING, True, (), ()), True, id="moves"),
+            pytest.param(
+                core.StatusChange(3, DOING, False, (), (7,)), True, id="demotes"
+            ),
+            pytest.param(
+                core.StatusChange(3, DOING, False, (1,), ()), False, id="neither"
+            ),
+            pytest.param(
+                core.StatusChange(3, TODO, True, (), ()), False, id="todo_moves"
+            ),
+        ],
+    )
+    def test_needs_confirm(self, change: core.StatusChange, expected: bool) -> None:
+        # Arrange / Act / Assert
+        assert change.needs_confirm is expected
+
+
+class TestSetStatus:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        with pytest.raises(core.ConfirmationNeededError) as error:
+            core.set_status(project_engine, ids["x1"], DOING)
+        assert error.value.change == core.StatusChange(
+            ids["x1"], DOING, True, tuple(sorted((ids["X"], ids["Root"]))), ()
+        )
+        assert _rows(project_engine) == _ROWS
+
+        # Act
+        core.set_status(
+            project_engine, ids["x1"], DOING, confirmed=error.value.change.token
+        )
+
+        # Assert
+        assert _rows(project_engine) == [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
+        statuses = _statuses(project_engine)
+        assert [statuses[t] for t in ("x1", "X", "Root", "c2", "B")] == [
+            DOING,
+            DOING,
+            DOING,
+            TODO,
+            TODO,
+        ]
+
+    def test_already_top_no_confirm(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+
+        # Act
+        change = core.set_status(project_engine, ids["c2"], DOING)
+
+        # Assert
+        assert change == core.StatusChange(
+            ids["c2"], DOING, False, tuple(sorted((ids["B"], ids["Root"]))), ()
+        )
+        assert _rows(project_engine) == _ROWS
+        assert _statuses(project_engine)["c2"] is DOING
+
+    def test_tie_counts_as_top(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]])
+
+        # Act
+        change = core.set_status(project_engine, ids["x1"], DOING)
+
+        # Assert
+        assert change.moves is False
+        assert _rows(project_engine) == [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]]
+
+    def test_own_descendants_above_count_as_top(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        rows = [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]]
+        ids = _plant(project_engine, rows)
+
+        # Act
+        change = core.set_status(project_engine, ids["B"], DOING)
+
+        # Assert
+        assert change.moves is False
+        assert _rows(project_engine) == rows
+
+    def test_demotes_other_focus(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+        with pytest.raises(core.ConfirmationNeededError) as error:
+            core.set_status(project_engine, ids["x1"], DOING)
+
+        # Act
+        change = core.set_status(
+            project_engine, ids["x1"], DOING, confirmed=error.value.change.token
+        )
+
+        # Assert
+        assert change.demoted == tuple(sorted((ids["B"], ids["c2"])))
+        assert change.promoted == (ids["X"],)
+        statuses = _statuses(project_engine)
+        assert [statuses[t] for t in ("Root", "X", "x1", "B", "c2")] == [
+            DOING,
+            DOING,
+            DOING,
+            TODO,
+            TODO,
+        ]
+
+    def test_keeps_own_subtree_doing(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2")
+        with pytest.raises(core.ConfirmationNeededError) as error:
+            core.set_status(project_engine, ids["B"], DOING)
+
+        # Act
+        change = core.set_status(
+            project_engine, ids["B"], DOING, confirmed=error.value.change.token
+        )
+
+        # Assert
+        assert change.demoted == ()
+        assert _statuses(project_engine)["c2"] is DOING
+
+    def test_stale_token(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+
+        # Act / Assert
+        with pytest.raises(core.ConfirmationNeededError):
+            core.set_status(project_engine, ids["x1"], DOING, confirmed="00000000")
+        assert _rows(project_engine) == _ROWS
+        assert set(_statuses(project_engine).values()) == {TODO}
+
+    def test_done_leaves_tie(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(
+            project_engine,
+            [["d"], ["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]],
+            {**_BRANCHES, "d": "Root"},
+        )
+        _set_statuses(project_engine, DONE, "d")
+
+        # Act
+        change = core.set_status(project_engine, ids["c2"], DONE)
+
+        # Assert
+        assert change == core.StatusChange(ids["c2"], DONE, True, (), ())
+        assert _rows(project_engine) == [
+            ["d"],
+            ["c2"],
+            ["x1"],
+            ["c1"],
+            ["B"],
+            ["X"],
+            ["Root"],
+        ]
+        assert _statuses(project_engine)["c2"] is DONE
+
+    def test_done_already_in_place(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+
+        # Act
+        change = core.set_status(project_engine, ids["c2"], DONE)
+
+        # Assert
+        assert change.moves is False
+        assert _rows(project_engine) == _ROWS
+
+    def test_done_refuses_open_children(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+
+        # Act / Assert
+        with pytest.raises(core.OpenChildrenError) as error:
+            core.set_status(project_engine, ids["B"], DONE)
+        assert (
+            str(error.value)
+            == f"branch {ids['B']} has open sub-branches #{ids['c1']}, #{ids['c2']}"
+        )
+        assert _statuses(project_engine)["B"] is TODO
+
+    def test_reopen(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(
+            project_engine,
+            [["d1"], ["d2"], *_ROWS],
+            {**_BRANCHES, "d1": "Root", "d2": "Root"},
+        )
+        _set_statuses(project_engine, DONE, "d1", "d2")
+
+        # Act
+        change = core.set_status(project_engine, ids["d1"], TODO)
+
+        # Assert
+        assert change == core.StatusChange(ids["d1"], TODO, True, (), ())
+        assert _rows(project_engine) == [["d2"], ["d1"], *_ROWS]
+        assert _statuses(project_engine)["d1"] is TODO
+
+    def test_reopen_refuses_done_parent(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        ids = _plant(
+            project_engine,
+            [["dc"], ["d"], *_ROWS],
+            {**_BRANCHES, "d": "Root", "dc": "d"},
+        )
+        _set_statuses(project_engine, DONE, "d", "dc")
+
+        # Act / Assert
+        with pytest.raises(core.BranchDoneError):
+            core.set_status(project_engine, ids["dc"], TODO)
+        assert _statuses(project_engine)["dc"] is DONE
+
+    def test_doing_to_todo(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        # Act
+        change = core.set_status(project_engine, ids["B"], TODO)
+
+        # Assert
+        assert change == core.StatusChange(ids["B"], TODO, False, (), (ids["c2"],))
+        statuses = _statuses(project_engine)
+        assert [statuses[t] for t in ("Root", "B", "c2")] == [DOING, TODO, TODO]
+        assert _rows(project_engine) == _ROWS
+
+    def test_trunk_never_moves(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, [["d"], *_ROWS], {**_BRANCHES, "d": "Root"})
+        _set_statuses(project_engine, DONE, "d")
+
+        # Act
+        change = core.set_status(project_engine, ids["Root"], DOING)
+
+        # Assert
+        assert change.moves is False
+        assert _rows(project_engine) == [["d"], *_ROWS]
+        with pytest.raises(core.OpenChildrenError):
+            core.set_status(project_engine, ids["Root"], DONE)
+
+    def test_pruned_ignored(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "x1")
+        _update(project_engine, "x1", pruned_at=datetime.datetime(2026, 11, 23))
+        _update(project_engine, "c1", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        change = core.set_status(project_engine, ids["c2"], DOING)
+        core.set_status(project_engine, ids["c2"], DONE)
+        core.set_status(project_engine, ids["B"], DONE)
+
+        # Assert
+        assert change.demoted == ()
+        assert _statuses(project_engine)["B"] is DONE
+
+    def test_same_status_noop(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+
+        # Act
+        change = core.set_status(project_engine, ids["c2"], TODO)
+
+        # Assert
+        assert change == core.StatusChange(ids["c2"], TODO, False, (), ())
+        assert _rows(project_engine) == _ROWS
+
+    def test_refusals(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "x1", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act / Assert
+        with pytest.raises(core.BranchNotFoundError):
+            core.set_status(project_engine, 999, DONE)
+        with pytest.raises(core.BranchPrunedError):
+            core.set_status(project_engine, ids["x1"], DONE)

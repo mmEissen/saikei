@@ -2,6 +2,7 @@
 
 import dataclasses
 import enum
+import hashlib
 import os
 import pathlib
 import unicodedata
@@ -352,6 +353,188 @@ def step_branch(
     # A separate transaction: move_branch re-checks everything, so a change in between at
     # worst moves relative to a slightly older neighbour.
     return move_branch(engine, branch_id, placement, target_id)
+
+
+class OpenChildrenError(Exception):
+    def __init__(self, branch_id: int, child_ids: list[int]) -> None:
+        listed = ", ".join(f"#{child_id}" for child_id in child_ids)
+        super().__init__(f"branch {branch_id} has open sub-branches {listed}")
+
+
+@dataclasses.dataclass(frozen=True)
+class StatusChange:
+    """What ``set_status`` does (or would do) to the tree."""
+
+    branch_id: int
+    status: models.Status
+    moves: bool
+    """The branch's row changes."""
+    promoted: tuple[int, ...]
+    """Ancestors going from to-do to doing, ascending ids."""
+    demoted: tuple[int, ...]
+    """Branches going from doing to to-do, ascending ids."""
+
+    @property
+    def needs_confirm(self) -> bool:
+        return self.status is models.Status.DOING and (self.moves or bool(self.demoted))
+
+    @property
+    def token(self) -> str:
+        """Short fingerprint: equal changes have equal tokens."""
+        fields = (
+            self.branch_id,
+            self.status.value,
+            self.moves,
+            self.promoted,
+            self.demoted,
+        )
+        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+    @property
+    def summary(self) -> str:
+        def listed(ids: tuple[int, ...]) -> str:
+            return ", ".join(f"#{branch_id}" for branch_id in ids)
+
+        parts: list[str] = []
+        if self.moves:
+            where = (
+                "below the done branches"
+                if self.status is models.Status.DONE
+                else "to top priority"
+            )
+            parts.append(f"#{self.branch_id} moves {where}")
+        if self.promoted:
+            parts.append(f"{listed(self.promoted)} now doing")
+        if self.demoted:
+            parts.append(f"{listed(self.demoted)} back to todo")
+        return "; ".join(parts)
+
+
+class ConfirmationNeededError(Exception):
+    """The change has side effects the caller has not confirmed; nothing was changed."""
+
+    def __init__(self, change: StatusChange) -> None:
+        super().__init__(change.summary)
+        self.change = change
+
+
+def set_status(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    status: models.Status,
+    *,
+    confirmed: str | None = None,
+) -> StatusChange:
+    """Set a branch's status, keeping the priority rules true, and return what changed.
+
+    - Doing: the branch moves to the top open row (directly below the done rows) unless every
+      open row above it holds only its descendants; its to-do ancestors become doing; every
+      other doing branch outside its path to the trunk and its subtree becomes to-do.
+    - Done: needs every visible child done; the branch gets its own row directly below the
+      done rows.
+    - Reopening (done to to-do/doing): needs the parent open; the branch moves to the top
+      open row.
+    - Doing to to-do: its doing descendants become to-do too; nothing moves.
+
+    The trunk never moves. Only visible branches (see ``tree_nodes``) take part. The same
+    status as now changes nothing.
+
+    Raises
+    ------
+    ConfirmationNeededError
+        The change ``needs_confirm`` and ``confirmed`` is not its ``token``.
+    BranchNotFoundError, BranchPrunedError, OpenChildrenError, BranchDoneError
+        Nothing is changed. Not visible counts as pruned.
+    """
+    done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
+    with db.write_session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        rows = _rows(session)
+        own_row = next((index for index, row in enumerate(rows) if branch in row), None)
+        if own_row is None:
+            raise BranchPrunedError(branch_id)
+        if branch.status is status:
+            return StatusChange(branch_id, status, False, (), ())
+        visible = {b.id: b for row in rows for b in row}
+        if status is done:
+            open_children = sorted(
+                b.id
+                for b in visible.values()
+                if b.parent_id == branch_id and b.status is not done
+            )
+            if open_children:
+                raise OpenChildrenError(branch_id, open_children)
+        elif (
+            branch.status is done
+            and branch.parent_id is not None
+            and visible[branch.parent_id].status is done
+        ):
+            raise BranchDoneError(
+                branch.parent_id, "its sub-branches cannot be reopened"
+            )
+
+        descendants = _descendant_ids(branch_id, rows)
+        ancestors: list[int] = []
+        parent_id = branch.parent_id
+        while parent_id is not None:
+            ancestors.append(parent_id)
+            parent_id = visible[parent_id].parent_id
+
+        above = [b for row in rows[:own_row] for b in row]
+        row_mates = [b for b in rows[own_row] if b is not branch]
+        if branch.parent_id is None or (status is todo and branch.status is doing):
+            moves = False
+        elif status is done:
+            moves = bool(row_mates) or any(b.status is not done for b in above)
+        else:
+            below = [b for row in rows[own_row + 1 :] for b in row]
+            top = all(
+                b.status is done or b.id in descendants for b in above
+            ) and not any(b.status is done for b in row_mates + below)
+            moves = not top
+
+        promoted: list[int] = []
+        demoted: list[int] = []
+        if status is doing:
+            promoted = [a for a in ancestors if visible[a].status is todo]
+            demoted = [
+                b.id
+                for b in visible.values()
+                if b.status is doing
+                and b.id != branch_id
+                and b.id not in ancestors
+                and b.id not in descendants
+            ]
+        elif status is todo:
+            demoted = [d for d in descendants if visible[d].status is doing]
+        change = StatusChange(
+            branch_id, status, moves, tuple(sorted(promoted)), tuple(sorted(demoted))
+        )
+        if change.needs_confirm and confirmed != change.token:
+            raise ConfirmationNeededError(change)
+
+        branch.status = status
+        for promoted_id in change.promoted:
+            visible[promoted_id].status = doing
+        for demoted_id in change.demoted:
+            visible[demoted_id].status = todo
+        if moves:
+            others = [
+                row for row in ([b for b in r if b is not branch] for r in rows) if row
+            ]
+            lowest_done_row = max(
+                (
+                    index
+                    for index, row in enumerate(others)
+                    if any(b.status is done for b in row)
+                ),
+                default=-1,
+            )
+            _place(others, branch, lowest_done_row + 1, tie=False)
+        session.commit()
+        return change
 
 
 def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:
