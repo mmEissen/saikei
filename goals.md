@@ -27,7 +27,7 @@
           Goal: When clicking a goal in the UI it opens a details view for that goal to the side, showing the root goal
       - Edit Goal - Done
         Goal: The title and the root_goal can be updated in the UI and CLI
-      - Create (Branch) Goal UI 
+      - Create (Branch) Goal UI - Done
         Goal: A new sub-goal can be created from the UI
       - Undo/redo (cmd-z)
         Goal: add undo functionality for all actions in the UI in a way that can be reused by upcoming features to hook into easily
@@ -38,5 +38,5 @@
       - Pruning (deleting)
         Goal: Be able to prune branches and leaves from the tree
       - Naming
-        Goal: Improve project name to be more interesting and the elements like `goal` to be more meaningful and unambiguous (root goal could mean the root goal in the tree or the root goal property of a goal node)
+        Goal: Improve project name (bonsaika) to be more interesting and the elements like `goal` to be more meaningful and unambiguous (root goal could mean the root goal in the tree or the root goal property of a goal node)
 
