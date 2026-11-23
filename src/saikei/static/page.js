@@ -72,10 +72,22 @@
     status.replaceChildren(error);
   }
 
+  function showMoveError(message) {
+    const status = document.getElementById("move-status");
+    if (!status) return;
+    const error = document.createElement("span");
+    error.className = "error";
+    error.textContent = message;
+    status.replaceChildren(error);
+  }
+
   // A panel reload that fails (its branch was pruned or removed) closes the panel; a field's
   // save that fails says so, instead of leaving "Saving…" on screen.
   document.body.addEventListener("htmx:responseError", (event) => {
-    if (isPanelField(event.detail.elt)) {
+    if (event.detail.target && event.detail.target.id === "move-status") {
+      const code = event.detail.xhr.status;
+      showMoveError(code === 404 ? "Not moved: this branch no longer exists" : `Not moved (error ${code})`);
+    } else if (isPanelField(event.detail.elt)) {
       const code = event.detail.xhr.status;
       showSaveError(code === 404 ? "Not saved: this branch no longer exists" : `Not saved (error ${code})`);
     } else if (event.detail.target && event.detail.target.id === "panel") {
@@ -83,6 +95,9 @@
     }
   });
   document.body.addEventListener("htmx:sendError", (event) => {
+    if (event.detail.target && event.detail.target.id === "move-status") {
+      showMoveError("Not moved: the server is not reachable");
+    }
     if (isPanelField(event.detail.elt)) showSaveError("Not saved: the server is not reachable");
   });
 
@@ -206,7 +221,10 @@
       const rect = branch.querySelector("rect");
       const centre = Number(rect.getAttribute("y")) + Number(rect.getAttribute("height")) / 2;
       if (!rows[row]) rows[row] = { centre, others: [] };
-      if (branch.getAttribute("data-branch-id") !== id) rows[row].others.push(branch.getAttribute("data-branch-id"));
+      // Other branches a drop can name as its target: done branches never are.
+      if (branch.getAttribute("data-branch-id") !== id && branch.getAttribute("data-status") !== "done") {
+        rows[row].others.push(branch.getAttribute("data-branch-id"));
+      }
       if (branch.getAttribute("data-status") === "done") lowestDone = Math.max(lowestDone, row);
     }
     const aloneInRow = rows[ownRow].others.length === 0;
@@ -288,11 +306,18 @@
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (drag.started) {
       suppressClick = true;
+      // A touch drag ends without a click; the flag must not eat the next tap.
+      setTimeout(() => { suppressClick = false; }, 0);
       const { g, spot } = drag;
-      if (spot && !spot.unchanged) {
+      // Releasing outside the tree cancels.
+      const box = scroller.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right
+        && event.clientY >= box.top && event.clientY <= box.bottom;
+      if (inside && spot && !spot.unchanged) {
         htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/move`, {
           values: { placement: spot.placement, target: spot.target },
-          swap: "none",
+          target: "#move-status",
+          swap: "innerHTML",
         });
       }
     }

@@ -1153,3 +1153,18 @@ class TestDragScript:
         assert "pointerdown" in script
         assert "/move" in script
         assert "placement" in script
+
+
+class TestDragFeedback:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        page = client.get("/").get_data(as_text=True)
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: drops report into a status line next to the tree, errors included
+        assert 'id="move-status"' in page
+        assert 'target: "#move-status"' in script
+        assert '"move-status"' in script

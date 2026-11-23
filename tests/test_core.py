@@ -1143,3 +1143,45 @@ class TestStepBranch:
         with pytest.raises(error):
             core.step_branch(project_engine, ids[branch], core.Direction.UP)
         assert _all_ranks(project_engine) == before
+
+
+class TestStepBranchSkipsOwnDescendants:
+    @pytest.mark.parametrize(
+        ("direction", "expected"),
+        [
+            pytest.param(
+                "up", [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]], id="up"
+            ),
+            pytest.param(
+                "tie-up", [["c2"], ["c1"], ["B", "x1"], ["X"], ["Root"]], id="tie_up"
+            ),
+        ],
+    )
+    def test_happy_path(
+        self,
+        project_engine: sqlalchemy.Engine,
+        direction: str,
+        expected: list[list[str]],
+    ) -> None:
+        # Arrange: the row directly above B holds only its child c1
+        ids = _plant(project_engine, _ROWS)
+
+        # Act
+        result = core.step_branch(project_engine, ids["B"], core.Direction(direction))
+
+        # Assert
+        assert _rows(project_engine) == expected
+        assert result.message is None
+
+    def test_only_descendants_above_is_top(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        ids = _plant(project_engine, [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]])
+
+        # Act
+        result = core.step_branch(project_engine, ids["B"], core.Direction.UP)
+
+        # Assert
+        assert result.message == "already at the top"
+        assert _rows(project_engine) == [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]]

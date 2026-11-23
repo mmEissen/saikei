@@ -318,16 +318,24 @@ def step_branch(
             raise TrunkMoveError
         if branch.status is models.Status.DONE:
             raise DoneBranchMoveError(branch_id)
-        neighbour_row = own_row + 1 if direction is Direction.DOWN else own_row - 1
-        neighbours = (
-            [b for b in rows[neighbour_row] if b.status is not models.Status.DONE]
-            if 0 <= neighbour_row < len(rows)
-            else []
-        )
-        if not neighbours:
+        # Rows holding only the branch's own descendants are skipped: stepping past them
+        # would lift them straight back above the branch and change nothing.
+        descendants = _descendant_ids(branch_id, rows)
+        step = 1 if direction is Direction.DOWN else -1
+        neighbour_row = own_row + step
+        target_id: int | None = None
+        while 0 <= neighbour_row < len(rows):
+            row = rows[neighbour_row]
+            if any(b.status is models.Status.DONE for b in row):
+                break
+            others = [b for b in row if b.id not in descendants]
+            if others:
+                target_id = others[0].id
+                break
+            neighbour_row += step
+        if target_id is None:
             edge = "bottom" if direction is Direction.DOWN else "top"
             return MoveResult(f"already at the {edge}")
-        target_id = neighbours[0].id
     placement = {
         Direction.UP: Placement.ABOVE,
         Direction.DOWN: Placement.BELOW,
