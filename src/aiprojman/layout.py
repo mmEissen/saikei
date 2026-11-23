@@ -156,8 +156,19 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             )
 
         def corners_free(c: int) -> bool:
+            # The trunk turns into each child: that corner must not sit on another goal's
+            # square or label. A child entered from the left also needs room right next to
+            # the trunk, or an earlier goal on its row would force its edge over a label.
             return all(
-                grid.at(row_of[k.id], c) not in (_SQUARE, _LABEL) for k in children
+                grid.at(row_of[k.id], c) not in (_SQUARE, _LABEL)
+                and (
+                    from_below(k)
+                    or all(
+                        grid.at(row_of[k.id], c + 1 + i) is None
+                        for i in range(label_columns(_label(k)) + 1)
+                    )
+                )
+                for k in children
             )
 
         # Beyond everything placed so far every cell is empty, so the search is bounded;

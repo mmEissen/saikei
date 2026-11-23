@@ -148,7 +148,8 @@ class TestLayoutTree:
 
         # Assert
         assert len(tree.goals) == len(nodes)
-        _assert_layout_rules(tree, nodes, allow_edge_crossings=tree.crossings)
+        # The placement fallback may route an incoming edge behind a label in rare cases.
+        _assert_layout_rules(tree, nodes, allow_edge_crossings=1)
 
 
 def _assert_layout_rules(
