@@ -55,8 +55,8 @@ def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:
     """Server-sent events: ``tree-changed`` whenever any connection commits to the database.
 
     SQLite's ``data_version`` changes when another connection commits. The first message
-    (a comment) is sent once the starting version is known, so nothing committed after it
-    can be missed.
+    is a ``tree-changed`` sent once the starting version is known, so nothing committed
+    before or after the connection can be missed.
     """
     # Used by one thread at a time, but the thread may change between messages (the server
     # can resume a stream elsewhere), so the default same-thread check is off.
@@ -68,7 +68,9 @@ def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:
             return row[0]
 
         version = data_version()
-        yield ": connected\n\n"
+        # A page may have missed changes while it had no connection (first load racing a
+        # commit, server restart, reconnect): every connection starts with a refresh.
+        yield "event: tree-changed\ndata: \n\n"
         last_sent = time.monotonic()
         while True:
             time.sleep(POLL_SECONDS)

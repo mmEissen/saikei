@@ -250,6 +250,10 @@ def _wait_for(predicate: collections.abc.Callable[[], bool], seconds: float) -> 
     return False
 
 
+def _changes(stream: _Stream) -> int:
+    return sum(chunk.count("event: tree-changed") for chunk in stream.chunks)
+
+
 @pytest.fixture
 def fast_events(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(web, "POLL_SECONDS", 0.05)
@@ -261,7 +265,7 @@ class TestEvents:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange
         stream = _Stream(web.create_app(database).test_client())
-        assert _wait_for(lambda: any("connected" in c for c in stream.chunks), 2)
+        assert _wait_for(lambda: _changes(stream) == 1, 2)
 
         # Act
         engine = core.open_project(database.parent.parent)
@@ -270,9 +274,7 @@ class TestEvents:
 
         # Assert
         try:
-            assert _wait_for(
-                lambda: any("event: tree-changed" in c for c in stream.chunks), 2
-            )
+            assert _wait_for(lambda: _changes(stream) == 2, 2)
         finally:
             stream.stop()
 
@@ -287,7 +289,19 @@ class TestEvents:
         # Assert
         lines = [line for chunk in stream.chunks for line in chunk.splitlines() if line]
         assert any(line == ": heartbeat" for line in lines)
-        assert all(line.startswith(":") for line in lines)
+        assert _changes(stream) == 1  # only the one sent on connect
+
+    def test_first_message_is_a_change(self, database: pathlib.Path) -> None:
+        # Arrange: a page may have missed changes while it had no connection (server
+        # restart, reconnect), so every new connection starts with a refresh
+        stream = _Stream(web.create_app(database).test_client())
+
+        # Act
+        assert _wait_for(lambda: bool(stream.chunks), 2)
+        stream.stop()
+
+        # Assert
+        assert stream.chunks[0].startswith("event: tree-changed\n")
 
     def test_content_type(self, database: pathlib.Path) -> None:
         # Arrange / Act
