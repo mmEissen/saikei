@@ -1,7 +1,11 @@
+import collections.abc
 import html.parser
 import pathlib
+import threading
+import time
 
 import flask
+import flask.testing
 import pytest
 import sqlalchemy
 import sqlalchemy.orm
@@ -210,6 +214,104 @@ class TestIndex:
 
         # Assert
         assert [r.status_code for r in responses] == [200, 200]
+
+
+class _Stream:
+    """Reads an event stream in a background thread. The stream is closed from that same
+    thread (closing a generator from another thread while it runs is an error)."""
+
+    def __init__(self, client: flask.testing.FlaskClient) -> None:
+        self.chunks: list[str] = []
+        self._stop = threading.Event()
+        self._response = client.get("/events", buffered=False)
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        try:
+            for chunk in self._response.iter_encoded():
+                self.chunks.append(chunk.decode())
+                if self._stop.is_set():
+                    break
+        finally:
+            self._response.close()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+
+
+def _wait_for(predicate: collections.abc.Callable[[], bool], seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.fixture
+def fast_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(web, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(web, "HEARTBEAT_SECONDS", 0.2)
+
+
+@pytest.mark.usefixtures("fast_events")
+class TestEvents:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        stream = _Stream(web.create_app(database).test_client())
+        assert _wait_for(lambda: any("connected" in c for c in stream.chunks), 2)
+
+        # Act
+        engine = core.open_project(database.parent.parent)
+        core.create_goal(engine, 1, "New")
+        engine.dispose()
+
+        # Assert
+        try:
+            assert _wait_for(
+                lambda: any("event: tree-changed" in c for c in stream.chunks), 2
+            )
+        finally:
+            stream.stop()
+
+    def test_heartbeat_without_changes(self, database: pathlib.Path) -> None:
+        # Arrange
+        stream = _Stream(web.create_app(database).test_client())
+
+        # Act
+        time.sleep(0.6)
+        stream.stop()
+
+        # Assert
+        lines = [line for chunk in stream.chunks for line in chunk.splitlines() if line]
+        assert any(line == ": heartbeat" for line in lines)
+        assert all(line.startswith(":") for line in lines)
+
+    def test_content_type(self, database: pathlib.Path) -> None:
+        # Arrange / Act
+        response = web.create_app(database).test_client().get("/events", buffered=False)
+        response.close()
+
+        # Assert
+        assert response.mimetype == "text/event-stream"
+
+
+class TestPageScript:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        page = client.get("/").get_data(as_text=True)
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert 'src="/static/page.js"' in page
+        assert "htmx:beforeSwap" in script
+        assert "htmx:afterSwap" in script
+        assert "scrollHeight" in script
 
 
 class TestRun:

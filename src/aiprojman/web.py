@@ -1,10 +1,18 @@
 """Web UI entrypoint, used by the human."""
 
+import collections.abc
 import pathlib
+import sqlite3
+import time
 
 import flask
 
 from aiprojman import core, db, layout
+
+POLL_SECONDS = 0.5
+"""How often /events checks the database for changes."""
+HEARTBEAT_SECONDS = 15.0
+"""How often /events sends a comment line when nothing changed, to keep the stream alive."""
 
 
 def create_app(database: pathlib.Path) -> flask.Flask:
@@ -32,7 +40,48 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         svg = flask.render_template("tree.svg", **render_context())
         return flask.Response(svg, mimetype="image/svg+xml")
 
+    @app.get("/events")
+    def events() -> flask.Response:
+        return flask.Response(
+            _change_events(database),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
+
     return app
+
+
+def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:
+    """Server-sent events: ``tree-changed`` whenever any connection commits to the database.
+
+    SQLite's ``data_version`` changes when another connection commits. The first message
+    (a comment) is sent once the starting version is known, so nothing committed after it
+    can be missed.
+    """
+    # Used by one thread at a time, but the thread may change between messages (the server
+    # can resume a stream elsewhere), so the default same-thread check is off.
+    connection = sqlite3.connect(database, timeout=5, check_same_thread=False)
+    try:
+
+        def data_version() -> int:
+            row: tuple[int] = connection.execute("PRAGMA data_version").fetchone()
+            return row[0]
+
+        version = data_version()
+        yield ": connected\n\n"
+        last_sent = time.monotonic()
+        while True:
+            time.sleep(POLL_SECONDS)
+            current = data_version()
+            if current != version:
+                version = current
+                last_sent = time.monotonic()
+                yield "event: tree-changed\ndata: \n\n"
+            elif time.monotonic() - last_sent >= HEARTBEAT_SECONDS:
+                last_sent = time.monotonic()
+                yield ": heartbeat\n\n"
+    finally:
+        connection.close()
 
 
 def run(database: pathlib.Path, host: str, port: int) -> None:
