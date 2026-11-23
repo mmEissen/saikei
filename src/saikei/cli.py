@@ -99,6 +99,46 @@ def branch(parent_id: int, title: str, goal: str) -> None:
     click.echo(branch_id)
 
 
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
+@click.option("--above", type=int, metavar="OTHER", help="New row above OTHER's row.")
+@click.option("--below", type=int, metavar="OTHER", help="New row below OTHER's row.")
+@click.option("--tie", type=int, metavar="OTHER", help="Into OTHER's row.")
+def move(branch_id: int, above: int | None, below: int | None, tie: int | None) -> None:
+    """Move branch ID to a new row above or below OTHER's row, or into OTHER's row (--tie).
+
+    A branch stays above its parent and below the done branches; sub-branches that would end
+    up below it move up with it. Prints a note when the branch was placed elsewhere.
+    """
+    given = [
+        (placement, target)
+        for placement, target in (
+            (core.Placement.ABOVE, above),
+            (core.Placement.BELOW, below),
+            (core.Placement.TIE, tie),
+        )
+        if target is not None
+    ]
+    if len(given) != 1:
+        raise click.UsageError("give exactly one of --above, --below, --tie")
+    [(placement, target_id)] = given
+    engine = _open_project()
+    try:
+        result = core.move_branch(engine, branch_id, placement, target_id)
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.BranchDoneError,
+        core.TrunkMoveError,
+        core.SameBranchMoveError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    if result.message is not None:
+        click.echo(result.message)
+
+
 @main.command(name="list")
 @click.option("--all", "include_done", is_flag=True, help="Also show done branches.")
 def list_(include_done: bool) -> None:

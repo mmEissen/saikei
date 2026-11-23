@@ -1,3 +1,4 @@
+import datetime
 import logging
 import pathlib
 
@@ -512,3 +513,130 @@ class TestEditGoal:
         # Assert
         assert result.exit_code == 1
         assert "does not exist" in result.output
+
+
+@pytest.fixture
+def move_project(project: pathlib.Path) -> pathlib.Path:
+    """Rows top first: C (4, child of A), A (2), B (3), Root (1)."""
+    engine = core.open_project(project)
+    core.create_branch(engine, 1, "A")
+    core.create_branch(engine, 1, "B")
+    core.create_branch(engine, 2, "C")
+    engine.dispose()
+    return project
+
+
+def _order(project: pathlib.Path) -> list[tuple[int, int]]:
+    engine = core.open_project(project)
+    try:
+        return [(view.rank, view.id) for view in core.list_branches(engine)]
+    finally:
+        engine.dispose()
+
+
+class TestMove:
+    @pytest.mark.parametrize(
+        ("args", "expected"),
+        [
+            pytest.param(
+                ["3", "--above", "4"], [(0, 3), (1, 4), (2, 2), (3, 1)], id="above"
+            ),
+            pytest.param(
+                ["2", "--below", "3"], [(0, 4), (1, 3), (2, 2), (3, 1)], id="below"
+            ),
+            pytest.param(
+                ["3", "--tie", "2"], [(0, 4), (1, 2), (1, 3), (2, 1)], id="tie"
+            ),
+        ],
+    )
+    def test_happy_path(
+        self,
+        move_project: pathlib.Path,
+        args: list[str],
+        expected: list[tuple[int, int]],
+    ) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["move", *args])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert _order(move_project) == expected
+
+    def test_clamp_prints_message(self, move_project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["move", "4", "--below", "2"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == "placed directly above parent #2\n"
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            pytest.param(["3"], id="none"),
+            pytest.param(["3", "--above", "2", "--tie", "4"], id="two"),
+        ],
+    )
+    def test_requires_exactly_one_option(
+        self, move_project: pathlib.Path, args: list[str]
+    ) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["move", *args])
+
+        # Assert
+        assert result.exit_code == 2
+        assert _order(move_project) == [(0, 4), (1, 2), (2, 3), (3, 1)]
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            pytest.param(["99", "--above", "2"], "does not exist", id="missing"),
+            pytest.param(["1", "--above", "2"], "trunk cannot be moved", id="trunk"),
+            pytest.param(["5", "--above", "2"], "keep their place", id="done"),
+            pytest.param(["2", "--tie", "2"], "relative to itself", id="same"),
+            pytest.param(["6", "--above", "2"], "is pruned", id="pruned"),
+        ],
+    )
+    def test_refusals(
+        self, move_project: pathlib.Path, args: list[str], message: str
+    ) -> None:
+        # Arrange
+        engine = core.open_project(move_project)
+        core.create_branch(engine, 1, "Done")
+        core.create_branch(engine, 1, "Pruned")
+        with sqlalchemy.orm.Session(engine) as session:
+            session.get_one(models.Branch, 5).status = models.Status.DONE
+            session.get_one(models.Branch, 6).pruned_at = datetime.datetime(
+                2026, 11, 23
+            )
+            session.commit()
+        engine.dispose()
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["move", *args])
+
+        # Assert
+        assert result.exit_code == 1
+        assert message in result.output
+
+    def test_no_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["move", "2", "--above", "3"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "run `bonsai init` first" in result.output
