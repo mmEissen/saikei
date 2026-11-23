@@ -261,27 +261,35 @@ def move_branch(
         if target_row >= parent_row if tie else position > parent_row:
             tie, position = False, parent_row
             message = f"placed directly above parent #{branch.parent_id}"
-        if tie:
-            rows[target_row].append(branch)
-            own_row = target_row
-        else:
-            rows.insert(position, [branch])
-            own_row = position
-
-        descendants = _descendant_ids(branch_id, rows)
-        lifted: list[list[models.Branch]] = []
-        for row in rows[own_row:]:
-            moving = [b for b in row if b.id in descendants]
-            if moving:
-                lifted.append(moving)
-                row[:] = [b for b in row if b.id not in descendants]
-        rows = rows[:own_row] + lifted + [row for row in rows[own_row:] if row]
-
-        for index, row in enumerate(rows):
-            for b in row:
-                b.rank = index
+        _place(rows, branch, target_row if tie else position, tie=tie)
         session.commit()
         return MoveResult(message)
+
+
+def _place(
+    rows: list[list[models.Branch]], branch: models.Branch, row: int, *, tie: bool
+) -> None:
+    """Put ``branch`` into ``rows[row]`` (``tie``) or a new row before index ``row``, then
+    lift its descendants at or below it into new rows directly above it (keeping their order
+    and ties) and renumber every row (rank = row index). ``rows`` must not hold ``branch``.
+    """
+    if tie:
+        rows[row].append(branch)
+    else:
+        rows.insert(row, [branch])
+
+    descendants = _descendant_ids(branch.id, rows)
+    lifted: list[list[models.Branch]] = []
+    for current in rows[row:]:
+        moving = [b for b in current if b.id in descendants]
+        if moving:
+            lifted.append(moving)
+            current[:] = [b for b in current if b.id not in descendants]
+    placed = rows[:row] + lifted + [current for current in rows[row:] if current]
+
+    for index, current in enumerate(placed):
+        for b in current:
+            b.rank = index
 
 
 class Direction(enum.StrEnum):
