@@ -76,6 +76,17 @@ class TestTree:
         assert response.mimetype == "image/svg+xml"
         assert response.get_data(as_text=True) == svg_snapshot
 
+    def test_labels_branches(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/tree").get_data(as_text=True)
+
+        # Assert
+        assert 'aria-label="Branch tree"' in body
+        assert 'hx-get="/branches/1"' in body
+
     def test_ties(
         self, tmp_path: pathlib.Path, svg_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
@@ -163,7 +174,7 @@ class TestTree:
         assert sorted(parser.labels) == ["B (#3)", "Root (#1)"]
 
 
-class TestGoalsAreClickable:
+class TestBranchesAreClickable:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()
@@ -173,13 +184,13 @@ class TestGoalsAreClickable:
 
         # Assert
         for branch_id in (1, 2, 3, 4):
-            assert f'data-goal-id="{branch_id}"' in body
-            assert f'hx-get="/goals/{branch_id}"' in body
+            assert f'data-branch-id="{branch_id}"' in body
+            assert f'hx-get="/branches/{branch_id}"' in body
         assert body.count('tabindex="0"') == 4
         assert body.count('hx-target="#panel"') == 4
 
 
-class TestGoalPanel:
+class TestBranchPanel:
     def test_happy_path(
         self, database: pathlib.Path, snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
@@ -188,7 +199,7 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.get("/goals/2")
+        response = client.get("/branches/2")
 
         # Assert
         assert response.status_code == 200
@@ -199,20 +210,32 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/2").get_data(as_text=True)
+        body = client.get("/branches/2").get_data(as_text=True)
 
         # Assert
         assert 'value="A"' in body and "#2" in body
-        assert 'hx-get="/goals/1"' in body  # parent
-        assert 'hx-get="/goals/4"' in body  # child
-        assert 'href="#goal-4"' in body
+        assert 'hx-get="/branches/1"' in body  # parent
+        assert 'hx-get="/branches/4"' in body  # child
+        assert 'href="#branch-4"' in body
+
+    def test_goal_heading(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/2").get_data(as_text=True)
+
+        # Assert
+        assert "<h3>Goal</h3>" in body
+        assert 'aria-label="Goal"' in body
+        assert "Root goal" not in body
 
     def test_root_without_goal_text(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/1").get_data(as_text=True)
+        body = client.get("/branches/1").get_data(as_text=True)
 
         # Assert
         assert "></textarea>" in body
@@ -223,7 +246,7 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/2").get_data(as_text=True)
+        body = client.get("/branches/2").get_data(as_text=True)
 
         # Assert
         assert "&lt;/textarea&gt;&lt;script&gt;" in body
@@ -234,13 +257,13 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/2").get_data(as_text=True)
+        body = client.get("/branches/2").get_data(as_text=True)
 
         # Assert
         assert 'name="title"' in body and 'value="A"' in body
         assert 'name="goal"' in body
-        assert 'hx-post="/goals/2/title"' in body
-        assert 'hx-post="/goals/2/goal"' in body
+        assert 'hx-post="/branches/2/title"' in body
+        assert 'hx-post="/branches/2/goal"' in body
         assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
         assert body.count('hx-target="#save-status"') == 2
         assert 'id="save-status"' in body
@@ -250,17 +273,17 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/2").get_data(as_text=True)
+        body = client.get("/branches/2").get_data(as_text=True)
 
         # Assert
         assert 'hx-trigger="sse:tree-changed[' in body
-        assert "document.activeElement" in body and ".goal-panel" in body
+        assert "document.activeElement" in body and ".branch-panel" in body
 
     @pytest.mark.parametrize(
         "path",
         [
-            pytest.param("/goals/99", id="missing"),
-            pytest.param("/goals/abc", id="not_a_number"),
+            pytest.param("/branches/99", id="missing"),
+            pytest.param("/branches/abc", id="not_a_number"),
         ],
     )
     def test_missing(self, database: pathlib.Path, path: str) -> None:
@@ -276,7 +299,7 @@ class TestGoalPanel:
         client = web.create_app(database).test_client()
 
         # Act / Assert
-        assert client.get("/goals/4").status_code == 404
+        assert client.get("/branches/4").status_code == 404
 
 
 HTMX = {"HX-Request": "true"}
@@ -296,7 +319,7 @@ class TestSaveTitle:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/title", data={"title": "A2"}, headers=HTMX)
+        response = client.post("/branches/2/title", data={"title": "A2"}, headers=HTMX)
 
         # Assert
         assert response.status_code == 200
@@ -308,21 +331,21 @@ class TestSaveTitle:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/title", data={"title": ""}, headers=HTMX)
+        response = client.post("/branches/2/title", data={"title": ""}, headers=HTMX)
 
         # Assert
         assert response.status_code == 422
         assert "must not be empty" in response.get_data(as_text=True)
         assert _title(database, 2) == "A"
 
-    def test_missing_goal(self, database: pathlib.Path) -> None:
+    def test_missing_branch(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()
 
         # Act / Assert
         assert (
             client.post(
-                "/goals/99/title", data={"title": "X"}, headers=HTMX
+                "/branches/99/title", data={"title": "X"}, headers=HTMX
             ).status_code
             == 404
         )
@@ -334,7 +357,9 @@ class TestSaveTitle:
 
         # Act / Assert
         assert (
-            client.post("/goals/4/title", data={"title": "X"}, headers=HTMX).status_code
+            client.post(
+                "/branches/4/title", data={"title": "X"}, headers=HTMX
+            ).status_code
             == 404
         )
 
@@ -343,14 +368,16 @@ class TestSaveTitle:
         client = web.create_app(database).test_client()
 
         # Act / Assert
-        assert client.post("/goals/2/title", data={}, headers=HTMX).status_code == 400
+        assert (
+            client.post("/branches/2/title", data={}, headers=HTMX).status_code == 400
+        )
 
     def test_refuses_requests_not_from_htmx(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/title", data={"title": "X"})
+        response = client.post("/branches/2/title", data={"title": "X"})
 
         # Assert
         assert response.status_code == 403
@@ -362,7 +389,9 @@ class TestSaveTitle:
         headers = {**HTMX, "Origin": "https://evil.example"}
 
         # Act
-        response = client.post("/goals/2/title", data={"title": "X"}, headers=headers)
+        response = client.post(
+            "/branches/2/title", data={"title": "X"}, headers=headers
+        )
 
         # Assert
         assert response.status_code == 403
@@ -376,7 +405,7 @@ class TestSaveTitle:
         # Act / Assert
         assert (
             client.post(
-                "/goals/2/title", data={"title": "X"}, headers=headers
+                "/branches/2/title", data={"title": "X"}, headers=headers
             ).status_code
             == 200
         )
@@ -390,7 +419,7 @@ class TestHostCheck:
         # Act
         page = client.get("/", base_url="http://evil.example:8765")
         save = client.post(
-            "/goals/2/title",
+            "/branches/2/title",
             data={"title": "X"},
             headers={**HTMX, "Origin": "http://evil.example:8765"},
             base_url="http://evil.example:8765",
@@ -427,7 +456,7 @@ class TestSaveGoal:
 
         # Act
         response = client.post(
-            "/goals/2/goal", data={"goal": "line 1\nline 2"}, headers=HTMX
+            "/branches/2/goal", data={"goal": "line 1\nline 2"}, headers=HTMX
         )
 
         # Assert
@@ -442,7 +471,7 @@ class TestSaveGoal:
 
         # Act / Assert
         assert (
-            client.post("/goals/2/goal", data={"goal": ""}, headers=HTMX).status_code
+            client.post("/branches/2/goal", data={"goal": ""}, headers=HTMX).status_code
             == 200
         )
 
@@ -649,7 +678,7 @@ class TestPanelWiring:
         assert 'id="panel"' in page
         assert page.index('sse-connect="/events"') < page.index('id="panel"')
         for needle in (
-            "#goal-",
+            "#branch-",
             "Escape",
             "htmx:responseError",
             "selected",
@@ -719,12 +748,14 @@ class TestCreateChild:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/children", data={"title": "New"}, headers=HTMX)
+        response = client.post(
+            "/branches/2/children", data={"title": "New"}, headers=HTMX
+        )
 
         # Assert
         assert response.status_code == 200
         body = response.get_data(as_text=True)
-        assert 'data-goal-id="5"' in body
+        assert 'data-branch-id="5"' in body
         assert 'value="New"' in body
         assert re.search(r'<textarea class="goal-field"[^>]*data-autofocus', body)
         engine = _engine_for(database)
@@ -737,13 +768,13 @@ class TestCreateChild:
 
         # Act
         response = client.post(
-            "/goals/2/children", data={"title": "New", "stay": "1"}, headers=HTMX
+            "/branches/2/children", data={"title": "New", "stay": "1"}, headers=HTMX
         )
 
         # Assert
         assert response.status_code == 200
         body = response.get_data(as_text=True)
-        assert 'data-goal-id="2"' in body
+        assert 'data-branch-id="2"' in body
         assert "New (#5)" in body
         assert re.search(r'<input class="new-child-field"[^>]*data-autofocus', body)
 
@@ -754,7 +785,7 @@ class TestCreateChild:
         # Act
         for title in ("X", "Y", "Z"):
             client.post(
-                "/goals/3/children", data={"title": title, "stay": "1"}, headers=HTMX
+                "/branches/3/children", data={"title": title, "stay": "1"}, headers=HTMX
             )
 
         # Assert
@@ -768,13 +799,13 @@ class TestCreateChild:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/children", data={"title": ""}, headers=HTMX)
+        response = client.post("/branches/2/children", data={"title": ""}, headers=HTMX)
 
         # Assert
         assert response.status_code == 422
         assert "must not be empty" in response.get_data(as_text=True)
         assert response.headers["HX-Retarget"] == "#save-status"
-        assert client.get("/goals/5").status_code == 404
+        assert client.get("/branches/5").status_code == 404
 
     def test_done_parent(self, database: pathlib.Path) -> None:
         # Arrange
@@ -782,12 +813,14 @@ class TestCreateChild:
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post("/goals/2/children", data={"title": "New"}, headers=HTMX)
+        response = client.post(
+            "/branches/2/children", data={"title": "New"}, headers=HTMX
+        )
 
         # Assert
         assert response.status_code == 422
         assert "is done" in response.get_data(as_text=True)
-        assert client.get("/goals/5").status_code == 404
+        assert client.get("/branches/5").status_code == 404
 
     def test_missing_parent(self, database: pathlib.Path) -> None:
         # Arrange
@@ -796,7 +829,7 @@ class TestCreateChild:
         # Act / Assert
         assert (
             client.post(
-                "/goals/99/children", data={"title": "X"}, headers=HTMX
+                "/branches/99/children", data={"title": "X"}, headers=HTMX
             ).status_code
             == 404
         )
@@ -809,7 +842,7 @@ class TestCreateChild:
         # Act / Assert
         assert (
             client.post(
-                "/goals/4/children", data={"title": "X"}, headers=HTMX
+                "/branches/4/children", data={"title": "X"}, headers=HTMX
             ).status_code
             == 404
         )
@@ -820,7 +853,8 @@ class TestCreateChild:
 
         # Act / Assert
         assert (
-            client.post("/goals/2/children", data={}, headers=HTMX).status_code == 400
+            client.post("/branches/2/children", data={}, headers=HTMX).status_code
+            == 400
         )
 
     def test_refuses_requests_not_from_htmx(self, database: pathlib.Path) -> None:
@@ -828,7 +862,9 @@ class TestCreateChild:
         client = web.create_app(database).test_client()
 
         # Act / Assert
-        assert client.post("/goals/2/children", data={"title": "X"}).status_code == 403
+        assert (
+            client.post("/branches/2/children", data={"title": "X"}).status_code == 403
+        )
 
 
 class TestNewChildField:
@@ -837,12 +873,12 @@ class TestNewChildField:
         client = web.create_app(database).test_client()
 
         # Act
-        body = client.get("/goals/2").get_data(as_text=True)
+        body = client.get("/branches/2").get_data(as_text=True)
         script = client.get("/static/page.js").get_data(as_text=True)
 
         # Assert
         assert 'class="new-child-field"' in body
-        assert 'hx-post="/goals/2/children"' in body
+        assert 'hx-post="/branches/2/children"' in body
         assert "<form" not in body
         for needle in ("shiftKey", "stay", "data-autofocus"):
             assert needle in script

@@ -42,33 +42,33 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         svg = flask.render_template("tree.svg", **render_context())
         return flask.Response(svg, mimetype="image/svg+xml")
 
-    @app.get("/goals/<int:branch_id>")
-    def goal(branch_id: int) -> str:
+    @app.get("/branches/<int:branch_id>")
+    def branch(branch_id: int) -> str:
         if branch_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
         return flask.render_template(
-            "goal.html", goal=core.get_branch(engine, branch_id)
+            "branch.html", branch=core.get_branch(engine, branch_id)
         )
 
-    @app.post("/goals/<int:branch_id>/title")
+    @app.post("/branches/<int:branch_id>/title")
     def save_title(branch_id: int) -> tuple[str, int]:
-        title = require_shown_goal_and_field(branch_id, "title")
+        title = require_shown_branch_and_field(branch_id, "title")
         try:
             core.edit_title(engine, branch_id, title)
         except core.InvalidTitleError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
         return flask.render_template("save_status.html", error=None), 200
 
-    @app.post("/goals/<int:branch_id>/goal")
+    @app.post("/branches/<int:branch_id>/goal")
     def save_goal(branch_id: int) -> tuple[str, int]:
         core.edit_goal(
-            engine, branch_id, require_shown_goal_and_field(branch_id, "goal")
+            engine, branch_id, require_shown_branch_and_field(branch_id, "goal")
         )
         return flask.render_template("save_status.html", error=None), 200
 
-    @app.post("/goals/<int:branch_id>/children")
+    @app.post("/branches/<int:branch_id>/children")
     def create_child(branch_id: int) -> flask.Response:
-        title = require_shown_goal_and_field(branch_id, "title")
+        title = require_shown_branch_and_field(branch_id, "title")
         stay = flask.request.form.get("stay") == "1"
         try:
             child_id = core.create_branch(engine, branch_id, title)
@@ -80,16 +80,16 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             response.headers["HX-Retarget"] = "#save-status"
             response.headers["HX-Reswap"] = "innerHTML"
             return response
-        # Enter: continue on the new goal (its root goal text); Shift+Enter: stay here and
-        # add the next sub-goal.
+        # Enter: continue on the new branch (its goal text); Shift+Enter: stay here and
+        # add the next sub-branch.
         shown, focus = (branch_id, "new-child") if stay else (child_id, "goal-text")
         return flask.make_response(
             flask.render_template(
-                "goal.html", goal=core.get_branch(engine, shown), focus=focus
+                "branch.html", branch=core.get_branch(engine, shown), focus=focus
             )
         )
 
-    def require_shown_goal_and_field(branch_id: int, field: str) -> str:
+    def require_shown_branch_and_field(branch_id: int, field: str) -> str:
         if branch_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
         value = flask.request.form.get(field)
