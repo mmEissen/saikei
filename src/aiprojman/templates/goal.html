@@ -1,0 +1,20 @@
+{%- macro goal_link(goal_id, title) -%}
+<a href="#goal-{{ goal_id }}" hx-get="/goals/{{ goal_id }}" hx-target="#panel">{{ title }} (#{{ goal_id }})</a>
+{%- endmacro -%}
+<div class="goal-panel" data-goal-id="{{ goal.id }}" hx-get="/goals/{{ goal.id }}" hx-trigger="sse:tree-changed" hx-target="#panel">
+  <header>
+    <h2>{{ goal.title }} (#{{ goal.id }})</h2>
+    <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
+  </header>
+  <p class="status status-{{ goal.status.value }}">{{ goal.status.value }}</p>
+  <dl>
+    <dt>Parent</dt>
+    <dd>{% if goal.parent_id is not none %}{{ goal_link(goal.parent_id, goal.parent_title) }}{% else %}–{% endif %}</dd>
+    <dt>Children</dt>
+    <dd>{% for child in goal.children %}{{ goal_link(child.id, child.title) }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</dd>
+  </dl>
+  <section>
+    <h3>Root goal</h3>
+    <div class="goal-text">{{ goal_text }}</div>
+  </section>
+</div>

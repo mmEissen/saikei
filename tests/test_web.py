@@ -161,6 +161,119 @@ class TestTree:
         assert sorted(parser.labels) == ["B (#3)", "Root (#1)"]
 
 
+class TestGoalsAreClickable:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/tree").get_data(as_text=True)
+
+        # Assert
+        for goal_id in (1, 2, 3, 4):
+            assert f'data-goal-id="{goal_id}"' in body
+            assert f'hx-get="/goals/{goal_id}"' in body
+        assert body.count('tabindex="0"') == 4
+        assert body.count('hx-target="#panel"') == 4
+
+
+class TestRenderGoalText:
+    def test_happy_path(self) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text("*hi*")
+
+        # Assert
+        assert "<em>hi</em>" in rendered
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("<script>alert(1)</script>", id="script"),
+            pytest.param('<img src=x onerror="alert(1)">', id="img_onerror"),
+        ],
+    )
+    def test_escapes_raw_html(self, text: str) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text(text)
+
+        # Assert
+        assert "<script" not in rendered
+        assert "<img" not in rendered
+        assert "&lt;" in rendered
+
+    def test_keeps_links(self) -> None:
+        # Arrange / Act
+        rendered = web.render_goal_text("[x](https://e.org)")
+
+        # Assert
+        assert '<a href="https://e.org">x</a>' in rendered
+
+    def test_empty(self) -> None:
+        # Arrange / Act / Assert
+        assert web.render_goal_text("  ") == "(none)"
+
+
+class TestGoalPanel:
+    def test_happy_path(
+        self, database: pathlib.Path, snapshot: syrupy.assertion.SnapshotAssertion
+    ) -> None:
+        # Arrange
+        _set(database, 2, goal="Make *A* happen", status=models.Status.DOING)
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.get("/goals/2")
+
+        # Assert
+        assert response.status_code == 200
+        assert response.get_data(as_text=True) == snapshot
+
+    def test_links(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/2").get_data(as_text=True)
+
+        # Assert
+        assert "A (#2)" in body
+        assert 'hx-get="/goals/1"' in body  # parent
+        assert 'hx-get="/goals/4"' in body  # child
+        assert 'href="#goal-4"' in body
+
+    def test_root_without_goal_text(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/1").get_data(as_text=True)
+
+        # Assert
+        assert "(none)" in body
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param("/goals/99", id="missing"),
+            pytest.param("/goals/abc", id="not_a_number"),
+        ],
+    )
+    def test_missing(self, database: pathlib.Path, path: str) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert client.get(path).status_code == 404
+
+    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 2, pruned_at=sqlalchemy.func.now())
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert client.get("/goals/4").status_code == 404
+
+
 class TestIndex:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange
@@ -348,3 +461,25 @@ class TestRun:
         assert calls == [
             {"host": "127.0.0.1", "port": 8765, "debug": False, "load_dotenv": False}
         ]
+
+
+class TestPanelWiring:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        page = client.get("/").get_data(as_text=True)
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert 'id="panel"' in page
+        assert page.index('sse-connect="/events"') < page.index('id="panel"')
+        for needle in (
+            "#goal-",
+            "Escape",
+            "htmx:responseError",
+            "selected",
+            "data-close-panel",
+        ):
+            assert needle in script

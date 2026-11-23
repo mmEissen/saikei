@@ -18,6 +18,10 @@
 .goal-tree .t-done { fill: var(--muted); }
 .goal-tree .t-doing { font-weight: 500; }
 .goal-tree .t-root { font-size: 12px; font-weight: 600; }
+.goal-tree g.goal { cursor: pointer; }
+.goal-tree g.goal:focus { outline: none; }
+.goal-tree g.goal:focus-visible text { text-decoration: underline; }
+.goal-tree g.selected rect { stroke: var(--fg); stroke-width: 2.5; }
 </style>
 <g class="edges">
 {%- for edge in tree.edges %}
@@ -27,8 +31,10 @@
 <g class="goals">
 {%- for goal in tree.goals %}
 {%- set size = root_size if goal.is_root else node_size %}
+<g class="goal" data-goal-id="{{ goal.id }}" hx-get="/goals/{{ goal.id }}" hx-target="#panel" tabindex="0" role="button" aria-label="{{ goal.label }}">
 <rect x="{{ n(goal.x - size / 2) }}" y="{{ n(goal.y - size / 2) }}" width="{{ size }}" height="{{ size }}" rx="2" class="n-{{ goal.status.value }}"/>
 <text x="{{ n(goal.x + size / 2 + 5) }}" y="{{ n(goal.y + 0.5) }}" class="t-{{ 'root' if goal.is_root else goal.status.value }}">{{ goal.label }}</text>
+</g>
 {%- endfor %}
 </g>
 </svg>

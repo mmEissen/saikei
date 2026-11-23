@@ -1,0 +1,22 @@
+# serializer version: 1
+# name: TestGoalPanel.test_happy_path
+  '''
+  <div class="goal-panel" data-goal-id="2" hx-get="/goals/2" hx-trigger="sse:tree-changed" hx-target="#panel">
+    <header>
+      <h2>A (#2)</h2>
+      <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
+    </header>
+    <p class="status status-doing">doing</p>
+    <dl>
+      <dt>Parent</dt>
+      <dd><a href="#goal-1" hx-get="/goals/1" hx-target="#panel">Root (#1)</a></dd>
+      <dt>Children</dt>
+      <dd><a href="#goal-4" hx-get="/goals/4" hx-target="#panel">C (#4)</a></dd>
+    </dl>
+    <section>
+      <h3>Root goal</h3>
+      <div class="goal-text"><p>Make <em>A</em> happen</p></div>
+    </section>
+  </div>
+  '''
+# ---

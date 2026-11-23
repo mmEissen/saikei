@@ -19,11 +19,14 @@
     <span><i class="todo"></i>To do</span>
     <span>Higher row = higher priority · same row = order not decided</span>
   </div>
-  <main id="tree-scroll" class="canvas" hx-ext="sse" sse-connect="/events">
-    <div id="tree" hx-get="/tree" hx-trigger="sse:tree-changed" hx-swap="innerHTML">
-      {% include "tree.svg" %}
-    </div>
-  </main>
+  <div class="layout" hx-ext="sse" sse-connect="/events">
+    <main id="tree-scroll" class="canvas">
+      <div id="tree" hx-get="/tree" hx-trigger="sse:tree-changed" hx-swap="innerHTML">
+        {% include "tree.svg" %}
+      </div>
+    </main>
+    <aside id="panel" aria-live="polite"></aside>
+  </div>
   <script src="/static/page.js"></script>
 </body>
 </html>

@@ -1,11 +1,14 @@
 """Web UI entrypoint, used by the human."""
 
 import collections.abc
+import html
 import pathlib
 import sqlite3
 import time
 
 import flask
+import markdown
+import markupsafe
 
 from aiprojman import core, db, layout
 
@@ -40,6 +43,15 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         svg = flask.render_template("tree.svg", **render_context())
         return flask.Response(svg, mimetype="image/svg+xml")
 
+    @app.get("/goals/<int:goal_id>")
+    def goal(goal_id: int) -> str:
+        if goal_id not in {node.id for node in core.tree_nodes(engine)}:
+            flask.abort(404)
+        details = core.get_goal(engine, goal_id)
+        return flask.render_template(
+            "goal.html", goal=details, goal_text=render_goal_text(details.goal)
+        )
+
     @app.get("/events")
     def events() -> flask.Response:
         return flask.Response(
@@ -49,6 +61,17 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         )
 
     return app
+
+
+def render_goal_text(text: str) -> markupsafe.Markup:
+    """Render a goal's text from markdown for the panel.
+
+    Raw HTML in the text is escaped first: the agent writes goal text, and it must never
+    run as markup in the page. Markdown syntax (emphasis, lists, links) still works.
+    """
+    if not text.strip():
+        return markupsafe.Markup("(none)")
+    return markupsafe.Markup(markdown.markdown(html.escape(text, quote=False)))
 
 
 def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:
