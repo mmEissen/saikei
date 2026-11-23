@@ -3,9 +3,11 @@ import pathlib
 
 import click.testing
 import pytest
+import sqlalchemy
+import sqlalchemy.orm
 
 import aiprojman
-from aiprojman import cli, core, web
+from aiprojman import cli, core, models, web
 
 
 class TestVersion:
@@ -258,3 +260,172 @@ class TestBranch:
         # Assert
         assert result.exit_code == 1
         assert "run `aiprojman init` first" in result.output
+
+
+def _branch_a_and_bee(runner: click.testing.CliRunner) -> None:
+    runner.invoke(cli.main, ["branch", "1", "A"])
+    runner.invoke(cli.main, ["branch", "1", "Bee"])
+
+
+def _mark_done(folder: pathlib.Path, *goal_ids: int) -> None:
+    engine = core.open_project(folder)
+    with sqlalchemy.orm.Session(engine) as session:
+        session.execute(
+            sqlalchemy.update(models.Goal)
+            .where(models.Goal.id.in_(goal_ids))
+            .values(status=models.Status.DONE)
+        )
+        session.commit()
+    engine.dispose()
+
+
+class TestList:
+    def test_happy_path(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+
+        # Act
+        result = runner.invoke(cli.main, ["list"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == (
+            "RANK  ID  STATUS  TITLE  PARENT\n"
+            "   0   2  todo    A           1\n"
+            "   1   3  todo    Bee         1\n"
+            "   2   1  todo    Test        -\n"
+        )
+
+    def test_all_includes_done(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+        _mark_done(project, 2)
+
+        # Act
+        default = runner.invoke(cli.main, ["list"])
+        everything = runner.invoke(cli.main, ["list", "--all"])
+
+        # Assert
+        assert " A " not in default.output
+        assert everything.output.splitlines()[1] == "   0   2  done    A           1"
+
+    def test_nothing_to_show(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+        _mark_done(project, 1, 2, 3)
+
+        # Act
+        result = runner.invoke(cli.main, ["list"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == "No goals to show.\n"
+
+    def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["list"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "run `aiprojman init` first" in result.output
+
+
+class TestShow:
+    def test_happy_path(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+        runner.invoke(cli.main, ["branch", "2", "C", "--goal", "Do C"])
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "4"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == (
+            "# C (#4)\n"
+            "\n"
+            "Status: todo\n"
+            "Parent: #2 A\n"
+            "Children: -\n"
+            "\n"
+            "## Root goal\n"
+            "\n"
+            "Do C\n"
+        )
+
+    def test_root_without_goal_text(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "1"])
+
+        # Assert
+        assert "Parent: -\n" in result.output
+        assert "Children: #2, #3\n" in result.output
+        assert result.output.endswith("## Root goal\n\n(none)\n")
+
+    def test_missing_goal(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "99"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "goal 99 does not exist" in result.output
+
+    def test_rejects_non_numeric_id(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "abc"])
+
+        # Assert
+        assert result.exit_code == 2
+
+
+class TestShowPruned:
+    def test_marks_pruned_goal(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        _branch_a_and_bee(runner)
+        engine = core.open_project(project)
+        with sqlalchemy.orm.Session(engine) as session:
+            session.execute(
+                sqlalchemy.update(models.Goal)
+                .where(models.Goal.id == 2)
+                .values(pruned_at=sqlalchemy.func.now())
+            )
+            session.commit()
+        engine.dispose()
+
+        # Act
+        result = runner.invoke(cli.main, ["show", "2"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert "Status: todo (pruned)\n" in result.output
+
+
+class TestBranchTitle:
+    def test_rejects_multiline_title(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["branch", "1", "Two\nlines"])
+
+        # Assert
+        assert result.exit_code == 2
+        assert "single line" in result.output

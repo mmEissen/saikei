@@ -339,3 +339,176 @@ class TestCreateGoal:
         with pytest.raises(core.EmptyTitleError):
             core.create_goal(project_engine, _root_id(project_engine), title)
         assert _ranks(project_engine) == before
+
+
+@pytest.fixture
+def tree(project_engine: sqlalchemy.Engine) -> dict[str, int]:
+    """Root with children A and B; stored ranks A -2, B -1, Root 0."""
+    root_id = _root_id(project_engine)
+    a_id = core.create_goal(project_engine, root_id, "A")
+    b_id = core.create_goal(project_engine, root_id, "B")
+    return {"Root": root_id, "A": a_id, "B": b_id}
+
+
+class TestListGoals:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        expected = [
+            (0, tree["A"], "A", tree["Root"]),
+            (1, tree["B"], "B", tree["Root"]),
+            (2, tree["Root"], "Root", None),
+        ]
+
+        # Act
+        views = core.list_goals(project_engine)
+
+        # Assert
+        assert [(v.rank, v.id, v.title, v.parent_id) for v in views] == expected
+
+    def test_hides_done_by_default(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", status=models.Status.DONE)
+
+        # Act
+        default = core.list_goals(project_engine)
+        everything = core.list_goals(project_engine, include_done=True)
+
+        # Assert
+        assert [(v.rank, v.title) for v in default] == [(0, "B"), (1, "Root")]
+        assert [v.title for v in everything] == ["A", "B", "Root"]
+
+    def test_hides_pruned(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        views = core.list_goals(project_engine, include_done=True)
+
+        # Assert
+        assert [v.title for v in views] == ["B", "Root"]
+
+    def test_dense_rank_for_ties(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", rank=-5)
+        _update(project_engine, "B", rank=-5)
+
+        # Act
+        views = core.list_goals(project_engine)
+
+        # Assert
+        assert [v.rank for v in views] == [0, 0, 1]
+        assert [v.id for v in views] == [tree["A"], tree["B"], tree["Root"]]
+
+
+class TestGetGoal:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        c_id = core.create_goal(project_engine, tree["A"], "C", "Do C")
+
+        # Act
+        details = core.get_goal(project_engine, c_id)
+
+        # Assert
+        assert details == core.GoalDetails(
+            id=c_id,
+            title="C",
+            goal="Do C",
+            status=models.Status.TODO,
+            parent_id=tree["A"],
+            parent_title="A",
+            children=(),
+            pruned=False,
+        )
+
+    def test_root_with_children(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange / Act
+        details = core.get_goal(project_engine, tree["Root"])
+
+        # Assert
+        assert details.parent_id is None
+        assert details.parent_title is None
+        assert details.children == (tree["A"], tree["B"])
+
+    def test_leaves_out_pruned_children(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        details = core.get_goal(project_engine, tree["Root"])
+
+        # Assert
+        assert details.children == (tree["B"],)
+
+    def test_shows_done_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", status=models.Status.DONE)
+
+        # Act
+        details = core.get_goal(project_engine, tree["A"])
+
+        # Assert
+        assert details.status is models.Status.DONE
+
+    def test_raises_for_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.GoalNotFoundError):
+            core.get_goal(project_engine, 999)
+
+
+class TestRequireSingleLineTitle:
+    @pytest.mark.parametrize(
+        "title",
+        [
+            pytest.param("Two\nlines", id="newline"),
+            pytest.param("Tab\there", id="tab"),
+            pytest.param("Escape\x1b[31m", id="control_character"),
+        ],
+    )
+    def test_create_goal_refuses(
+        self, project_engine: sqlalchemy.Engine, title: str
+    ) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.InvalidTitleError, match="single line"):
+            core.create_goal(project_engine, _root_id(project_engine), title)
+
+    def test_init_project_refuses(self, tmp_path: pathlib.Path) -> None:
+        # Arrange / Act / Assert
+        with pytest.raises(core.InvalidTitleError):
+            core.init_project(tmp_path, "Two\nlines")
+        assert not (tmp_path / ".aiprojman").exists()
+
+    def test_empty_title_is_an_invalid_title(self) -> None:
+        # Arrange / Act / Assert
+        assert issubclass(core.EmptyTitleError, core.InvalidTitleError)
+
+
+class TestGetGoalPruned:
+    def test_marks_pruned_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        pruned = core.get_goal(project_engine, tree["A"])
+        live = core.get_goal(project_engine, tree["B"])
+
+        # Assert
+        assert pruned.pruned is True
+        assert live.pruned is False
