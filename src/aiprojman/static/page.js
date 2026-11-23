@@ -32,6 +32,11 @@
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id === "tree") {
       fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    } else if (event.detail.target.id === "panel") {
+      // Fresh panel content is the catch-up. Clearing the mark before the swap also keeps
+      // the removal of the focused field (reported as focus leaving the panel) from
+      // triggering another reload.
+      reloadSkipped = false;
     }
   });
   document.body.addEventListener("htmx:afterSwap", (event) => {

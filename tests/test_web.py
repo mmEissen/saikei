@@ -862,3 +862,22 @@ class TestCatchUpKeepsTyping:
         assert ".new-child-field" in script.split("focusout", 1)[1]
         assert "X-Catch-Up" in script
         assert "shouldSwap = false" in script
+
+
+class TestPanelSwapCountsAsCatchUp:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange: replacing the panel removes the focused field, which the browser reports
+        # as focus leaving the panel; that must not trigger a catch-up reload (it would
+        # replace the fresh panel and lose the focus the server asked for)
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: some htmx:beforeSwap handler clears the skipped mark for the panel
+        handlers = script.split('addEventListener("htmx:beforeSwap"')[1:]
+        assert any(
+            '"panel"' in body.split("addEventListener", 1)[0]
+            and "reloadSkipped = false" in body.split("addEventListener", 1)[0]
+            for body in handlers
+        )
