@@ -59,12 +59,12 @@ h1 { font-size: 1.4rem; margin: 0; }
 .goal-panel dd { margin: 0; overflow-wrap: anywhere; }
 .goal-panel a { color: var(--todo); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
-.title-field, .goal-field {
+.title-field, .goal-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
   border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; margin: 0 -5px;
 }
-.title-field:hover, .goal-field:hover { border-color: var(--line); }
-.title-field:focus, .goal-field:focus { border-color: var(--todo); outline: none; }
+.title-field:hover, .goal-field:hover, .new-child-field:hover { border-color: var(--line); }
+.title-field:focus, .goal-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1rem; font-weight: 700; }
 .goal-panel .goal-id { color: var(--muted); font-size: .85rem; }
 .goal-field {
@@ -73,3 +73,4 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .save-status { min-height: 1.2em; margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: #d1435b; }
+.new-child-field { display: block; width: calc(100% + 10px); margin-top: 8px; font-size: .9rem; }

@@ -2,6 +2,7 @@ import collections.abc
 import html
 import html.parser
 import pathlib
+import re
 import threading
 import time
 
@@ -706,3 +707,142 @@ class TestCatchUpAfterEditing:
         # Assert: a refresh skipped while typing is done once focus leaves the panel
         assert "htmx:sseMessage" in script
         assert "focusout" in script
+
+
+def _engine_for(database: pathlib.Path) -> sqlalchemy.Engine:
+    return core.open_project(database.parent.parent)
+
+
+class TestCreateChild:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/children", data={"title": "New"}, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 200
+        body = response.get_data(as_text=True)
+        assert 'data-goal-id="5"' in body
+        assert 'value="New"' in body
+        assert re.search(r'<textarea class="goal-field"[^>]*data-autofocus', body)
+        engine = _engine_for(database)
+        assert core.get_goal(engine, 5).parent_id == 2
+        engine.dispose()
+
+    def test_stay_on_parent(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/goals/2/children", data={"title": "New", "stay": "1"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        body = response.get_data(as_text=True)
+        assert 'data-goal-id="2"' in body
+        assert "New (#5)" in body
+        assert re.search(r'<input class="new-child-field"[^>]*data-autofocus', body)
+
+    def test_typed_order(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        for title in ("X", "Y", "Z"):
+            client.post(
+                "/goals/3/children", data={"title": title, "stay": "1"}, headers=HTMX
+            )
+
+        # Assert
+        engine = _engine_for(database)
+        titles = [view.title for view in core.list_goals(engine)]
+        engine.dispose()
+        assert titles.index("X") < titles.index("Y") < titles.index("Z")
+
+    def test_invalid_title(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/children", data={"title": ""}, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 422
+        assert "must not be empty" in response.get_data(as_text=True)
+        assert response.headers["HX-Retarget"] == "#save-status"
+        assert client.get("/goals/5").status_code == 404
+
+    def test_done_parent(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 2, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post("/goals/2/children", data={"title": "New"}, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 422
+        assert "is done" in response.get_data(as_text=True)
+        assert client.get("/goals/5").status_code == 404
+
+    def test_missing_parent(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post(
+                "/goals/99/children", data={"title": "X"}, headers=HTMX
+            ).status_code
+            == 404
+        )
+
+    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 2, pruned_at=sqlalchemy.func.now())
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post(
+                "/goals/4/children", data={"title": "X"}, headers=HTMX
+            ).status_code
+            == 404
+        )
+
+    def test_missing_field(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert (
+            client.post("/goals/2/children", data={}, headers=HTMX).status_code == 400
+        )
+
+    def test_refuses_requests_not_from_htmx(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act / Assert
+        assert client.post("/goals/2/children", data={"title": "X"}).status_code == 403
+
+
+class TestNewChildField:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/goals/2").get_data(as_text=True)
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert 'class="new-child-field"' in body
+        assert 'hx-post="/goals/2/children"' in body
+        assert "<form" not in body
+        for needle in ("shiftKey", "stay", "data-autofocus"):
+            assert needle in script

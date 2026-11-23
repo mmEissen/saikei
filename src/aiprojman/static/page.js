@@ -46,6 +46,12 @@
       const id = openGoalId();
       if (id) history.replaceState(null, "", `#goal-${id}`);
       markSelected();
+      // After creating a sub-goal the server marks where to continue typing.
+      const next = panel.querySelector("[data-autofocus]");
+      if (next) {
+        next.focus();
+        next.setSelectionRange(next.value.length, next.value.length);
+      }
     }
   });
   function isPanelField(element) {
@@ -113,11 +119,25 @@
     }
   });
 
+  // New sub-goal field: Enter opens the new goal, Shift+Enter stays to add another.
+  let stayAfterCreate = false;
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches && event.target.matches(".new-child-field")) {
+      event.preventDefault();
+      stayAfterCreate = event.shiftKey;
+    }
+  }, true);
+  document.body.addEventListener("htmx:configRequest", (event) => {
+    if (event.detail.elt.matches && event.detail.elt.matches(".new-child-field")) {
+      event.detail.parameters.stay = stayAfterCreate ? "1" : "0";
+    }
+  });
+
   // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
   document.body.addEventListener("htmx:beforeRequest", (event) => {
     if (event.detail.elt.closest(".goal-panel input, .goal-panel textarea")) {
       const status = document.getElementById("save-status");
-      if (status) status.textContent = "Saving…";
+      if (status) status.textContent = event.detail.elt.matches(".new-child-field") ? "Creating…" : "Saving…";
     }
   });
 

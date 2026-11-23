@@ -62,6 +62,29 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         core.edit_goal(engine, goal_id, require_shown_goal_and_field(goal_id, "goal"))
         return flask.render_template("save_status.html", error=None), 200
 
+    @app.post("/goals/<int:goal_id>/children")
+    def create_child(goal_id: int) -> flask.Response:
+        title = require_shown_goal_and_field(goal_id, "title")
+        stay = flask.request.form.get("stay") == "1"
+        try:
+            child_id = core.create_goal(engine, goal_id, title)
+        except (core.InvalidTitleError, core.GoalDoneError) as error:
+            # Show the error in the status line; keep the panel (and the typed title).
+            response = flask.make_response(
+                flask.render_template("save_status.html", error=str(error)), 422
+            )
+            response.headers["HX-Retarget"] = "#save-status"
+            response.headers["HX-Reswap"] = "innerHTML"
+            return response
+        # Enter: continue on the new goal (its root goal text); Shift+Enter: stay here and
+        # add the next sub-goal.
+        shown, focus = (goal_id, "new-child") if stay else (child_id, "goal-text")
+        return flask.make_response(
+            flask.render_template(
+                "goal.html", goal=core.get_goal(engine, shown), focus=focus
+            )
+        )
+
     def require_shown_goal_and_field(goal_id: int, field: str) -> str:
         if goal_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
