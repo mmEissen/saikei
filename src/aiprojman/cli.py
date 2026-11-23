@@ -92,3 +92,80 @@ def branch(parent_id: int, title: str, goal: str) -> None:
     finally:
         engine.dispose()
     click.echo(goal_id)
+
+
+@main.command(name="list")
+@click.option("--all", "include_done", is_flag=True, help="Also show done goals.")
+def list_(include_done: bool) -> None:
+    """List goals by priority, highest first (to do and doing; --all adds done).
+
+    RANK is renumbered over the listed goals: 0 is the highest priority, equal numbers are
+    tied.
+    """
+    engine = _open_project()
+    try:
+        views = core.list_goals(engine, include_done)
+    finally:
+        engine.dispose()
+    click.echo(_format_table(views) if views else "No goals to show.")
+
+
+@main.command()
+@click.argument("goal_id", metavar="ID", type=int)
+def show(goal_id: int) -> None:
+    """Show goal ID as markdown."""
+    engine = _open_project()
+    try:
+        details = core.get_goal(engine, goal_id)
+    except core.GoalNotFoundError as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    click.echo(_format_goal(details))
+
+
+def _format_table(views: list[core.GoalView]) -> str:
+    header = ("RANK", "ID", "STATUS", "TITLE", "PARENT")
+    rows = [
+        (
+            str(v.rank),
+            str(v.id),
+            v.status.value,
+            v.title,
+            "-" if v.parent_id is None else str(v.parent_id),
+        )
+        for v in views
+    ]
+    widths = [
+        max(len(row[column]) for row in [header, *rows])
+        for column in range(len(header))
+    ]
+    right_aligned = {0, 1, 4}
+
+    def line(cells: tuple[str, ...]) -> str:
+        return "  ".join(
+            cell.rjust(width) if column in right_aligned else cell.ljust(width)
+            for column, (cell, width) in enumerate(zip(cells, widths, strict=True))
+        )
+
+    return "\n".join(line(cells) for cells in [header, *rows])
+
+
+def _format_goal(details: core.GoalDetails) -> str:
+    parent = (
+        "-"
+        if details.parent_id is None
+        else f"#{details.parent_id} {details.parent_title}"
+    )
+    children = ", ".join(f"#{child}" for child in details.children) or "-"
+    return (
+        f"# {details.title} (#{details.id})\n"
+        "\n"
+        f"Status: {details.status.value}\n"
+        f"Parent: {parent}\n"
+        f"Children: {children}\n"
+        "\n"
+        "## Root goal\n"
+        "\n"
+        f"{details.goal or '(none)'}"
+    )
