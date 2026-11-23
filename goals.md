@@ -13,7 +13,7 @@
         Goal: Provide a way to start a new project
       - Goal Lifecycle
         Goal: Provide a way to create (branch), render, edit, prioritise a goal from the CLI and UI
-        - Create (Branch) Goal CLI
+        - Create (Branch) Goal CLI - Done
           Goal: A new sub-goal can be created from the CLI
         - Render Goals
           Goal: The CLI and UI have ways to render the tree and the goals
