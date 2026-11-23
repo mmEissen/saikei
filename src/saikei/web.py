@@ -9,7 +9,7 @@ import urllib.parse
 
 import flask
 
-from aiprojman import core, db, layout
+from saikei import core, db, layout
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -24,7 +24,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     def render_context() -> dict[str, object]:
         nodes = core.tree_nodes(engine)
-        root_title = next((n.title for n in nodes if n.parent_id is None), "aiprojman")
+        root_title = next((n.title for n in nodes if n.parent_id is None), "saikei")
         return {
             "tree": layout.layout_tree(nodes),
             "root_title": root_title,

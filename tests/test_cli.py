@@ -6,8 +6,8 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 
-import aiprojman
-from aiprojman import cli, core, models, web
+import saikei
+from saikei import cli, core, models, web
 
 
 class TestVersion:
@@ -20,7 +20,7 @@ class TestVersion:
 
         # Assert
         assert result.exit_code == 0
-        assert result.output == f"{aiprojman.__version__}\n"
+        assert result.output == f"{saikei.__version__}\n"
 
 
 class _FakeRun:
@@ -71,9 +71,7 @@ class TestUi:
         # Assert
         assert result.exit_code == 0
         assert fake_run.calls == [("127.0.0.1", 8765)]
-        assert fake_run.databases == [
-            (project / ".aiprojman" / "aiprojman.db").resolve()
-        ]
+        assert fake_run.databases == [(project / ".bonsai" / "bonsai.db").resolve()]
         assert "http://127.0.0.1:8765" in caplog.text
 
     def test_custom_host_and_port(
@@ -152,7 +150,7 @@ class TestUi:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
         assert fake_run.calls == []
 
 
@@ -168,8 +166,8 @@ class TestInit:
 
         # Assert
         assert result.exit_code == 0
-        assert ".aiprojman/aiprojman.db" in result.output
-        assert (in_tmp_path / ".aiprojman" / "aiprojman.db").is_file()
+        assert ".bonsai/bonsai.db" in result.output
+        assert (in_tmp_path / ".bonsai" / "bonsai.db").is_file()
 
     def test_refuses_existing_project(self, in_tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -195,7 +193,7 @@ class TestInit:
 
         # Assert
         assert result.exit_code == 2
-        assert not (in_tmp_path / ".aiprojman").exists()
+        assert not (in_tmp_path / ".bonsai").exists()
 
     def test_hides_migration_logs(
         self, in_tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
@@ -264,7 +262,7 @@ class TestBranch:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 def _branch_a_and_bee(runner: click.testing.CliRunner) -> None:
@@ -338,7 +336,7 @@ class TestList:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 class TestShow:
@@ -482,7 +480,7 @@ class TestEditTitle:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 class TestEditGoal:

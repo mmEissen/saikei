@@ -13,14 +13,14 @@ import sqlalchemy.event
 import sqlalchemy.exc
 import sqlalchemy.orm
 
-DATABASE_PATH = pathlib.PurePath(".aiprojman", "aiprojman.db")
+DATABASE_PATH = pathlib.PurePath(".bonsai", "bonsai.db")
 
 
 class ProjectNotFoundError(Exception):
     """No folder from the start folder upwards contains a project database."""
 
     def __init__(self, start: pathlib.Path) -> None:
-        super().__init__(f"no aiprojman project found in {start} or any parent folder")
+        super().__init__(f"no bonsai project found in {start} or any parent folder")
 
 
 def find_database(start: pathlib.Path) -> pathlib.Path:
@@ -44,7 +44,7 @@ def find_database(start: pathlib.Path) -> pathlib.Path:
 def alembic_config(engine: sqlalchemy.Engine) -> alembic.config.Config:
     """Return an Alembic config that migrates ``engine`` with the migrations shipped in this package."""
     config = alembic.config.Config()
-    config.set_main_option("script_location", "aiprojman:migrations")
+    config.set_main_option("script_location", "saikei:migrations")
     config.attributes["engine"] = engine
     return config
 

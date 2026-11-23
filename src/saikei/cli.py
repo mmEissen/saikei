@@ -6,7 +6,7 @@ import pathlib
 import click
 import sqlalchemy
 
-from aiprojman import core, db, web
+from saikei import core, db, web
 
 _logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ def main() -> None:
 
 @main.command()
 def version() -> None:
-    """Print the aiprojman version."""
+    """Print the saikei version."""
     click.echo(core.version())
 
 
@@ -55,7 +55,7 @@ def _open_project() -> sqlalchemy.Engine:
     try:
         return core.open_project(pathlib.Path.cwd())
     except db.ProjectNotFoundError as error:
-        raise click.ClickException(f"{error} — run `aiprojman init` first") from error
+        raise click.ClickException(f"{error} — run `bonsai init` first") from error
 
 
 @main.command()

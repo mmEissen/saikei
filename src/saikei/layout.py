@@ -8,7 +8,7 @@ import collections.abc
 import dataclasses
 import math
 
-from aiprojman import models
+from saikei import models
 
 ROW = 15
 COL = 14

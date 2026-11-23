@@ -10,14 +10,14 @@ import sqlalchemy
 import sqlalchemy.event
 import sqlalchemy.orm
 
-import aiprojman
-from aiprojman import core, db, models
+import saikei
+from saikei import core, db, models
 
 
 class TestVersion:
     def test_happy_path(self) -> None:
         # Arrange
-        expected = aiprojman.__version__
+        expected = saikei.__version__
 
         # Act
         actual = core.version()
@@ -65,7 +65,7 @@ def _goals(engine: sqlalchemy.Engine) -> list[models.Goal]:
 class TestInitProject:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        expected = tmp_path / ".aiprojman" / "aiprojman.db"
+        expected = tmp_path / ".bonsai" / "bonsai.db"
 
         # Act
         actual = core.init_project(tmp_path, "AiProjMan", "Build a tool")
@@ -73,7 +73,7 @@ class TestInitProject:
         # Assert
         assert actual == expected
         assert actual.is_file()
-        assert (tmp_path / ".aiprojman" / ".gitignore").read_text() == "*\n"
+        assert (tmp_path / ".bonsai" / ".gitignore").read_text() == "*\n"
         [root] = _goals(db.open_database(actual))
         assert root.title == "AiProjMan"
         assert root.goal == "Build a tool"
@@ -106,14 +106,14 @@ class TestInitProject:
 
     def test_completes_leftover_folder(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        (tmp_path / ".aiprojman").mkdir()
+        (tmp_path / ".bonsai").mkdir()
 
         # Act
         database = core.init_project(tmp_path, "Project")
 
         # Assert
         assert database.is_file()
-        assert (tmp_path / ".aiprojman" / ".gitignore").is_file()
+        assert (tmp_path / ".bonsai" / ".gitignore").is_file()
 
     def test_failed_init_leaves_no_project(
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
@@ -153,7 +153,7 @@ class TestInitProject:
         # Arrange / Act / Assert
         with pytest.raises(core.EmptyTitleError):
             core.init_project(tmp_path, title)
-        assert not (tmp_path / ".aiprojman").exists()
+        assert not (tmp_path / ".bonsai").exists()
 
 
 class TestOpenProject:
@@ -494,7 +494,7 @@ class TestRequireSingleLineTitle:
         # Arrange / Act / Assert
         with pytest.raises(core.InvalidTitleError):
             core.init_project(tmp_path, "Two\nlines")
-        assert not (tmp_path / ".aiprojman").exists()
+        assert not (tmp_path / ".bonsai").exists()
 
     def test_empty_title_is_an_invalid_title(self) -> None:
         # Arrange / Act / Assert

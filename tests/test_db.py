@@ -12,11 +12,11 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 
-from aiprojman import db, models
+from saikei import db, models
 
 
 def _make_project(root: pathlib.Path) -> pathlib.Path:
-    database = root / ".aiprojman" / "aiprojman.db"
+    database = root / ".bonsai" / "bonsai.db"
     database.parent.mkdir(parents=True)
     database.touch()
     return database.resolve()
@@ -62,7 +62,7 @@ class TestFindDatabase:
         # Arrange
         expected = _make_project(tmp_path)
         nested = tmp_path / "a"
-        (nested / ".aiprojman").mkdir(parents=True)
+        (nested / ".bonsai").mkdir(parents=True)
 
         # Act
         actual = db.find_database(nested)
@@ -72,7 +72,7 @@ class TestFindDatabase:
 
     def test_raises_when_no_project(self, tmp_path: pathlib.Path) -> None:
         # Arrange / Act / Assert
-        with pytest.raises(db.ProjectNotFoundError, match="no aiprojman project found"):
+        with pytest.raises(db.ProjectNotFoundError, match="no bonsai project found"):
             db.find_database(tmp_path)
 
 
@@ -92,7 +92,7 @@ def _head(engine: sqlalchemy.Engine) -> str | None:
 class TestOpenDatabase:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        path = tmp_path / "aiprojman.db"
+        path = tmp_path / "bonsai.db"
 
         # Act
         engine = db.open_database(path)
@@ -102,7 +102,7 @@ class TestOpenDatabase:
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        path = tmp_path / "aiprojman.db"
+        path = tmp_path / "bonsai.db"
         engine = db.open_database(path)
         alembic.command.downgrade(db.alembic_config(engine), "base")
         engine.dispose()
@@ -115,7 +115,7 @@ class TestOpenDatabase:
 
     def test_upgrade_keeps_goal_text(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        path = tmp_path / "aiprojman.db"
+        path = tmp_path / "bonsai.db"
         engine = db.open_database(path)
         alembic.command.downgrade(db.alembic_config(engine), "0001")
         with engine.begin() as connection:
@@ -137,7 +137,7 @@ class TestOpenDatabase:
 
     def test_enables_wal_and_foreign_keys(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        engine = db.open_database(tmp_path / "aiprojman.db")
+        engine = db.open_database(tmp_path / "bonsai.db")
 
         # Act
         with engine.connect() as connection:
@@ -150,7 +150,7 @@ class TestOpenDatabase:
 
     def test_models_match_migrations(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        engine = db.open_database(tmp_path / "aiprojman.db")
+        engine = db.open_database(tmp_path / "bonsai.db")
 
         # Act
         with engine.connect() as connection:
@@ -164,7 +164,7 @@ class TestOpenDatabase:
 
     def test_concurrent_opens_all_succeed(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        path = tmp_path / "aiprojman.db"
+        path = tmp_path / "bonsai.db"
         context = multiprocessing.get_context("spawn")
 
         # Act
@@ -182,7 +182,7 @@ class TestOpenDatabase:
             scripts,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        engine = db.open_database(tmp_path / "aiprojman.db")
+        engine = db.open_database(tmp_path / "bonsai.db")
         (scripts / "versions" / "test_rebuild_goal.py").write_text(
             _REBUILD_GOAL_MIGRATION.format(down_revision=_head(engine))
         )
@@ -238,7 +238,7 @@ def downgrade() -> None:
 class TestWriteSession:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         # Arrange
-        path = tmp_path / "aiprojman.db"
+        path = tmp_path / "bonsai.db"
         engine = db.open_database(path)
         other = sqlite3.connect(path, timeout=0)
 

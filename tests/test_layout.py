@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from aiprojman import layout, models
+from saikei import layout, models
 
 
 def _nodes(*specs: tuple[int, int | None, int]) -> list[layout.Node]:

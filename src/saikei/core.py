@@ -8,13 +8,13 @@ import unicodedata
 import sqlalchemy
 import sqlalchemy.orm
 
-import aiprojman
-from aiprojman import db, layout, models
+import saikei
+from saikei import db, layout, models
 
 
 def version() -> str:
-    """Return the installed aiprojman version."""
-    return aiprojman.__version__
+    """Return the installed saikei version."""
+    return saikei.__version__
 
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -51,13 +51,13 @@ class ProjectExistsError(Exception):
     """The folder already holds a project."""
 
     def __init__(self, folder: pathlib.Path) -> None:
-        super().__init__(f"an aiprojman project already exists in {folder}")
+        super().__init__(f"a bonsai project already exists in {folder}")
 
 
 def init_project(folder: pathlib.Path, title: str, goal: str = "") -> pathlib.Path:
     """Start a project in ``folder``: create its database and root goal.
 
-    The ``.aiprojman`` folder gets a ``.gitignore`` so the database stays out of git.
+    The ``.bonsai`` folder gets a ``.gitignore`` so the database stays out of git.
 
     Returns
     -------

@@ -6,12 +6,12 @@ import sqlalchemy
 import sqlalchemy.exc
 import sqlalchemy.orm
 
-from aiprojman import db, models
+from saikei import db, models
 
 
 @pytest.fixture
 def engine(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
-    return db.open_database(tmp_path / "aiprojman.db")
+    return db.open_database(tmp_path / "bonsai.db")
 
 
 class TestGoal:

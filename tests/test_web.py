@@ -13,8 +13,8 @@ import sqlalchemy
 import sqlalchemy.orm
 import syrupy.assertion
 
-import aiprojman
-from aiprojman import core, models, web
+import saikei
+from saikei import core, models, web
 
 
 def _set(database: pathlib.Path, goal_id: int, **values: object) -> None:
@@ -459,7 +459,7 @@ class TestIndex:
         assert response.status_code == 200
         body = response.get_data(as_text=True)
         assert "<h1>Root</h1>" in body
-        assert aiprojman.__version__ in body
+        assert saikei.__version__ in body
         assert "<svg" in body
 
     def test_wires_live_updates(self, database: pathlib.Path) -> None:

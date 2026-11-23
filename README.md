@@ -1,12 +1,14 @@
-# aiprojman
+# saikei
 
 My project management tool for working with coding agents.
 
 ## Install
 
 ```sh
-pip install aiprojman
+pip install saikei
 ```
+
+This installs the `bonsai` command (`saikei` works too).
 
 ## Development
 
