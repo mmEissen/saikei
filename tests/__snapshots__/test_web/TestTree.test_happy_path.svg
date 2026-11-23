@@ -30,19 +30,19 @@
 <path class="edge" d="M20 61.5 Q20 57.5 24 57.5 H29.5"/>
 </g>
 <g class="branches">
-<g class="branch" data-branch-id="4" hx-get="/branches/4" hx-target="#panel" tabindex="0" role="button" aria-label="C (#4)">
+<g class="branch" data-branch-id="4" data-row="0" data-parent-id="2" data-status="todo" hx-get="/branches/4" hx-target="#panel" tabindex="0" role="button" aria-label="C (#4)">
 <rect x="43.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
 <text x="57.5" y="28" class="t-todo">C (#4)</text>
 </g>
-<g class="branch" data-branch-id="2" hx-get="/branches/2" hx-target="#panel" tabindex="0" role="button" aria-label="A (#2)">
+<g class="branch" data-branch-id="2" data-row="1" data-parent-id="1" data-status="todo" hx-get="/branches/2" hx-target="#panel" tabindex="0" role="button" aria-label="A (#2)">
 <rect x="29.5" y="38" width="9" height="9" rx="2" class="n-todo"/>
 <text x="43.5" y="43" class="t-todo">A (#2)</text>
 </g>
-<g class="branch" data-branch-id="3" hx-get="/branches/3" hx-target="#panel" tabindex="0" role="button" aria-label="B (#3)">
+<g class="branch" data-branch-id="3" data-row="2" data-parent-id="1" data-status="todo" hx-get="/branches/3" hx-target="#panel" tabindex="0" role="button" aria-label="B (#3)">
 <rect x="29.5" y="53" width="9" height="9" rx="2" class="n-todo"/>
 <text x="43.5" y="58" class="t-todo">B (#3)</text>
 </g>
-<g class="branch" data-branch-id="1" hx-get="/branches/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root (#1)">
+<g class="branch" data-branch-id="1" data-row="3" data-parent-id="" data-status="todo" hx-get="/branches/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root (#1)">
 <rect x="13.5" y="66" width="13" height="13" rx="2" class="n-todo"/>
 <text x="31.5" y="73" class="t-root">Root (#1)</text>
 </g>

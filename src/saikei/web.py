@@ -89,6 +89,41 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             )
         )
 
+    @app.post("/branches/<int:branch_id>/move")
+    def move(branch_id: int) -> tuple[str, int]:
+        placement = require_shown_branch_and_field(branch_id, "placement")
+        try:
+            parsed = core.Placement(placement)
+            target_id = int(flask.request.form.get("target", ""))
+        except ValueError:
+            return flask.render_template("save_status.html", error="invalid move"), 422
+        return moved(lambda: core.move_branch(engine, branch_id, parsed, target_id))
+
+    @app.post("/branches/<int:branch_id>/step")
+    def step(branch_id: int) -> tuple[str, int]:
+        direction = require_shown_branch_and_field(branch_id, "direction")
+        try:
+            parsed = core.Direction(direction)
+        except ValueError:
+            return flask.render_template("save_status.html", error="invalid move"), 422
+        return moved(lambda: core.step_branch(engine, branch_id, parsed))
+
+    def moved(
+        move: collections.abc.Callable[[], core.MoveResult],
+    ) -> tuple[str, int]:
+        try:
+            result = move()
+        except (
+            core.BranchNotFoundError,
+            core.BranchPrunedError,
+            core.BranchDoneError,
+            core.TrunkMoveError,
+            core.SameBranchMoveError,
+        ) as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        message = result.message or "Moved"
+        return flask.render_template("save_status.html", message=message), 200
+
     def require_shown_branch_and_field(branch_id: int, field: str) -> str:
         if branch_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)

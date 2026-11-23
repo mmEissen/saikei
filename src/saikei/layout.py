@@ -38,6 +38,7 @@ class Node:
 @dataclasses.dataclass(frozen=True)
 class PlacedBranch:
     id: int
+    parent_id: int | None
     row: int
     col: int
     x: float
@@ -214,6 +215,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
     branches = tuple(
         PlacedBranch(
             id=node.id,
+            parent_id=node.parent_id,
             row=row_of[node.id],
             col=col_of[node.id],
             x=_x(col_of[node.id]),

@@ -1,4 +1,5 @@
 import collections.abc
+import datetime
 import html
 import html.parser
 import pathlib
@@ -265,7 +266,8 @@ class TestBranchPanel:
         assert 'hx-post="/branches/2/title"' in body
         assert 'hx-post="/branches/2/goal"' in body
         assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
-        assert body.count('hx-target="#save-status"') == 2
+        # The title and goal fields, plus the three priority buttons.
+        assert body.count('hx-target="#save-status"') == 5
         assert 'id="save-status"' in body
 
     def test_live_reload_pauses_while_editing(self, database: pathlib.Path) -> None:
@@ -916,4 +918,224 @@ class TestPanelSwapCountsAsCatchUp:
             '"panel"' in body.split("addEventListener", 1)[0]
             and "reloadSkipped = false" in body.split("addEventListener", 1)[0]
             for body in handlers
+        )
+
+
+def _order(database: pathlib.Path) -> list[int]:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return [view.id for view in core.list_branches(engine)]
+    finally:
+        engine.dispose()
+
+
+class TestMove:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/move", data={"placement": "above", "target": "4"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert "Moved" in response.get_data(as_text=True)
+        assert _order(database) == [3, 4, 2, 1]
+
+    def test_clamp_message(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/4/move", data={"placement": "below", "target": "2"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert "placed directly above parent #2" in response.get_data(as_text=True)
+
+    @pytest.mark.parametrize(
+        ("branch", "data", "message"),
+        [
+            pytest.param(
+                3,
+                {"placement": "above", "target": "99"},
+                "does not exist",
+                id="target_missing",
+            ),
+            pytest.param(
+                3,
+                {"placement": "sideways", "target": "4"},
+                "invalid move",
+                id="placement",
+            ),
+            pytest.param(
+                3,
+                {"placement": "above", "target": "x"},
+                "invalid move",
+                id="target_not_int",
+            ),
+            pytest.param(
+                3, {"placement": "above"}, "invalid move", id="target_missing_field"
+            ),
+            pytest.param(1, {"placement": "above", "target": "4"}, "trunk", id="trunk"),
+        ],
+    )
+    def test_refusals_are_422(
+        self, database: pathlib.Path, branch: int, data: dict[str, str], message: str
+    ) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(f"/branches/{branch}/move", data=data, headers=HTMX)
+
+        # Assert
+        assert response.status_code == 422
+        assert message in response.get_data(as_text=True)
+        assert _order(database) == [4, 2, 3, 1]
+
+    def test_done_is_422(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/move", data={"placement": "above", "target": "4"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 422
+        assert "keep their place" in response.get_data(as_text=True)
+
+    def test_pruned_is_404(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 3, pruned_at=datetime.datetime(2026, 11, 23))
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/move", data={"placement": "above", "target": "4"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 404
+
+    def test_requires_htmx_header(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/move", data={"placement": "above", "target": "4"}
+        )
+
+        # Assert
+        assert response.status_code == 403
+        assert _order(database) == [4, 2, 3, 1]
+
+
+class TestStep:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/step", data={"direction": "up"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert _order(database) == [4, 3, 2, 1]
+
+    def test_top_edge_message(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/4/step", data={"direction": "up"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert "already at the top" in response.get_data(as_text=True)
+
+    def test_invalid_direction_is_422(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/step", data={"direction": "sideways"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 422
+
+    def test_pruned_is_404(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 3, pruned_at=datetime.datetime(2026, 11, 23))
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/3/step", data={"direction": "up"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 404
+
+
+class TestMoveButtons:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        # Assert
+        assert 'hx-post="/branches/3/step"' in body
+        for direction in ("up", "down", "tie-up"):
+            assert f'"direction": "{direction}"' in body
+
+    @pytest.mark.parametrize(
+        "branch", [pytest.param(1, id="trunk"), pytest.param(3, id="done")]
+    )
+    def test_absent(self, database: pathlib.Path, branch: int) -> None:
+        # Arrange
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get(f"/branches/{branch}").get_data(as_text=True)
+
+        # Assert
+        assert "/step" not in body
+
+
+class TestTreeRowData:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        svg = client.get("/tree").get_data(as_text=True)
+
+        # Assert
+        assert (
+            'data-branch-id="4" data-row="0" data-parent-id="2" data-status="todo"'
+            in svg
+        )
+        assert (
+            'data-branch-id="1" data-row="3" data-parent-id="" data-status="todo"'
+            in svg
         )
