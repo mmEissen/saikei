@@ -1,23 +1,23 @@
 // Page behaviour around the htmx swaps:
 // - keep the tree view anchored to the bottom (where the root and current work are);
-// - the details panel: open from the URL hash (#goal-<id>), outline the open goal in the
-//   tree, close with Escape or the × button, and close when its goal disappears.
+// - the details panel: open from the URL hash (#branch-<id>), outline the open branch in the
+//   tree, close with Escape or the × button, and close when its branch disappears.
 (function () {
   const scroller = document.getElementById("tree-scroll");
   const panel = document.getElementById("panel");
   if (!scroller || !panel) return;
   scroller.scrollTop = scroller.scrollHeight;
 
-  function openGoalId() {
+  function openBranchId() {
     const content = panel.firstElementChild;
-    return content ? content.getAttribute("data-goal-id") : null;
+    return content ? content.getAttribute("data-branch-id") : null;
   }
 
   function markSelected() {
-    const id = openGoalId();
-    document.querySelectorAll(".goal-tree g.goal.selected").forEach((g) => g.classList.remove("selected"));
+    const id = openBranchId();
+    document.querySelectorAll(".branch-tree g.branch.selected").forEach((g) => g.classList.remove("selected"));
     if (id) {
-      const g = document.querySelector(`.goal-tree g.goal[data-goal-id="${id}"]`);
+      const g = document.querySelector(`.branch-tree g.branch[data-branch-id="${id}"]`);
       if (g) g.classList.add("selected");
     }
   }
@@ -48,10 +48,10 @@
       }
       markSelected();
     } else if (target.id === "panel") {
-      const id = openGoalId();
-      if (id) history.replaceState(null, "", `#goal-${id}`);
+      const id = openBranchId();
+      if (id) history.replaceState(null, "", `#branch-${id}`);
       markSelected();
-      // After creating a sub-goal the server marks where to continue typing.
+      // After creating a sub-branch the server marks where to continue typing.
       const next = panel.querySelector("[data-autofocus]");
       if (next) {
         next.focus();
@@ -60,7 +60,7 @@
     }
   });
   function isPanelField(element) {
-    return Boolean(element && element.closest && element.closest(".goal-panel input, .goal-panel textarea"));
+    return Boolean(element && element.closest && element.closest(".branch-panel input, .branch-panel textarea"));
   }
 
   function showSaveError(message) {
@@ -72,12 +72,12 @@
     status.replaceChildren(error);
   }
 
-  // A panel reload that fails (its goal was pruned or removed) closes the panel; a field's
+  // A panel reload that fails (its branch was pruned or removed) closes the panel; a field's
   // save that fails says so, instead of leaving "Saving…" on screen.
   document.body.addEventListener("htmx:responseError", (event) => {
     if (isPanelField(event.detail.elt)) {
       const code = event.detail.xhr.status;
-      showSaveError(code === 404 ? "Not saved: this goal no longer exists" : `Not saved (error ${code})`);
+      showSaveError(code === 404 ? "Not saved: this branch no longer exists" : `Not saved (error ${code})`);
     } else if (event.detail.target && event.detail.target.id === "panel") {
       closePanel();
     }
@@ -90,26 +90,26 @@
   // overwritten). Remember a skipped one and catch up as soon as focus leaves the panel.
   let reloadSkipped = false;
   document.body.addEventListener("htmx:sseMessage", () => {
-    if (document.activeElement && document.activeElement.closest(".goal-panel")) reloadSkipped = true;
+    if (document.activeElement && document.activeElement.closest(".branch-panel")) reloadSkipped = true;
   });
   document.addEventListener("focusout", (event) => {
     if (!reloadSkipped || !panel.contains(event.target)) return;
     if (event.relatedTarget && panel.contains(event.relatedTarget)) return;
     // Not yet: the window went to the background (focus returns to the same field), or a
-    // new sub-goal title is still being typed (it is never auto-saved; a reload would drop it).
+    // new sub-branch title is still being typed (it is never auto-saved; a reload would drop it).
     if (!document.hasFocus()) return;
     const pendingTitle = panel.querySelector(".new-child-field");
     if (pendingTitle && pendingTitle.value.trim()) return;
     reloadSkipped = false;
-    const id = openGoalId();
+    const id = openBranchId();
     if (id) {
-      htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
+      htmx.ajax("GET", `/branches/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
     }
   });
   // A catch-up that arrives after the panel was closed must not reopen it.
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     const headers = event.detail.requestConfig && event.detail.requestConfig.headers;
-    if (event.detail.target.id === "panel" && headers && headers["X-Catch-Up"] && !openGoalId()) {
+    if (event.detail.target.id === "panel" && headers && headers["X-Catch-Up"] && !openBranchId()) {
       event.detail.shouldSwap = false;
     }
   });
@@ -120,25 +120,25 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       // In a field, Escape first leaves it (which saves); a second Escape closes the panel.
-      const field = event.target.closest && event.target.closest(".goal-panel input, .goal-panel textarea");
+      const field = event.target.closest && event.target.closest(".branch-panel input, .branch-panel textarea");
       if (field) {
         field.blur();
         return;
       }
-      if (openGoalId()) {
+      if (openBranchId()) {
         closePanel();
         return;
       }
     }
-    // Goals in the tree are focusable; Enter or Space opens them like a click.
-    const goal = event.target.closest && event.target.closest(".goal-tree g.goal");
-    if (goal && (event.key === "Enter" || event.key === " ")) {
+    // Branches in the tree are focusable; Enter or Space opens them like a click.
+    const branch = event.target.closest && event.target.closest(".branch-tree g.branch");
+    if (branch && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
-      goal.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      branch.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
   });
 
-  // New sub-goal field: Enter opens the new goal, Shift+Enter stays to add another.
+  // New sub-branch field: Enter opens the new branch, Shift+Enter stays to add another.
   let stayAfterCreate = false;
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches && event.target.matches(".new-child-field")) {
@@ -154,13 +154,13 @@
 
   // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
   document.body.addEventListener("htmx:beforeRequest", (event) => {
-    if (event.detail.elt.closest(".goal-panel input, .goal-panel textarea")) {
+    if (event.detail.elt.closest(".branch-panel input, .branch-panel textarea")) {
       const status = document.getElementById("save-status");
       if (status) status.textContent = event.detail.elt.matches(".new-child-field") ? "Creating…" : "Saving…";
     }
   });
 
-  // The root goal text area grows with its content (CSS field-sizing where supported).
+  // The goal text area grows with its content (CSS field-sizing where supported).
   if (!CSS.supports("field-sizing", "content")) {
     const grow = (area) => {
       area.style.height = "auto";
@@ -174,6 +174,6 @@
     });
   }
 
-  const match = /^#goal-(\d+)$/.exec(location.hash);
-  if (match) htmx.ajax("GET", `/goals/${match[1]}`, { target: "#panel", swap: "innerHTML" });
+  const match = /^#branch-(\d+)$/.exec(location.hash);
+  if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });
 })();

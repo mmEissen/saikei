@@ -6,8 +6,8 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 
-import aiprojman
-from aiprojman import cli, core, models, web
+import saikei
+from saikei import cli, core, models, web
 
 
 class TestVersion:
@@ -20,7 +20,7 @@ class TestVersion:
 
         # Assert
         assert result.exit_code == 0
-        assert result.output == f"{aiprojman.__version__}\n"
+        assert result.output == f"{saikei.__version__}\n"
 
 
 class _FakeRun:
@@ -71,9 +71,7 @@ class TestUi:
         # Assert
         assert result.exit_code == 0
         assert fake_run.calls == [("127.0.0.1", 8765)]
-        assert fake_run.databases == [
-            (project / ".aiprojman" / "aiprojman.db").resolve()
-        ]
+        assert fake_run.databases == [(project / ".bonsai" / "bonsai.db").resolve()]
         assert "http://127.0.0.1:8765" in caplog.text
 
     def test_custom_host_and_port(
@@ -152,7 +150,7 @@ class TestUi:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
         assert fake_run.calls == []
 
 
@@ -168,8 +166,8 @@ class TestInit:
 
         # Assert
         assert result.exit_code == 0
-        assert ".aiprojman/aiprojman.db" in result.output
-        assert (in_tmp_path / ".aiprojman" / "aiprojman.db").is_file()
+        assert ".bonsai/bonsai.db" in result.output
+        assert (in_tmp_path / ".bonsai" / "bonsai.db").is_file()
 
     def test_refuses_existing_project(self, in_tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -195,7 +193,7 @@ class TestInit:
 
         # Assert
         assert result.exit_code == 2
-        assert not (in_tmp_path / ".aiprojman").exists()
+        assert not (in_tmp_path / ".bonsai").exists()
 
     def test_hides_migration_logs(
         self, in_tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
@@ -264,7 +262,7 @@ class TestBranch:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 def _branch_a_and_bee(runner: click.testing.CliRunner) -> None:
@@ -272,12 +270,12 @@ def _branch_a_and_bee(runner: click.testing.CliRunner) -> None:
     runner.invoke(cli.main, ["branch", "1", "Bee"])
 
 
-def _mark_done(folder: pathlib.Path, *goal_ids: int) -> None:
+def _mark_done(folder: pathlib.Path, *branch_ids: int) -> None:
     engine = core.open_project(folder)
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
-            sqlalchemy.update(models.Goal)
-            .where(models.Goal.id.in_(goal_ids))
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id.in_(branch_ids))
             .values(status=models.Status.DONE)
         )
         session.commit()
@@ -327,7 +325,7 @@ class TestList:
 
         # Assert
         assert result.exit_code == 0
-        assert result.output == "No goals to show.\n"
+        assert result.output == "No branches to show.\n"
 
     def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -338,7 +336,7 @@ class TestList:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 class TestShow:
@@ -354,15 +352,7 @@ class TestShow:
         # Assert
         assert result.exit_code == 0
         assert result.output == (
-            "# C (#4)\n"
-            "\n"
-            "Status: todo\n"
-            "Parent: #2 A\n"
-            "Children: -\n"
-            "\n"
-            "## Root goal\n"
-            "\n"
-            "Do C\n"
+            "# C (#4)\n\nStatus: todo\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
@@ -376,7 +366,7 @@ class TestShow:
         # Assert
         assert "Parent: -\n" in result.output
         assert "Children: #2, #3\n" in result.output
-        assert result.output.endswith("## Root goal\n\n(none)\n")
+        assert result.output.endswith("## Goal\n\n(none)\n")
 
     def test_missing_goal(self, project: pathlib.Path) -> None:
         # Arrange
@@ -387,7 +377,7 @@ class TestShow:
 
         # Assert
         assert result.exit_code == 1
-        assert "goal 99 does not exist" in result.output
+        assert "branch 99 does not exist" in result.output
 
     def test_rejects_non_numeric_id(self, project: pathlib.Path) -> None:
         # Arrange
@@ -408,8 +398,8 @@ class TestShowPruned:
         engine = core.open_project(project)
         with sqlalchemy.orm.Session(engine) as session:
             session.execute(
-                sqlalchemy.update(models.Goal)
-                .where(models.Goal.id == 2)
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
                 .values(pruned_at=sqlalchemy.func.now())
             )
             session.commit()
@@ -482,7 +472,7 @@ class TestEditTitle:
 
         # Assert
         assert result.exit_code == 1
-        assert "run `aiprojman init` first" in result.output
+        assert "run `bonsai init` first" in result.output
 
 
 class TestEditGoal:

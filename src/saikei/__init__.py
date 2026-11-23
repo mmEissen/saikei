@@ -2,4 +2,4 @@
 
 import importlib.metadata
 
-__version__ = importlib.metadata.version("aiprojman")
+__version__ = importlib.metadata.version("saikei")

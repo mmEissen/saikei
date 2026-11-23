@@ -1,23 +1,23 @@
 # serializer version: 1
-# name: TestGoalPanel.test_happy_path
+# name: TestBranchPanel.test_happy_path
   '''
-  <div class="goal-panel" data-goal-id="2" hx-get="/goals/2" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.goal-panel'))]" hx-target="#panel">
+  <div class="branch-panel" data-branch-id="2" hx-get="/branches/2" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
     <header>
-      <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/goals/2/title" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">
-      <span class="goal-id">#2</span>
+      <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">
+      <span class="branch-id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
     <p class="status status-doing">doing</p>
     <dl>
       <dt>Parent</dt>
-      <dd><a href="#goal-1" hx-get="/goals/1" hx-target="#panel">Root (#1)</a></dd>
+      <dd><a href="#branch-1" hx-get="/branches/1" hx-target="#panel">Root (#1)</a></dd>
       <dt>Children</dt>
-      <dd><a href="#goal-4" hx-get="/goals/4" hx-target="#panel">C (#4)</a></dd>
+      <dd><a href="#branch-4" hx-get="/branches/4" hx-target="#panel">C (#4)</a></dd>
     </dl>
-    <input class="new-child-field" name="title" placeholder="New sub-goal… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-goal" autocomplete="off" hx-post="/goals/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
+    <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
     <section>
-      <h3>Root goal</h3>
-      <textarea class="goal-field" name="goal" rows="3" aria-label="Root goal" placeholder="What this goal sets out to achieve" hx-post="/goals/2/goal" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">Make *A* happen</textarea>
+      <h3>Goal</h3>
+      <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">Make *A* happen</textarea>
     </section>
     <p id="save-status" class="save-status" aria-live="polite"></p>
   </div>

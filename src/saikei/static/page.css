@@ -42,22 +42,22 @@ h1 { font-size: 1.4rem; margin: 0; }
     border-radius: 0; z-index: 10; box-shadow: 0 0 24px rgb(0 0 0 / .25);
   }
 }
-.goal-panel header { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
-.goal-panel h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
-.goal-panel h3 { font-size: .9rem; margin: 16px 0 4px; color: var(--muted); }
-.goal-panel .close {
+.branch-panel header { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.branch-panel h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+.branch-panel h3 { font-size: .9rem; margin: 16px 0 4px; color: var(--muted); }
+.branch-panel .close {
   font: inherit; font-size: 1.2rem; line-height: 1; border: none; background: none;
   color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
-.goal-panel .close:hover, .goal-panel .close:focus-visible { color: var(--fg); background: var(--line); }
-.goal-panel .status { display: inline-block; font-size: .8rem; padding: 2px 8px; border-radius: 999px; color: #fff; margin: 8px 0; }
-.goal-panel .status-done { background: var(--done); }
-.goal-panel .status-doing { background: var(--doing); }
-.goal-panel .status-todo { background: var(--todo); }
-.goal-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
-.goal-panel dt { color: var(--muted); }
-.goal-panel dd { margin: 0; overflow-wrap: anywhere; }
-.goal-panel a { color: var(--todo); }
+.branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--line); }
+.branch-panel .status { display: inline-block; font-size: .8rem; padding: 2px 8px; border-radius: 999px; color: #fff; margin: 8px 0; }
+.branch-panel .status-done { background: var(--done); }
+.branch-panel .status-doing { background: var(--doing); }
+.branch-panel .status-todo { background: var(--todo); }
+.branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
+.branch-panel dt { color: var(--muted); }
+.branch-panel dd { margin: 0; overflow-wrap: anywhere; }
+.branch-panel a { color: var(--todo); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
@@ -66,7 +66,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .title-field:hover, .goal-field:hover, .new-child-field:hover { border-color: var(--line); }
 .title-field:focus, .goal-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1rem; font-weight: 700; }
-.goal-panel .goal-id { color: var(--muted); font-size: .85rem; }
+.branch-panel .branch-id { color: var(--muted); font-size: .85rem; }
 .goal-field {
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9rem; line-height: 1.5;

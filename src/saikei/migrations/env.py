@@ -3,7 +3,7 @@
 import sqlalchemy
 from alembic import context
 
-from aiprojman import models
+from saikei import models
 
 engine = context.config.attributes["engine"]
 assert isinstance(engine, sqlalchemy.Engine), "pass the engine via db.alembic_config"

@@ -6,14 +6,14 @@ import pathlib
 import click
 import sqlalchemy
 
-from aiprojman import core, db, web
+from saikei import core, db, web
 
 _logger = logging.getLogger(__name__)
 
 
 @click.group()
 def main() -> None:
-    """Manage project goals together with an AI agent."""
+    """Manage a project tree together with an AI agent."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
@@ -23,7 +23,7 @@ def main() -> None:
 
 @main.command()
 def version() -> None:
-    """Print the aiprojman version."""
+    """Print the saikei version."""
     click.echo(core.version())
 
 
@@ -55,7 +55,7 @@ def _open_project() -> sqlalchemy.Engine:
     try:
         return core.open_project(pathlib.Path.cwd())
     except db.ProjectNotFoundError as error:
-        raise click.ClickException(f"{error} — run `aiprojman init` first") from error
+        raise click.ClickException(f"{error} — run `bonsai init` first") from error
 
 
 @main.command()
@@ -64,7 +64,7 @@ def _open_project() -> sqlalchemy.Engine:
     "--goal", default="", help="What the project as a whole sets out to achieve."
 )
 def init(title: str, goal: str) -> None:
-    """Start a project in the current folder, with TITLE as its root goal."""
+    """Start a project in the current folder, with TITLE as its trunk."""
     try:
         database = core.init_project(pathlib.Path.cwd(), title, goal)
     except core.InvalidTitleError as error:
@@ -77,55 +77,59 @@ def init(title: str, goal: str) -> None:
 @main.command()
 @click.argument("parent_id", type=int)
 @click.argument("title")
-@click.option("--goal", default="", help="What this sub-goal sets out to achieve.")
+@click.option("--goal", default="", help="What this branch sets out to achieve.")
 def branch(parent_id: int, title: str, goal: str) -> None:
-    """Create a sub-goal of PARENT_ID titled TITLE and print its id.
+    """Create a sub-branch of PARENT_ID titled TITLE and print its id.
 
-    The new goal is to do and ranks directly above its parent.
+    The new branch is to do and ranks directly above its parent.
     """
     engine = _open_project()
     try:
-        goal_id = core.create_goal(engine, parent_id, title, goal)
+        branch_id = core.create_branch(engine, parent_id, title, goal)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
-    except (core.GoalNotFoundError, core.GoalPrunedError, core.GoalDoneError) as error:
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.BranchDoneError,
+    ) as error:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
-    click.echo(goal_id)
+    click.echo(branch_id)
 
 
 @main.command(name="list")
-@click.option("--all", "include_done", is_flag=True, help="Also show done goals.")
+@click.option("--all", "include_done", is_flag=True, help="Also show done branches.")
 def list_(include_done: bool) -> None:
-    """List goals by priority, highest first (to do and doing; --all adds done).
+    """List branches by priority, highest first (to do and doing; --all adds done).
 
-    RANK is renumbered over the listed goals: 0 is the highest priority, equal numbers are
+    RANK is renumbered over the listed branches: 0 is the highest priority, equal numbers are
     tied.
     """
     engine = _open_project()
     try:
-        views = core.list_goals(engine, include_done)
+        views = core.list_branches(engine, include_done)
     finally:
         engine.dispose()
-    click.echo(_format_table(views) if views else "No goals to show.")
+    click.echo(_format_table(views) if views else "No branches to show.")
 
 
 @main.command()
-@click.argument("goal_id", metavar="ID", type=int)
-def show(goal_id: int) -> None:
-    """Show goal ID as markdown."""
+@click.argument("branch_id", metavar="ID", type=int)
+def show(branch_id: int) -> None:
+    """Show branch ID as markdown."""
     engine = _open_project()
     try:
-        details = core.get_goal(engine, goal_id)
-    except core.GoalNotFoundError as error:
+        details = core.get_branch(engine, branch_id)
+    except core.BranchNotFoundError as error:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
-    click.echo(_format_goal(details))
+    click.echo(_format_branch(details))
 
 
-def _format_table(views: list[core.GoalView]) -> str:
+def _format_table(views: list[core.BranchView]) -> str:
     header = ("RANK", "ID", "STATUS", "TITLE", "PARENT")
     rows = [
         (
@@ -152,7 +156,7 @@ def _format_table(views: list[core.GoalView]) -> str:
     return "\n".join(line(cells) for cells in [header, *rows])
 
 
-def _format_goal(details: core.GoalDetails) -> str:
+def _format_branch(details: core.BranchDetails) -> str:
     parent = (
         "-"
         if details.parent_id is None
@@ -166,7 +170,7 @@ def _format_goal(details: core.GoalDetails) -> str:
         f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"
-        "## Root goal\n"
+        "## Goal\n"
         "\n"
         f"{details.goal or '(none)'}"
     )
@@ -174,34 +178,34 @@ def _format_goal(details: core.GoalDetails) -> str:
 
 @main.group()
 def edit() -> None:
-    """Change a goal's title or root goal text."""
+    """Change a branch's title or goal text."""
 
 
 @edit.command(name="title")
-@click.argument("goal_id", metavar="ID", type=int)
+@click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
-def edit_title(goal_id: int, text: str) -> None:
-    """Set the title of goal ID to TEXT."""
+def edit_title(branch_id: int, text: str) -> None:
+    """Set the title of branch ID to TEXT."""
     engine = _open_project()
     try:
-        core.edit_title(engine, goal_id, text)
+        core.edit_title(engine, branch_id, text)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TEXT") from error
-    except (core.GoalNotFoundError, core.GoalPrunedError) as error:
+    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
 
 
 @edit.command(name="goal")
-@click.argument("goal_id", metavar="ID", type=int)
+@click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
-def edit_goal(goal_id: int, text: str) -> None:
-    """Set the root goal text of goal ID to TEXT (may be empty or span lines)."""
+def edit_goal(branch_id: int, text: str) -> None:
+    """Set the goal text of branch ID to TEXT (may be empty or span lines)."""
     engine = _open_project()
     try:
-        core.edit_goal(engine, goal_id, text)
-    except (core.GoalNotFoundError, core.GoalPrunedError) as error:
+        core.edit_goal(engine, branch_id, text)
+    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()

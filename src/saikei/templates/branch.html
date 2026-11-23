@@ -1,0 +1,24 @@
+{%- macro branch_link(branch_id, title) -%}
+<a href="#branch-{{ branch_id }}" hx-get="/branches/{{ branch_id }}" hx-target="#panel">{{ title }} (#{{ branch_id }})</a>
+{%- endmacro -%}
+{%- set autosave = 'input changed delay:500ms, blur changed' -%}
+<div class="branch-panel" data-branch-id="{{ branch.id }}" hx-get="/branches/{{ branch.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
+  <header>
+    <input class="title-field" name="title" value="{{ branch.title }}" aria-label="Title" autocomplete="off" hx-post="/branches/{{ branch.id }}/title" hx-trigger="{{ autosave }}" hx-target="#save-status">
+    <span class="branch-id">#{{ branch.id }}</span>
+    <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
+  </header>
+  <p class="status status-{{ branch.status.value }}">{{ branch.status.value }}</p>
+  <dl>
+    <dt>Parent</dt>
+    <dd>{% if branch.parent_id is not none %}{{ branch_link(branch.parent_id, branch.parent_title) }}{% else %}–{% endif %}</dd>
+    <dt>Children</dt>
+    <dd>{% for child in branch.children %}{{ branch_link(child.id, child.title) }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</dd>
+  </dl>
+  <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if focus == 'new-child' %} data-autofocus{% endif %}>
+  <section>
+    <h3>Goal</h3>
+    <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
+  </section>
+  <p id="save-status" class="save-status" aria-live="polite"></p>
+</div>

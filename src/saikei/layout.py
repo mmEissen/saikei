@@ -1,4 +1,4 @@
-"""Goal tree layout: rows by priority, columns by a grid search, orthogonal edges.
+"""Branch tree layout: rows by priority, columns by a grid search, orthogonal edges.
 
 A port of the reference mockup (``docs/mockups/goal-tree.html``); the rules are in
 ``Notes.md`` ("Decisions (from mockups)"). Pure data in, pure data out: no SVG markup.
@@ -8,7 +8,7 @@ import collections.abc
 import dataclasses
 import math
 
-from aiprojman import models
+from saikei import models
 
 ROW = 15
 COL = 14
@@ -22,7 +22,7 @@ TIE_RISE_OFFSET = 5
 # Grid cell markers.
 _SQUARE = "S"
 _LABEL = "L"
-_TRUNK = "V"
+_STEM = "V"
 _EDGE = "H"
 
 
@@ -36,12 +36,12 @@ class Node:
 
 
 @dataclasses.dataclass(frozen=True)
-class PlacedGoal:
+class PlacedBranch:
     id: int
     row: int
     col: int
     x: float
-    """Centre of the goal's square."""
+    """Centre of the branch's square."""
     y: float
     label: str
     status: models.Status
@@ -51,14 +51,14 @@ class PlacedGoal:
 @dataclasses.dataclass(frozen=True)
 class Edge:
     child_id: int | None
-    """The goal this path enters, or None for a trunk."""
+    """The branch this path enters, or None for a stem."""
     d: str
     """SVG path data."""
 
 
 @dataclasses.dataclass(frozen=True)
 class Tree:
-    goals: tuple[PlacedGoal, ...]
+    branches: tuple[PlacedBranch, ...]
     edges: tuple[Edge, ...]
     width: float
     height: float
@@ -66,7 +66,7 @@ class Tree:
 
 
 def label_columns(label: str) -> int:
-    """Grid columns a goal's label occupies to the right of its square."""
+    """Grid columns a branch's label occupies to the right of its square."""
     return math.ceil((14 + len(label) * CHAR_WIDTH) / COL)
 
 
@@ -99,9 +99,9 @@ class _Grid:
 
 
 def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
-    """Place every goal and route every edge.
+    """Place every branch and route every edge.
 
-    Goals whose parent is not in ``nodes`` are laid out as roots. Data that breaks the
+    Branches whose parent is not in ``nodes`` are laid out as roots. Data that breaks the
     ordering rules (a child ranked below its parent) is still placed; its edge runs down.
     """
     if not nodes:
@@ -133,9 +133,9 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
 
     grid = _Grid()
     col_of: dict[int, int] = {}
-    trunk_of: dict[
+    stem_of: dict[
         int, int
-    ] = {}  # column of the trunk each goal hangs off (parent's column)
+    ] = {}  # column of the stem each branch hangs off (parent's column)
 
     def place(node: Node, tx: int) -> None:
         row = row_of[node.id]
@@ -147,8 +147,8 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
         def own_free(c: int) -> bool:
             return all(grid.at(row, c + i) is None for i in range(width + 1))
 
-        def trunk_free(c: int) -> bool:
-            return all(grid.at(r, c) not in (_SQUARE, _TRUNK) for r in range(top, row))
+        def stem_free(c: int) -> bool:
+            return all(grid.at(r, c) not in (_SQUARE, _STEM) for r in range(top, row))
 
         def edge_free(c: int) -> bool:
             return enters_below or all(
@@ -156,9 +156,9 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             )
 
         def corners_free(c: int) -> bool:
-            # The trunk turns into each child: that corner must not sit on another goal's
+            # The stem turns into each child: that corner must not sit on another branch's
             # square or label. A child entered from the left also needs room right next to
-            # the trunk, or an earlier goal on its row would force its edge over a label.
+            # the stem, or an earlier branch on its row would force its edge over a label.
             return all(
                 grid.at(row_of[k.id], c) not in (_SQUARE, _LABEL)
                 and (
@@ -178,7 +178,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             (
                 c
                 for c in range(tx + 1, limit)
-                if own_free(c) and trunk_free(c) and edge_free(c) and corners_free(c)
+                if own_free(c) and stem_free(c) and edge_free(c) and corners_free(c)
             ),
             None,
         )
@@ -186,23 +186,23 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             col = next(
                 c
                 for c in range(tx + 1, limit + 1)
-                if own_free(c) and trunk_free(c) and corners_free(c)
+                if own_free(c) and stem_free(c) and corners_free(c)
             )
 
         for i in range(tx + 1, col):
             marker = grid.at(row, i)
             if marker is None:
                 grid.cells[row, i] = _EDGE
-            elif marker in (_TRUNK, _LABEL, _SQUARE):
+            elif marker in (_STEM, _LABEL, _SQUARE):
                 grid.crossings += 1
         grid.cells[row, col] = _SQUARE
         for i in range(1, width + 1):
             grid.cells[row, col + i] = _LABEL
         col_of[node.id] = col
-        trunk_of[node.id] = tx
+        stem_of[node.id] = tx
         for r in range(row - 1, top - 1, -1):
             if grid.at(r, col) is None:
-                grid.cells[r, col] = _TRUNK
+                grid.cells[r, col] = _STEM
             else:
                 grid.crossings += 1
         for child in children:
@@ -211,8 +211,8 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
     for root in roots:
         place(root, -1)
 
-    goals = tuple(
-        PlacedGoal(
+    branches = tuple(
+        PlacedBranch(
             id=node.id,
             row=row_of[node.id],
             col=col_of[node.id],
@@ -224,40 +224,40 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
         )
         for node in nodes
     )
-    placed = {goal.id: goal for goal in goals}
+    placed = {branch.id: branch for branch in branches}
     edges: list[Edge] = []
     for node in nodes:
         if kids[node.id]:
             edges.extend(_edges(placed[node.id], [placed[k.id] for k in kids[node.id]]))
 
-    def label_end(goal: PlacedGoal) -> float:
-        size = ROOT_NODE if goal.is_root else NODE
-        return goal.x + size / 2 + 5 + len(goal.label) * CHAR_WIDTH
+    def label_end(branch: PlacedBranch) -> float:
+        size = ROOT_NODE if branch.is_root else NODE
+        return branch.x + size / 2 + 5 + len(branch.label) * CHAR_WIDTH
 
-    width_px = max(label_end(goal) for goal in goals) + PAD
+    width_px = max(label_end(branch) for branch in branches) + PAD
     height_px = PAD * 2 + len(rows) * ROW
-    return Tree(goals, tuple(edges), width_px, height_px, grid.crossings)
+    return Tree(branches, tuple(edges), width_px, height_px, grid.crossings)
 
 
-def _edges(parent: PlacedGoal, children: list[PlacedGoal]) -> list[Edge]:
-    """Trunk out of the parent's top edge; each child entered from its left edge.
+def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
+    """Stem out of the parent's top edge; each child entered from its left edge.
 
-    A single child on its row: the trunk turns right at the child's row. Several children of
-    this parent on one row (tied siblings): a branch leaves the trunk in the gap below that
+    A single child on its row: the stem turns right at the child's row. Several children of
+    this parent on one row (tied siblings): a fork leaves the stem in the gap below that
     row and rises just left of each, kinking right into its left edge.
     """
     tx = parent.x
-    by_row: dict[int, list[PlacedGoal]] = {}
+    by_row: dict[int, list[PlacedBranch]] = {}
     for child in children:
         by_row.setdefault(child.row, []).append(child)
     tied_rows = {row for row, group in by_row.items() if len(group) > 1}
 
-    def end(child: PlacedGoal) -> float:
+    def end(child: PlacedBranch) -> float:
         return child.y + ROW / 2 + 3 if child.row in tied_rows else child.y + RADIUS
 
     parent_size = ROOT_NODE if parent.is_root else NODE
-    trunk_top = min(end(child) for child in children)
-    edges = [Edge(None, f"M{_n(tx)} {_n(parent.y - parent_size / 2)} V{_n(trunk_top)}")]
+    stem_top = min(end(child) for child in children)
+    edges = [Edge(None, f"M{_n(tx)} {_n(parent.y - parent_size / 2)} V{_n(stem_top)}")]
 
     for child in children:
         if child.row in tied_rows:
@@ -278,7 +278,7 @@ def _edges(parent: PlacedGoal, children: list[PlacedGoal]) -> list[Edge]:
 
         last = group[-1]
         lx = _tie_rise_x(last)
-        if y_gap + 3 == trunk_top:
+        if y_gap + 3 == stem_top:
             start = f"M{_n(tx)} {_n(y_gap + 3)} Q{_n(tx)} {_n(y_gap)} {_n(tx + 3)} {_n(y_gap)}"
         else:
             start = f"M{_n(tx)} {_n(y_gap)}"
@@ -298,13 +298,13 @@ def _edges(parent: PlacedGoal, children: list[PlacedGoal]) -> list[Edge]:
     return edges
 
 
-def _tie_rise_x(child: PlacedGoal) -> float:
-    """x where a tie branch rises, just left of the tied goal's square."""
+def _tie_rise_x(child: PlacedBranch) -> float:
+    """x where a tie fork rises, just left of the tied branch's square."""
     return child.x - NODE / 2 - TIE_RISE_OFFSET
 
 
-def _tie_kink(child: PlacedGoal, y: float) -> str:
-    """Rise to the goal's row, then turn right into its left edge."""
+def _tie_kink(child: PlacedBranch, y: float) -> str:
+    """Rise to the branch's row, then turn right into its left edge."""
     r = _tie_rise_x(child)
     return (
         f"V{_n(y + 3)} Q{_n(r)} {_n(y)} {_n(r + 3)} {_n(y)} H{_n(child.x - NODE / 2)}"
