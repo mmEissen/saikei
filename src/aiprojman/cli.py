@@ -170,3 +170,38 @@ def _format_goal(details: core.GoalDetails) -> str:
         "\n"
         f"{details.goal or '(none)'}"
     )
+
+
+@main.group()
+def edit() -> None:
+    """Change a goal's title or root goal text."""
+
+
+@edit.command(name="title")
+@click.argument("goal_id", metavar="ID", type=int)
+@click.argument("text")
+def edit_title(goal_id: int, text: str) -> None:
+    """Set the title of goal ID to TEXT."""
+    engine = _open_project()
+    try:
+        core.edit_title(engine, goal_id, text)
+    except core.InvalidTitleError as error:
+        raise click.BadParameter(str(error), param_hint="TEXT") from error
+    except (core.GoalNotFoundError, core.GoalPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@edit.command(name="goal")
+@click.argument("goal_id", metavar="ID", type=int)
+@click.argument("text")
+def edit_goal(goal_id: int, text: str) -> None:
+    """Set the root goal text of goal ID to TEXT (may be empty or span lines)."""
+    engine = _open_project()
+    try:
+        core.edit_goal(engine, goal_id, text)
+    except (core.GoalNotFoundError, core.GoalPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()

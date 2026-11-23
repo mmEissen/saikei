@@ -434,3 +434,91 @@ class TestBranchTitle:
         # Assert
         assert result.exit_code == 2
         assert "single line" in result.output
+
+
+class TestEditTitle:
+    def test_happy_path(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "title", "2", "New"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert runner.invoke(cli.main, ["show", "2"]).output.startswith("# New (#2)\n")
+
+    def test_rejects_empty_title(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "title", "2", ""])
+
+        # Assert
+        assert result.exit_code == 2
+        assert runner.invoke(cli.main, ["show", "2"]).output.startswith("# A (#2)\n")
+
+    def test_missing_goal(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "title", "99", "X"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+
+    def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "title", "1", "X"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "run `aiprojman init` first" in result.output
+
+
+class TestEditGoal:
+    def test_happy_path(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "goal", "1", "Line 1\nLine 2"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
+            "Line 1\nLine 2\n"
+        )
+
+    def test_allows_empty(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "goal", "1", "Something"])
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "goal", "1", ""])
+
+        # Assert
+        assert result.exit_code == 0
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith("(none)\n")
+
+    def test_missing_goal(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["edit", "goal", "99", "X"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
