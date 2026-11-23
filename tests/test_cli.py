@@ -270,12 +270,12 @@ def _branch_a_and_bee(runner: click.testing.CliRunner) -> None:
     runner.invoke(cli.main, ["branch", "1", "Bee"])
 
 
-def _mark_done(folder: pathlib.Path, *goal_ids: int) -> None:
+def _mark_done(folder: pathlib.Path, *branch_ids: int) -> None:
     engine = core.open_project(folder)
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
             sqlalchemy.update(models.Branch)
-            .where(models.Branch.id.in_(goal_ids))
+            .where(models.Branch.id.in_(branch_ids))
             .values(status=models.Status.DONE)
         )
         session.commit()
@@ -325,7 +325,7 @@ class TestList:
 
         # Assert
         assert result.exit_code == 0
-        assert result.output == "No goals to show.\n"
+        assert result.output == "No branches to show.\n"
 
     def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -352,15 +352,7 @@ class TestShow:
         # Assert
         assert result.exit_code == 0
         assert result.output == (
-            "# C (#4)\n"
-            "\n"
-            "Status: todo\n"
-            "Parent: #2 A\n"
-            "Children: -\n"
-            "\n"
-            "## Root goal\n"
-            "\n"
-            "Do C\n"
+            "# C (#4)\n\nStatus: todo\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
@@ -374,7 +366,7 @@ class TestShow:
         # Assert
         assert "Parent: -\n" in result.output
         assert "Children: #2, #3\n" in result.output
-        assert result.output.endswith("## Root goal\n\n(none)\n")
+        assert result.output.endswith("## Goal\n\n(none)\n")
 
     def test_missing_goal(self, project: pathlib.Path) -> None:
         # Arrange
@@ -385,7 +377,7 @@ class TestShow:
 
         # Assert
         assert result.exit_code == 1
-        assert "goal 99 does not exist" in result.output
+        assert "branch 99 does not exist" in result.output
 
     def test_rejects_non_numeric_id(self, project: pathlib.Path) -> None:
         # Arrange

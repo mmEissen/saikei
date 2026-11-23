@@ -17,12 +17,12 @@ import saikei
 from saikei import core, models, web
 
 
-def _set(database: pathlib.Path, goal_id: int, **values: object) -> None:
+def _set(database: pathlib.Path, branch_id: int, **values: object) -> None:
     engine = core.open_project(database.parent.parent)
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
             sqlalchemy.update(models.Branch)
-            .where(models.Branch.id == goal_id)
+            .where(models.Branch.id == branch_id)
             .values(**values)
         )
         session.commit()
@@ -34,7 +34,7 @@ def _project(folder: pathlib.Path, *branches: tuple[int, str]) -> pathlib.Path:
     database = core.init_project(folder, "Root")
     engine = core.open_project(folder)
     for parent_id, title in branches:
-        core.create_goal(engine, parent_id, title)
+        core.create_branch(engine, parent_id, title)
     engine.dispose()
     return database
 
@@ -97,8 +97,8 @@ class TestTree:
     ) -> None:
         # Arrange: rows top to bottom D, F, E, A, B, Root — B's child F between A's children
         database = _project(tmp_path, (1, "A"), (1, "B"), (2, "D"), (2, "E"), (3, "F"))
-        for goal_id, rank in {2: -3, 3: -2, 4: -6, 5: -4, 6: -5}.items():
-            _set(database, goal_id, rank=rank)
+        for branch_id, rank in {2: -3, 3: -2, 4: -6, 5: -4, 6: -5}.items():
+            _set(database, branch_id, rank=rank)
 
         # Act
         body = (
@@ -172,9 +172,9 @@ class TestGoalsAreClickable:
         body = client.get("/tree").get_data(as_text=True)
 
         # Assert
-        for goal_id in (1, 2, 3, 4):
-            assert f'data-goal-id="{goal_id}"' in body
-            assert f'hx-get="/goals/{goal_id}"' in body
+        for branch_id in (1, 2, 3, 4):
+            assert f'data-goal-id="{branch_id}"' in body
+            assert f'hx-get="/goals/{branch_id}"' in body
         assert body.count('tabindex="0"') == 4
         assert body.count('hx-target="#panel"') == 4
 
@@ -282,10 +282,10 @@ class TestGoalPanel:
 HTMX = {"HX-Request": "true"}
 
 
-def _title(database: pathlib.Path, goal_id: int) -> str:
+def _title(database: pathlib.Path, branch_id: int) -> str:
     engine = core.open_project(database.parent.parent)
     try:
-        return core.get_goal(engine, goal_id).title
+        return core.get_branch(engine, branch_id).title
     finally:
         engine.dispose()
 
@@ -433,7 +433,7 @@ class TestSaveGoal:
         # Assert
         assert response.status_code == 200
         engine = core.open_project(database.parent.parent)
-        assert core.get_goal(engine, 2).goal == "line 1\nline 2"
+        assert core.get_branch(engine, 2).goal == "line 1\nline 2"
         engine.dispose()
 
     def test_allows_empty(self, database: pathlib.Path) -> None:
@@ -555,7 +555,7 @@ class TestEvents:
 
         # Act
         engine = core.open_project(database.parent.parent)
-        core.create_goal(engine, 1, "New")
+        core.create_branch(engine, 1, "New")
         engine.dispose()
 
         # Assert
@@ -728,7 +728,7 @@ class TestCreateChild:
         assert 'value="New"' in body
         assert re.search(r'<textarea class="goal-field"[^>]*data-autofocus', body)
         engine = _engine_for(database)
-        assert core.get_goal(engine, 5).parent_id == 2
+        assert core.get_branch(engine, 5).parent_id == 2
         engine.dispose()
 
     def test_stay_on_parent(self, database: pathlib.Path) -> None:
@@ -759,7 +759,7 @@ class TestCreateChild:
 
         # Assert
         engine = _engine_for(database)
-        titles = [view.title for view in core.list_goals(engine)]
+        titles = [view.title for view in core.list_branches(engine)]
         engine.dispose()
         assert titles.index("X") < titles.index("Y") < titles.index("Z")
 

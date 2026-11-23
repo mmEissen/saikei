@@ -214,11 +214,11 @@ class TestCreateGoal:
         root_id = _root_id(project_engine)
 
         # Act
-        goal_id = core.create_goal(project_engine, root_id, "Child", "Do it")
+        branch_id = core.create_branch(project_engine, root_id, "Child", "Do it")
 
         # Assert
         with sqlalchemy.orm.Session(project_engine) as session:
-            child = session.get_one(models.Branch, goal_id)
+            child = session.get_one(models.Branch, branch_id)
             assert child.parent_id == root_id
             assert child.title == "Child"
             assert child.goal == "Do it"
@@ -231,11 +231,11 @@ class TestCreateGoal:
     ) -> None:
         # Arrange
         root_id = _root_id(project_engine)
-        a_id = core.create_goal(project_engine, root_id, "A")
-        core.create_goal(project_engine, root_id, "B")
+        a_id = core.create_branch(project_engine, root_id, "A")
+        core.create_branch(project_engine, root_id, "B")
 
         # Act
-        core.create_goal(project_engine, a_id, "C")
+        core.create_branch(project_engine, a_id, "C")
 
         # Assert
         ranks = _ranks(project_engine)
@@ -245,13 +245,13 @@ class TestCreateGoal:
     def test_keeps_ties(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange
         root_id = _root_id(project_engine)
-        core.create_goal(project_engine, root_id, "A")
-        core.create_goal(project_engine, root_id, "B")
+        core.create_branch(project_engine, root_id, "A")
+        core.create_branch(project_engine, root_id, "B")
         _update(project_engine, "A", rank=-5)
         _update(project_engine, "B", rank=-5)
 
         # Act
-        core.create_goal(project_engine, root_id, "C")
+        core.create_branch(project_engine, root_id, "C")
 
         # Assert
         ranks = _ranks(project_engine)
@@ -263,32 +263,35 @@ class TestCreateGoal:
         before = _ranks(project_engine)
 
         # Act / Assert
-        with pytest.raises(core.GoalNotFoundError):
-            core.create_goal(project_engine, 999, "Orphan")
+        with pytest.raises(core.BranchNotFoundError):
+            core.create_branch(project_engine, 999, "Orphan")
         assert _ranks(project_engine) == before
 
     def test_refuses_pruned_parent(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange
-        child_id = core.create_goal(project_engine, _root_id(project_engine), "Old")
+        child_id = core.create_branch(project_engine, _root_id(project_engine), "Old")
         _update(project_engine, "Old", pruned_at=datetime.datetime(2026, 11, 22))
         before = _ranks(project_engine)
 
         # Act / Assert
-        with pytest.raises(core.GoalPrunedError):
-            core.create_goal(project_engine, child_id, "New")
+        with pytest.raises(core.BranchPrunedError, match=r"^branch \d+ is pruned$"):
+            core.create_branch(project_engine, child_id, "New")
         assert _ranks(project_engine) == before
 
     def test_refuses_done_parent(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange
-        child_id = core.create_goal(
+        child_id = core.create_branch(
             project_engine, _root_id(project_engine), "Finished"
         )
         _update(project_engine, "Finished", status=models.Status.DONE)
         before = _ranks(project_engine)
 
         # Act / Assert
-        with pytest.raises(core.GoalDoneError):
-            core.create_goal(project_engine, child_id, "New")
+        with pytest.raises(
+            core.BranchDoneError,
+            match="a done branch cannot get new sub-branches",
+        ):
+            core.create_branch(project_engine, child_id, "New")
         assert _ranks(project_engine) == before
 
     def test_concurrent_branch_keeps_child_above_parent(
@@ -296,10 +299,10 @@ class TestCreateGoal:
     ) -> None:
         # Arrange: right before this connection shifts ranks, another connection branches
         root_id = _root_id(project_engine)
-        parent_id = core.create_goal(project_engine, root_id, "Parent")
+        parent_id = core.create_branch(project_engine, root_id, "Parent")
         other_engine = core.open_project(tmp_path)
         other = threading.Thread(
-            target=core.create_goal, args=(other_engine, root_id, "Other")
+            target=core.create_branch, args=(other_engine, root_id, "Other")
         )
 
         def interleave(*args: object) -> None:
@@ -316,7 +319,7 @@ class TestCreateGoal:
         sqlalchemy.event.listen(project_engine, "before_cursor_execute", interleave)
 
         # Act
-        child_id = core.create_goal(project_engine, parent_id, "Child")
+        child_id = core.create_branch(project_engine, parent_id, "Child")
         other.join()
 
         # Assert
@@ -337,7 +340,7 @@ class TestCreateGoal:
 
         # Act / Assert
         with pytest.raises(core.EmptyTitleError):
-            core.create_goal(project_engine, _root_id(project_engine), title)
+            core.create_branch(project_engine, _root_id(project_engine), title)
         assert _ranks(project_engine) == before
 
 
@@ -345,8 +348,8 @@ class TestCreateGoal:
 def tree(project_engine: sqlalchemy.Engine) -> dict[str, int]:
     """Root with children A and B; stored ranks A -2, B -1, Root 0."""
     root_id = _root_id(project_engine)
-    a_id = core.create_goal(project_engine, root_id, "A")
-    b_id = core.create_goal(project_engine, root_id, "B")
+    a_id = core.create_branch(project_engine, root_id, "A")
+    b_id = core.create_branch(project_engine, root_id, "B")
     return {"Root": root_id, "A": a_id, "B": b_id}
 
 
@@ -362,7 +365,7 @@ class TestListGoals:
         ]
 
         # Act
-        views = core.list_goals(project_engine)
+        views = core.list_branches(project_engine)
 
         # Assert
         assert [(v.rank, v.id, v.title, v.parent_id) for v in views] == expected
@@ -374,8 +377,8 @@ class TestListGoals:
         _update(project_engine, "A", status=models.Status.DONE)
 
         # Act
-        default = core.list_goals(project_engine)
-        everything = core.list_goals(project_engine, include_done=True)
+        default = core.list_branches(project_engine)
+        everything = core.list_branches(project_engine, include_done=True)
 
         # Assert
         assert [(v.rank, v.title) for v in default] == [(0, "B"), (1, "Root")]
@@ -388,7 +391,7 @@ class TestListGoals:
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
 
         # Act
-        views = core.list_goals(project_engine, include_done=True)
+        views = core.list_branches(project_engine, include_done=True)
 
         # Assert
         assert [v.title for v in views] == ["B", "Root"]
@@ -401,7 +404,7 @@ class TestListGoals:
         _update(project_engine, "B", rank=-5)
 
         # Act
-        views = core.list_goals(project_engine)
+        views = core.list_branches(project_engine)
 
         # Assert
         assert [v.rank for v in views] == [0, 0, 1]
@@ -413,13 +416,13 @@ class TestGetGoal:
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
         # Arrange
-        c_id = core.create_goal(project_engine, tree["A"], "C", "Do C")
+        c_id = core.create_branch(project_engine, tree["A"], "C", "Do C")
 
         # Act
-        details = core.get_goal(project_engine, c_id)
+        details = core.get_branch(project_engine, c_id)
 
         # Assert
-        assert details == core.GoalDetails(
+        assert details == core.BranchDetails(
             id=c_id,
             title="C",
             goal="Do C",
@@ -434,14 +437,14 @@ class TestGetGoal:
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
         # Arrange / Act
-        details = core.get_goal(project_engine, tree["Root"])
+        details = core.get_branch(project_engine, tree["Root"])
 
         # Assert
         assert details.parent_id is None
         assert details.parent_title is None
         assert details.children == (
-            core.GoalRef(tree["A"], "A"),
-            core.GoalRef(tree["B"], "B"),
+            core.BranchRef(tree["A"], "A"),
+            core.BranchRef(tree["B"], "B"),
         )
 
     def test_leaves_out_pruned_children(
@@ -451,10 +454,10 @@ class TestGetGoal:
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
 
         # Act
-        details = core.get_goal(project_engine, tree["Root"])
+        details = core.get_branch(project_engine, tree["Root"])
 
         # Assert
-        assert details.children == (core.GoalRef(tree["B"], "B"),)
+        assert details.children == (core.BranchRef(tree["B"], "B"),)
 
     def test_shows_done_goal(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
@@ -463,15 +466,15 @@ class TestGetGoal:
         _update(project_engine, "A", status=models.Status.DONE)
 
         # Act
-        details = core.get_goal(project_engine, tree["A"])
+        details = core.get_branch(project_engine, tree["A"])
 
         # Assert
         assert details.status is models.Status.DONE
 
     def test_raises_for_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange / Act / Assert
-        with pytest.raises(core.GoalNotFoundError):
-            core.get_goal(project_engine, 999)
+        with pytest.raises(core.BranchNotFoundError):
+            core.get_branch(project_engine, 999)
 
 
 class TestRequireSingleLineTitle:
@@ -488,7 +491,7 @@ class TestRequireSingleLineTitle:
     ) -> None:
         # Arrange / Act / Assert
         with pytest.raises(core.InvalidTitleError, match="single line"):
-            core.create_goal(project_engine, _root_id(project_engine), title)
+            core.create_branch(project_engine, _root_id(project_engine), title)
 
     def test_init_project_refuses(self, tmp_path: pathlib.Path) -> None:
         # Arrange / Act / Assert
@@ -509,8 +512,8 @@ class TestGetGoalPruned:
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
 
         # Act
-        pruned = core.get_goal(project_engine, tree["A"])
-        live = core.get_goal(project_engine, tree["B"])
+        pruned = core.get_branch(project_engine, tree["A"])
+        live = core.get_branch(project_engine, tree["B"])
 
         # Assert
         assert pruned.pruned is True
@@ -522,7 +525,7 @@ class TestTreeNodes:
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
         # Arrange
-        core.create_goal(project_engine, tree["A"], "C")
+        core.create_branch(project_engine, tree["A"], "C")
         _update(project_engine, "B", status=models.Status.DONE)
 
         # Act
@@ -536,7 +539,7 @@ class TestTreeNodes:
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
         # Arrange
-        core.create_goal(project_engine, tree["A"], "C")
+        core.create_branch(project_engine, tree["A"], "C")
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
 
         # Act
@@ -554,7 +557,7 @@ class TestEditTitle:
         core.edit_title(project_engine, tree["A"], "A2")
 
         # Assert
-        assert core.get_goal(project_engine, tree["A"]).title == "A2"
+        assert core.get_branch(project_engine, tree["A"]).title == "A2"
 
     @pytest.mark.parametrize(
         "title",
@@ -570,11 +573,11 @@ class TestEditTitle:
         # Arrange / Act / Assert
         with pytest.raises(core.InvalidTitleError):
             core.edit_title(project_engine, tree["A"], title)
-        assert core.get_goal(project_engine, tree["A"]).title == "A"
+        assert core.get_branch(project_engine, tree["A"]).title == "A"
 
     def test_refuses_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange / Act / Assert
-        with pytest.raises(core.GoalNotFoundError):
+        with pytest.raises(core.BranchNotFoundError):
             core.edit_title(project_engine, 999, "X")
 
     def test_refuses_pruned_goal(
@@ -584,9 +587,9 @@ class TestEditTitle:
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
 
         # Act / Assert
-        with pytest.raises(core.GoalPrunedError):
+        with pytest.raises(core.BranchPrunedError):
             core.edit_title(project_engine, tree["A"], "X")
-        assert core.get_goal(project_engine, tree["A"]).title == "A"
+        assert core.get_branch(project_engine, tree["A"]).title == "A"
 
     def test_edits_done_goal(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
@@ -598,7 +601,7 @@ class TestEditTitle:
         core.edit_title(project_engine, tree["A"], "Finished A")
 
         # Assert
-        assert core.get_goal(project_engine, tree["A"]).title == "Finished A"
+        assert core.get_branch(project_engine, tree["A"]).title == "Finished A"
 
 
 class TestEditGoal:
@@ -609,7 +612,7 @@ class TestEditGoal:
         core.edit_goal(project_engine, tree["A"], "line 1\nline 2")
 
         # Assert
-        assert core.get_goal(project_engine, tree["A"]).goal == "line 1\nline 2"
+        assert core.get_branch(project_engine, tree["A"]).goal == "line 1\nline 2"
 
     def test_allows_empty(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
@@ -621,11 +624,11 @@ class TestEditGoal:
         core.edit_goal(project_engine, tree["A"], "")
 
         # Assert
-        assert core.get_goal(project_engine, tree["A"]).goal == ""
+        assert core.get_branch(project_engine, tree["A"]).goal == ""
 
     def test_refuses_missing_goal(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange / Act / Assert
-        with pytest.raises(core.GoalNotFoundError):
+        with pytest.raises(core.BranchNotFoundError):
             core.edit_goal(project_engine, 999, "X")
 
     def test_refuses_pruned_goal(
@@ -635,6 +638,6 @@ class TestEditGoal:
         _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
 
         # Act / Assert
-        with pytest.raises(core.GoalPrunedError):
+        with pytest.raises(core.BranchPrunedError):
             core.edit_goal(project_engine, tree["A"], "X")
-        assert core.get_goal(project_engine, tree["A"]).goal == ""
+        assert core.get_branch(project_engine, tree["A"]).goal == ""
