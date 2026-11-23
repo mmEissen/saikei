@@ -17,9 +17,9 @@
           Goal: A new sub-goal can be created from the CLI
         - Render Goals
           Goal: The CLI and UI have ways to render the tree and the goals
-          - CLI render list
+          - CLI render list - Done
             Goal: the CLI can render a list of goals with ID in order of priorities. By default only todo and doing.
-          - CLI render goal
+          - CLI render goal - Done
             Goal: the CLI can render a specific goal (passed by ID) in markdown, showing the title and the root goal.
           - UI render tree
             Goal: the UI can render the tree of goals like defined in the mockup. It also shows the goal id in the title

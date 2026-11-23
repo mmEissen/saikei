@@ -17,6 +17,10 @@
 .goal-tree .t-done { fill: var(--muted); }
 .goal-tree .t-doing { font-weight: 500; }
 .goal-tree .t-root { font-size: 12px; font-weight: 600; }
+.goal-tree g.goal { cursor: pointer; }
+.goal-tree g.goal:focus { outline: none; }
+.goal-tree g.goal:focus-visible text { text-decoration: underline; }
+.goal-tree g.selected rect { stroke: var(--fg); stroke-width: 2.5; }
 </style>
 <g class="edges">
 <path class="edge" d="M20 51 V38"/>
@@ -25,13 +29,21 @@
 <path class="edge" d="M24.5 35 V30.5 Q24.5 27.5 27.5 27.5 H29.5"/>
 </g>
 <g class="goals">
+<g class="goal" data-goal-id="2" hx-get="/goals/2" hx-target="#panel" tabindex="0" role="button" aria-label="A (#2)">
 <rect x="29.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
 <text x="43.5" y="28" class="t-todo">A (#2)</text>
+</g>
+<g class="goal" data-goal-id="3" hx-get="/goals/3" hx-target="#panel" tabindex="0" role="button" aria-label="B (#3)">
 <rect x="99.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
 <text x="113.5" y="28" class="t-todo">B (#3)</text>
+</g>
+<g class="goal" data-goal-id="4" hx-get="/goals/4" hx-target="#panel" tabindex="0" role="button" aria-label="C (#4)">
 <rect x="29.5" y="38" width="9" height="9" rx="2" class="n-todo"/>
 <text x="43.5" y="43" class="t-todo">C (#4)</text>
+</g>
+<g class="goal" data-goal-id="1" hx-get="/goals/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root (#1)">
 <rect x="13.5" y="51" width="13" height="13" rx="2" class="n-todo"/>
 <text x="31.5" y="58" class="t-root">Root (#1)</text>
+</g>
 </g>
 </svg>

@@ -158,7 +158,7 @@ def _format_goal(details: core.GoalDetails) -> str:
         if details.parent_id is None
         else f"#{details.parent_id} {details.parent_title}"
     )
-    children = ", ".join(f"#{child}" for child in details.children) or "-"
+    children = ", ".join(f"#{child.id}" for child in details.children) or "-"
     return (
         f"# {details.title} (#{details.id})\n"
         "\n"
