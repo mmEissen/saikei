@@ -90,9 +90,23 @@
   document.addEventListener("focusout", (event) => {
     if (!reloadSkipped || !panel.contains(event.target)) return;
     if (event.relatedTarget && panel.contains(event.relatedTarget)) return;
+    // Not yet: the window went to the background (focus returns to the same field), or a
+    // new sub-goal title is still being typed (it is never auto-saved; a reload would drop it).
+    if (!document.hasFocus()) return;
+    const pendingTitle = panel.querySelector(".new-child-field");
+    if (pendingTitle && pendingTitle.value.trim()) return;
     reloadSkipped = false;
     const id = openGoalId();
-    if (id) htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML" });
+    if (id) {
+      htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
+    }
+  });
+  // A catch-up that arrives after the panel was closed must not reopen it.
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    const headers = event.detail.requestConfig && event.detail.requestConfig.headers;
+    if (event.detail.target.id === "panel" && headers && headers["X-Catch-Up"] && !openGoalId()) {
+      event.detail.shouldSwap = false;
+    }
   });
 
   document.addEventListener("click", (event) => {

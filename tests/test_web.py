@@ -846,3 +846,19 @@ class TestNewChildField:
         assert "<form" not in body
         for needle in ("shiftKey", "stay", "data-autofocus"):
             assert needle in script
+
+
+class TestCatchUpKeepsTyping:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: no catch-up reload while a new sub-goal title is typed or the window is
+        # in the background, and a late catch-up never reopens a closed panel
+        assert "document.hasFocus()" in script
+        assert ".new-child-field" in script.split("focusout", 1)[1]
+        assert "X-Catch-Up" in script
+        assert "shouldSwap = false" in script
