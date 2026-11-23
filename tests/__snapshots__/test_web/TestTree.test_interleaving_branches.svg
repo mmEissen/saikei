@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="goal-tree" width="139.1" height="130" viewBox="0 0 139.1 130" role="img" aria-label="Goal tree">
+<style>
+.goal-tree { --fg: #1d232b; --muted: #6c7480; --edge: #a7b0bb; --panel: #ffffff;
+  --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a; }
+@media (prefers-color-scheme: dark) {
+  .goal-tree { --fg: #e4e8ee; --muted: #8c95a1; --edge: #56616e; --panel: #1a1f26;
+    --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b; }
+}
+.goal-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+.goal-tree rect { stroke: var(--panel); stroke-width: 2; }
+.goal-tree .n-done { fill: var(--done); }
+.goal-tree .n-todo { fill: var(--todo); }
+.goal-tree .n-doing { fill: var(--doing); }
+.goal-tree text { font-family: system-ui, sans-serif; font-size: 10px; fill: var(--fg);
+  dominant-baseline: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 3px;
+  stroke-linejoin: round; }
+.goal-tree .t-done { fill: var(--muted); }
+.goal-tree .t-doing { font-weight: 500; }
+.goal-tree .t-root { font-size: 12px; font-weight: 600; }
+</style>
+<g class="edges">
+<path class="edge" d="M34 68 V31.5"/>
+<path class="edge" d="M34 31.5 Q34 27.5 38 27.5 H43.5"/>
+<path class="edge" d="M34 61.5 Q34 57.5 38 57.5 H43.5"/>
+<path class="edge" d="M62 83 V46.5"/>
+<path class="edge" d="M62 46.5 Q62 42.5 66 42.5 H71.5"/>
+<path class="edge" d="M20 96 V76.5"/>
+<path class="edge" d="M20 76.5 Q20 72.5 24 72.5 H29.5"/>
+<path class="edge" d="M20 91.5 Q20 87.5 24 87.5 H57.5"/>
+</g>
+<g class="goals">
+<rect x="43.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
+<text x="57.5" y="28" class="t-todo">D (#4)</text>
+<rect x="71.5" y="38" width="9" height="9" rx="2" class="n-todo"/>
+<text x="85.5" y="43" class="t-todo">F (#6)</text>
+<rect x="43.5" y="53" width="9" height="9" rx="2" class="n-todo"/>
+<text x="57.5" y="58" class="t-todo">E (#5)</text>
+<rect x="29.5" y="68" width="9" height="9" rx="2" class="n-todo"/>
+<text x="43.5" y="73" class="t-todo">A (#2)</text>
+<rect x="57.5" y="83" width="9" height="9" rx="2" class="n-todo"/>
+<text x="71.5" y="88" class="t-todo">B (#3)</text>
+<rect x="13.5" y="96" width="13" height="13" rx="2" class="n-todo"/>
+<text x="31.5" y="103" class="t-root">Root (#1)</text>
+</g>
+</svg>

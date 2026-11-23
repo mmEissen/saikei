@@ -41,13 +41,14 @@ def version() -> None:
 def ui(host: str, port: int) -> None:
     """Start the web UI."""
     _open_project().dispose()
+    database = db.find_database(pathlib.Path.cwd())
     _logger.info("starting web ui url=http://%s:%d", host, port)
     if not core.is_local_host(host):
         _logger.warning(
             "web ui has no authentication and is reachable from the network host=%s",
             host,
         )
-    web.run(host, port)
+    web.run(database, host, port)
 
 
 def _open_project() -> sqlalchemy.Engine:

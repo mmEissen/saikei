@@ -560,6 +560,21 @@ pymysql = ["pymysql"]
 sqlcipher = ["sqlcipher3_binary"]
 
 [[package]]
+name = "syrupy"
+version = "7.0.3"
+description = "Pytest Snapshot Test Utility"
+optional = false
+python-versions = ">=3.11"
+groups = ["dev"]
+files = [
+    {file = "syrupy-7.0.3-py3-none-any.whl", hash = "sha256:020b4688b46887accb7365fdef7983e6a157f1e6984d1e00571d3d40cfebce51"},
+    {file = "syrupy-7.0.3.tar.gz", hash = "sha256:91f8b02111c3094a9a6a7eb80b6807f35a298f9d3c3d3cbf27d4e2c4c3ff8b1e"},
+]
+
+[package.dependencies]
+pytest = ">=8.0.0"
+
+[[package]]
 name = "typing-extensions"
 version = "4.16.0"
 description = "Backported and Experimental Type Hints for Python 3.9+"
@@ -592,4 +607,4 @@ watchdog = ["watchdog (>=2.3)"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4"
-content-hash = "e51fe1800a2e34f2c7593cb3987bd2485709e4c64fb0fc2b5d5d7ada224a4971"
+content-hash = "1c2078d8bb6e7b16e9c1d3a64b86b72f44d79f1e170d17d0bc0db828212f2aee"

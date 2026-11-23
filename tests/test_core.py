@@ -512,3 +512,32 @@ class TestGetGoalPruned:
         # Assert
         assert pruned.pruned is True
         assert live.pruned is False
+
+
+class TestTreeNodes:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        core.create_goal(project_engine, tree["A"], "C")
+        _update(project_engine, "B", status=models.Status.DONE)
+
+        # Act
+        nodes = core.tree_nodes(project_engine)
+
+        # Assert
+        assert sorted(n.title for n in nodes) == ["A", "B", "C", "Root"]
+        assert {n.title: n.status for n in nodes}["B"] is models.Status.DONE
+
+    def test_hides_pruned_subtree(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        core.create_goal(project_engine, tree["A"], "C")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        nodes = core.tree_nodes(project_engine)
+
+        # Assert
+        assert sorted(n.title for n in nodes) == ["B", "Root"]
