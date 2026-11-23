@@ -3,15 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>aiprojman</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 2rem; color: #1d232b; }
-    .version { color: #6c7480; font-size: .9rem; }
-  </style>
+  <title>{{ root_title }} · aiprojman</title>
+  <link rel="stylesheet" href="/static/page.css">
+  <script src="/static/htmx.min.js"></script>
+  <script src="/static/sse.js"></script>
 </head>
 <body>
-  <h1>aiprojman</h1>
-  <p class="version">Version {{ version }}</p>
-  <p>Your goal tree will appear here.</p>
+  <header>
+    <h1>{{ root_title }}</h1>
+    <span class="version">aiprojman {{ version }}</span>
+  </header>
+  <div class="legend">
+    <span><i class="done"></i>Done</span>
+    <span><i class="doing"></i>Doing</span>
+    <span><i class="todo"></i>To do</span>
+    <span>Higher row = higher priority · same row = order not decided</span>
+  </div>
+  <main id="tree-scroll" class="canvas" hx-ext="sse" sse-connect="/events">
+    <div id="tree" hx-get="/tree" hx-trigger="sse:tree-changed" hx-swap="innerHTML">
+      {% include "tree.svg" %}
+    </div>
+  </main>
 </body>
 </html>

@@ -1,0 +1,31 @@
+/* Page chrome only; the tree's own colours live inside its SVG. */
+:root {
+  --bg: #f6f7f9; --fg: #1d232b; --muted: #6c7480; --line: #dfe3e8; --panel: #ffffff;
+  --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --line: #262d35; --panel: #1a1f26;
+    --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b;
+  }
+}
+body {
+  margin: 0; padding: 24px max(16px, env(safe-area-inset-left, 0px));
+  background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif;
+  display: grid; gap: 12px; height: 100vh; box-sizing: border-box;
+  grid-template-rows: auto auto 1fr;
+}
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 1.4rem; margin: 0; }
+.version { font-size: .8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: var(--muted); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.legend .done { background: var(--done); }
+.legend .doing { background: var(--doing); }
+.legend .todo { background: var(--todo); }
+.canvas {
+  overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel);
+}
+.canvas svg { display: block; }

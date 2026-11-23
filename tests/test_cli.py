@@ -26,9 +26,11 @@ class TestVersion:
 class _FakeRun:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int]] = []
+        self.databases: list[pathlib.Path] = []
 
-    def __call__(self, host: str, port: int) -> None:
+    def __call__(self, database: pathlib.Path, host: str, port: int) -> None:
         self.calls.append((host, port))
+        self.databases.append(database)
 
 
 @pytest.fixture
@@ -69,6 +71,9 @@ class TestUi:
         # Assert
         assert result.exit_code == 0
         assert fake_run.calls == [("127.0.0.1", 8765)]
+        assert fake_run.databases == [
+            (project / ".aiprojman" / "aiprojman.db").resolve()
+        ]
         assert "http://127.0.0.1:8765" in caplog.text
 
     def test_custom_host_and_port(

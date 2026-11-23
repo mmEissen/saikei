@@ -9,7 +9,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import aiprojman
-from aiprojman import db, models
+from aiprojman import db, layout, models
 
 
 def version() -> str:
@@ -251,3 +251,30 @@ def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
             children=tuple(children),
             pruned=goal.pruned_at is not None,
         )
+
+
+def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
+    """Return the goals to draw in the tree: all statuses, without pruned goals and anything
+    below them, highest priority first."""
+    with sqlalchemy.orm.Session(engine) as session:
+        goals = {
+            goal.id: goal for goal in session.scalars(sqlalchemy.select(models.Goal))
+        }
+    visible: dict[int, bool] = {}
+
+    def is_visible(goal_id: int) -> bool:
+        if goal_id not in visible:
+            goal = goals.get(goal_id)
+            if goal is None or goal.pruned_at is not None:
+                visible[goal_id] = False
+            else:
+                visible[goal_id] = goal.parent_id is None or is_visible(goal.parent_id)
+        return visible[goal_id]
+
+    return [
+        layout.Node(
+            id=g.id, parent_id=g.parent_id, title=g.title, status=g.status, rank=g.rank
+        )
+        for g in sorted(goals.values(), key=lambda g: (g.rank, g.id))
+        if is_visible(g.id)
+    ]
