@@ -20,7 +20,8 @@ Possible representations:
 
 Priority:
 - Each branch has a priority level. Higher row = higher priority.
-- A child is always above its parent. Moving a parent moves its subtree with it, keeping the subtree's internal order where possible.
+- A child is always above its parent. Moving a branch lifts only the descendants that would end up below it, stacked directly above it in their own order; moving a parent down leaves its children where they are.
+- Done branches never move; their order records the order work was done. To-do and doing branches stay below the done rows.
 - Done > doing > to do. Done implies it was higher priority.
 - Exception: a doing branch sits below its own to-do descendants (child rule wins).
 - Only one subtree is doing (the focus), plus the path from it up to the root.

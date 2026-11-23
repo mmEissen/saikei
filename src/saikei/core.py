@@ -1,6 +1,7 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
 import dataclasses
+import enum
 import os
 import pathlib
 import unicodedata
@@ -125,10 +126,27 @@ class BranchPrunedError(Exception):
 
 
 class BranchDoneError(Exception):
+    def __init__(
+        self, branch_id: int, reason: str = "a done branch cannot get new sub-branches"
+    ) -> None:
+        super().__init__(f"branch {branch_id} is done; {reason}")
+
+
+class DoneBranchMoveError(BranchDoneError):
+    """Done branches never move and are never a move's target: their order is history."""
+
     def __init__(self, branch_id: int) -> None:
-        super().__init__(
-            f"branch {branch_id} is done; a done branch cannot get new sub-branches"
-        )
+        super().__init__(branch_id, "done branches keep their place")
+
+
+class TrunkMoveError(Exception):
+    def __init__(self) -> None:
+        super().__init__("the trunk cannot be moved")
+
+
+class SameBranchMoveError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("a branch cannot be moved relative to itself")
 
 
 def create_branch(
@@ -164,6 +182,156 @@ def create_branch(
         session.add(child)
         session.commit()
         return child.id
+
+
+class Placement(enum.StrEnum):
+    ABOVE = "above"
+    """A new row directly above the target's row."""
+    BELOW = "below"
+    """A new row directly below the target's row."""
+    TIE = "tie"
+    """Into the target's row."""
+
+
+@dataclasses.dataclass(frozen=True)
+class MoveResult:
+    message: str | None
+    """None when placed as asked; otherwise why the branch ended up elsewhere."""
+
+
+def move_branch(
+    engine: sqlalchemy.Engine, branch_id: int, placement: Placement, target_id: int
+) -> MoveResult:
+    """Move a branch relative to ``target_id``'s row.
+
+    Only visible branches (see ``tree_nodes``) take part; a row is a distinct rank among them.
+    Two clamps keep the tree valid: the branch goes no lower than directly above its parent's
+    row and no higher than directly below the lowest done row. Descendants that end up at or
+    below the branch are lifted into new rows directly above it, keeping their order and ties;
+    every other branch keeps its row. Visible branches are renumbered (rank = row index),
+    others keep their rank.
+
+    Raises
+    ------
+    BranchNotFoundError, SameBranchMoveError, BranchPrunedError, TrunkMoveError,
+    DoneBranchMoveError
+        Nothing is changed. Not visible counts as pruned.
+    """
+    with db.write_session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        target = session.get(models.Branch, target_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        if target is None:
+            raise BranchNotFoundError(target_id)
+        if branch_id == target_id:
+            raise SameBranchMoveError
+        rows = _rows(session)
+        visible = {b.id for row in rows for b in row}
+        for checked in (branch, target):
+            if checked.id not in visible:
+                raise BranchPrunedError(checked.id)
+        if branch.parent_id is None:
+            raise TrunkMoveError
+        for checked in (branch, target):
+            if checked.status is models.Status.DONE:
+                raise DoneBranchMoveError(checked.id)
+
+        rows = [
+            row for row in ([b for b in r if b.id != branch_id] for r in rows) if row
+        ]
+        row_index = {b.id: index for index, row in enumerate(rows) for b in row}
+        parent_row = row_index[branch.parent_id]
+        lowest_done_row = max(
+            (
+                index
+                for index, row in enumerate(rows)
+                if any(b.status is models.Status.DONE for b in row)
+            ),
+            default=-1,
+        )
+        target_row = row_index[target_id]
+        # A tie lands in row `target_row`; a new row is inserted before row `position`.
+        tie = placement is Placement.TIE
+        position = target_row + 1 if placement is Placement.BELOW else target_row
+        message: str | None = None
+        if target_row <= lowest_done_row if tie else position <= lowest_done_row:
+            tie, position = False, lowest_done_row + 1
+            message = "placed directly below the done branches"
+        if target_row >= parent_row if tie else position > parent_row:
+            tie, position = False, parent_row
+            message = f"placed directly above parent #{branch.parent_id}"
+        if tie:
+            rows[target_row].append(branch)
+            own_row = target_row
+        else:
+            rows.insert(position, [branch])
+            own_row = position
+
+        descendants = _descendant_ids(branch_id, rows)
+        lifted: list[list[models.Branch]] = []
+        for row in rows[own_row:]:
+            moving = [b for b in row if b.id in descendants]
+            if moving:
+                lifted.append(moving)
+                row[:] = [b for b in row if b.id not in descendants]
+        rows = rows[:own_row] + lifted + [row for row in rows[own_row:] if row]
+
+        for index, row in enumerate(rows):
+            for b in row:
+                b.rank = index
+        session.commit()
+        return MoveResult(message)
+
+
+def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:
+    children: dict[int, list[int]] = {}
+    for row in rows:
+        for b in row:
+            if b.parent_id is not None:
+                children.setdefault(b.parent_id, []).append(b.id)
+    found: set[int] = set()
+    pending = [branch_id]
+    while pending:
+        for child in children.get(pending.pop(), []):
+            found.add(child)
+            pending.append(child)
+    return found
+
+
+def _visible(branches: dict[int, models.Branch]) -> list[models.Branch]:
+    """The branches drawn in the tree: not pruned and no pruned ancestor, highest priority
+    first."""
+    visible: dict[int, bool] = {}
+
+    def is_visible(branch_id: int) -> bool:
+        if branch_id not in visible:
+            branch = branches.get(branch_id)
+            if branch is None or branch.pruned_at is not None:
+                visible[branch_id] = False
+            else:
+                visible[branch_id] = branch.parent_id is None or is_visible(
+                    branch.parent_id
+                )
+        return visible[branch_id]
+
+    return [
+        b
+        for b in sorted(branches.values(), key=lambda b: (b.rank, b.id))
+        if is_visible(b.id)
+    ]
+
+
+def _rows(session: sqlalchemy.orm.Session) -> list[list[models.Branch]]:
+    """Visible branches grouped by rank, top row first, each row ordered by id."""
+    branches = {b.id: b for b in session.scalars(sqlalchemy.select(models.Branch))}
+    rows: list[list[models.Branch]] = []
+    for branch in _visible(branches):
+        if rows and rows[-1][0].rank == branch.rank:
+            rows[-1].append(branch)
+        else:
+            rows.append([branch])
+    return rows
 
 
 @dataclasses.dataclass(frozen=True)
@@ -275,25 +443,11 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
             branch.id: branch
             for branch in session.scalars(sqlalchemy.select(models.Branch))
         }
-    visible: dict[int, bool] = {}
-
-    def is_visible(branch_id: int) -> bool:
-        if branch_id not in visible:
-            branch = branches.get(branch_id)
-            if branch is None or branch.pruned_at is not None:
-                visible[branch_id] = False
-            else:
-                visible[branch_id] = branch.parent_id is None or is_visible(
-                    branch.parent_id
-                )
-        return visible[branch_id]
-
     return [
         layout.Node(
             id=g.id, parent_id=g.parent_id, title=g.title, status=g.status, rank=g.rank
         )
-        for g in sorted(branches.values(), key=lambda g: (g.rank, g.id))
-        if is_visible(g.id)
+        for g in _visible(branches)
     ]
 
 
