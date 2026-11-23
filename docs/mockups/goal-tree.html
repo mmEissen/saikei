@@ -1,0 +1,181 @@
+<title>Goal Tree Mockup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500&display=swap">
+<style>
+/* Layout: one panel; row = priority level, tied goals side by side on one row, root bottom-left */
+:root {
+  --bg: #f6f7f9; --fg: #1d232b; --muted: #6c7480; --line: #dfe3e8; --edge: #a7b0bb;
+  --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a; --panel: #ffffff;
+  --display: "Space Grotesk", system-ui, sans-serif; --body: "Inter", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --line: #262d35; --edge: #56616e;
+  --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b; --panel: #1a1f26; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --line: #262d35; --edge: #56616e;
+  --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b; --panel: #1a1f26; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px; }
+.wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 12px; }
+h1 { font-family: var(--display); font-weight: 600; font-size: 1.4rem; margin: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.stat { font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.canvas { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+svg { display: block; }
+svg text { font-family: var(--body); font-size: 10px; fill: var(--fg); dominant-baseline: middle;
+  paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+.edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+rect.n-done, rect.n-todo, rect.n-doing { stroke: var(--panel); stroke-width: 2; }
+.n-done { fill: var(--done); } .n-todo { fill: var(--todo); } .n-doing { fill: var(--doing); }
+text.t-done { fill: var(--muted); }
+text.t-doing { font-weight: 500; }
+text.t-root { font-family: var(--display); font-weight: 600; font-size: 12px; }
+</style>
+
+<div class="wrap">
+  <h1>aiprojman v1</h1>
+  <div class="legend">
+    <span><i style="background:var(--done)"></i>Done</span>
+    <span><i style="background:var(--doing)"></i>Doing</span>
+    <span><i style="background:var(--todo)"></i>To do</span>
+    <span>Higher row = higher priority · same row = order not decided · example data</span>
+  </div>
+  <div class="stat" id="stat"></div>
+  <div class="canvas" id="canvas"></div>
+</div>
+
+<script>
+const model = (() => {
+  const T = (label, status = "todo", kids = []) => ({ label, status, kids });
+  const root = T("Ship aiprojman v1", "doing", [
+    T("Data model", "done", [
+      T("Node schema", "done", [T("Define fields", "done"), T("Stable IDs", "done"), T("Parent links", "done")]),
+      T("Status enum", "done"),
+      T("Priority levels", "done", [T("Tie handling", "done"), T("Level ordering", "done")]),
+      T("Validation", "done")]),
+    T("Persistence", "done", [
+      T("File format", "done", [T("Pick TOML or JSON", "done"), T("Write format spec", "done")]),
+      T("Loader", "done"), T("Saver", "done"), T("Schema migrations", "done")]),
+    T("CLI", "done", [T("Command layout", "done"), T("add command", "done"), T("prune command", "done"),
+      T("Config file", "done"), T("Shell completion", "done"), T("Help text", "done")]),
+    T("Tree view", "doing", [
+      T("Render nodes", "done", [T("Node shapes", "done"), T("Status colours", "done"), T("Label layout", "done")]),
+      T("Edge routing", "doing", [T("Orthogonal edges", "done"), T("Rounded corners", "doing"),
+        T("Bend around labels", "doing"), T("Crossing check", "doing")]),
+      T("Tie bands", "todo", [T("Band shading", "done"), T("Bracket marker")]),
+      T("Scroll to root"), T("Zoom")]),
+    T("Gardening actions", "todo", [T("Split goal"), T("Prune branch"), T("Reorder"), T("Undo")]),
+    T("Docs site", "todo", [T("Write quickstart"), T("API reference")]),
+    T("Release 1.0", "todo", [T("Changelog")])]);
+
+  // base priority: post-order (children above parent, earlier siblings higher)
+  const all = [];
+  (function walk(n, parent) { n.parent = parent; n.kids.forEach(k => walk(k, n)); all.push(n); })(root, null);
+  all.forEach((n, i) => n.p = i);
+  const by = l => all.find(n => n.label === l);
+  const sub = n => { const out = [n]; n.kids.forEach(k => out.push(...sub(k))); return out; };
+
+  // focus: the one subtree in progress
+  sub(by("Edge routing")).forEach(n => { if (n.status !== "done") n.focus = true; });
+
+  // to-do priorities: Gardening above Docs overall, but "Write quickstart" outranks part of Gardening; ties = undecided
+  const g = by("Tree view").p, set = (l, v) => by(l).p = g + v;
+  by("Zoom").p = by("Scroll to root").p;
+  set("Split goal", 1); set("Prune branch", 2); set("Write quickstart", 3); set("Reorder", 4); set("Undo", 4);
+  set("Gardening actions", 5); set("API reference", 6); set("Changelog", 6);   // tie across different parents
+  set("Docs site", 7); set("Release 1.0", 7); set("Ship aiprojman v1", 8);
+
+  // done above everything, focus above other unfinished goals; equal key = same row
+  all.forEach(n => n.key = (n.status === "done" ? 0 : n.focus ? 1 : 2) * 1e6 + n.p);
+  const keys = [...new Set(all.map(n => n.key))].sort((a, b) => a - b);
+  all.forEach(n => n.row = keys.indexOf(n.key));
+  return { root, all, rows: keys.length };
+})();
+
+// straight trunks; lines may cross trunks and pass behind labels, but never run through a goal's square
+const layout = (() => {
+  const { root } = model, CH = 5.6, COL = 14;
+  const grid = new Map(), k = (r, c) => r + "," + c, at = (r, c) => grid.get(k(r, c));
+  const lc = n => Math.ceil((14 + n.label.length * CH) / COL);
+  let crossings = 0;
+  function place(n, tx) {
+    const top = n.kids.length ? Math.min(...n.kids.map(q => q.row)) : n.row;
+    const ownFree = c => { for (let i = 0; i <= lc(n); i++) if (at(n.row, c + i)) return false; return true; };
+    const trunkFree = c => { for (let r = top; r < n.row; r++) { const t = at(r, c); if (t === "S" || t === "V") return false; } return true; };
+    // a sideways edge may cross trunks but not run along another goal's square or label (tied siblings enter from below instead)
+    const fromBelow = n.parent && n.parent.kids.some(q => q !== n && q.row === n.row);
+    const edgeFree = c => fromBelow || [...Array(Math.max(0, c - tx - 1)).keys()].every(i => !["S", "L"].includes(at(n.row, tx + 1 + i)));
+    // the trunk turns into each child: that corner must not sit on another goal's square or label
+    const cornersFree = c => n.kids.every(q => !["S", "L"].includes(at(q.row, c)));
+    let c = tx + 1;
+    while (!(ownFree(c) && trunkFree(c) && edgeFree(c) && cornersFree(c))) c++;
+    for (let i = tx + 1; i < c; i++) { const t = at(n.row, i); if (t === "V") crossings++; else if (!t) grid.set(k(n.row, i), "H"); }
+    grid.set(k(n.row, c), "S");
+    for (let i = 1; i <= lc(n); i++) grid.set(k(n.row, c + i), "L");
+    n.col = c; n.tx = tx;
+    if (!n.kids.length) return;
+    for (let r = n.row - 1; r >= top; r--) { if (at(r, c)) crossings++; else grid.set(k(r, c), "V"); }
+    [...n.kids].sort((a, b) => a.row - b.row || a.p - b.p).forEach(q => place(q, c));
+  }
+  place(root, -1);
+  return { crossings, COL, lc };
+})();
+
+if (typeof document !== "undefined") (() => {
+  const { all, root, rows } = model, { COL } = layout;
+  const ROW = 15, NODE = 9, PAD = 20, R = 4;
+  const X = c => PAD + c * COL, Y = r => PAD + r * ROW + ROW / 2;
+  const labelEnd = n => X(n.col) + NODE / 2 + 5 + n.label.length * 5.6;
+  const W = Math.max(...all.map(labelEnd)) + PAD, H = PAD * 2 + rows * ROW;
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(ns, tag); for (const a in attrs) e.setAttribute(a, attrs[a]); parent && parent.append(e); return e; };
+  const svg = el("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": "Goal tree, root bottom left, higher rows are higher priority, goals on one row have equal priority" });
+  const edges = el("g", {}, svg), nodes = el("g", {}, svg);
+
+  all.forEach(n => n.fromBelow = !!n.parent && n.parent.kids.some(q => q !== n && q.row === n.row));
+  all.forEach(n => {
+    if (n.kids.length) {
+      // siblings on one row are entered from below: a branch leaves the trunk in the gap under that row,
+      // runs right and rises into each of them; single children are entered from the left
+      const groups = {};
+      n.kids.forEach(q => (groups[q.row] = groups[q.row] || []).push(q));
+      const tied = Object.values(groups).filter(gr => gr.length > 1);
+      const tx = X(n.col), ends = n.kids.map(q => q.fromBelow ? Y(q.row) + ROW / 2 + 3 : Y(q.row) + R);
+      const trunkTop = Math.min(...ends);
+      el("path", { class: "edge", d: `M${tx} ${Y(n.row) - NODE / 2} V${trunkTop}` }, edges);
+      // each tied goal: rise from the branch just left of it, then a small kink right into its left edge
+      tied.forEach(gr => {
+        gr.sort((a, b) => a.col - b.col);
+        const yb = Y(gr[0].row) + ROW / 2, y = Y(gr[0].row);
+        const rise = q => X(q.col) - NODE / 2 - 5, kink = q => `V${y + 3} Q${rise(q)} ${y} ${rise(q) + 3} ${y} H${X(q.col) - NODE / 2}`;
+        const last = gr[gr.length - 1], lx = rise(last);
+        const start = yb + 3 === trunkTop ? `M${tx} ${yb + 3} Q${tx} ${yb} ${tx + 3} ${yb}` : `M${tx} ${yb}`;
+        el("path", { class: "edge", d: `${start} H${lx - 3} Q${lx} ${yb} ${lx} ${yb - 3} ${kink(last)}` }, edges);
+        gr.slice(0, -1).forEach(q => el("path", { class: "edge", d: `M${rise(q)} ${yb} ${kink(q)}` }, edges));
+      });
+    }
+    if (n.parent && !n.fromBelow) {
+      // incoming edge: corner off the parent's trunk, then right into the child's left edge
+      const x0 = X(n.tx), y = Y(n.row);
+      el("path", { class: "edge", d: `M${x0} ${y + R} Q${x0} ${y} ${x0 + R} ${y} H${X(n.col) - NODE / 2}` }, edges);
+    }
+    const size = n === root ? NODE + 4 : NODE;
+    el("rect", { x: X(n.col) - size / 2, y: Y(n.row) - size / 2, width: size, height: size, rx: 2, class: "n-" + n.status }, nodes);
+    el("text", { x: X(n.col) + size / 2 + 5, y: Y(n.row) + 0.5, class: n === root ? "t-root" : "t-" + n.status }, nodes).textContent = n.label;
+  });
+
+  document.getElementById("canvas").append(svg);
+  document.getElementById("stat").textContent =
+    `${all.length} goals · ${rows} priority levels · ${layout.crossings} line crossings · ${Math.max(...all.map(n => n.col)) + 1} columns`;
+})();
+else {
+  const A = model.all, desc = (a, b) => { for (let x = b.parent; x; x = x.parent) if (x === a) return true; return false; };
+  console.log(JSON.stringify({ nodes: A.length, rows: model.rows, crossings: layout.crossings,
+    childAbove: A.every(n => !n.parent || n.row < n.parent.row),
+    doneAbove: A.every(d => d.status !== "done" || A.every(o => o.status === "done" || d.row < o.row)),
+    doingAboveTodo: A.every(d => d.status !== "doing" || A.every(t => t.status !== "todo" || desc(d, t) || d.row < t.row)),
+    sharedRows: Object.values(A.reduce((m, n) => ((m[n.row] = m[n.row] || []).push(`${n.label}@${n.col}`), m), {})).filter(r => r.length > 1) }));
+}
+</script>
