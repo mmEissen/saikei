@@ -9,26 +9,34 @@
         Goal: create the raw entrypoints for the agent (CLI) and the human (web UI)
       - Data framework - Done
         Goal: Define the data framework and basic models of the system. Including Picking an ORM, database, migration system, decide where the data is saved (in-project vs system wide)
-      - Project setup - Done
-        Goal: Provide a way to start a new project
-      - Goal Lifecycle
-        Goal: Provide a way to create (branch), render, edit, prioritise a goal from the CLI and UI
-        - Create (Branch) Goal CLI - Done
-          Goal: A new sub-goal can be created from the CLI
-        - Render Goals
-          Goal: The CLI and UI have ways to render the tree and the goals
-          - CLI render list - Done
-            Goal: the CLI can render a list of goals with ID in order of priorities. By default only todo and doing.
-          - CLI render goal - Done
-            Goal: the CLI can render a specific goal (passed by ID) in markdown, showing the title and the root goal.
-          - UI render tree - Done
-            Goal: the UI can render the tree of goals like defined in the mockup. It also shows the goal id in the title
-          - UI details view - Done
-            Goal: When clicking a goal in the UI it opens a details view for that goal to the side, showing the root goal
-        - Edit Goal
-          Goal: The title and the root_goal can be updated in the UI and CLI
-        - Create (Branch) Goal UI
-          Goal: A new sub-goal can be created from the UI
-        - Prioritise Goal
-          Goal: A goal can be re-prioritised through dragging in the ui and in the CLI
+    - Project setup - Done
+      Goal: Provide a way to start a new project
+    - Goal Lifecycle
+      Goal: Provide a way to create (branch), render, edit, prioritise a goal from the CLI and UI
+      - Create (Branch) Goal CLI - Done
+        Goal: A new sub-goal can be created from the CLI
+      - Render Goals
+        Goal: The CLI and UI have ways to render the tree and the goals
+        - CLI render list - Done
+          Goal: the CLI can render a list of goals with ID in order of priorities. By default only todo and doing.
+        - CLI render goal - Done
+          Goal: the CLI can render a specific goal (passed by ID) in markdown, showing the title and the root goal.
+        - UI render tree - Done
+          Goal: the UI can render the tree of goals like defined in the mockup. It also shows the goal id in the title
+        - UI details view - Done
+          Goal: When clicking a goal in the UI it opens a details view for that goal to the side, showing the root goal
+      - Edit Goal - Done
+        Goal: The title and the root_goal can be updated in the UI and CLI
+      - Create (Branch) Goal UI - Done
+        Goal: A new sub-goal can be created from the UI
+      - Undo/redo (cmd-z)
+        Goal: add undo functionality for all actions in the UI in a way that can be reused by upcoming features to hook into easily
+      - Status Changes
+        Goal: CLI and UI are able to set the status of a goal
+      - Goal Prioritisation
+        Goal: A goal can be re-prioritised through dragging in the ui and in the CLI
+      - Pruning (deleting)
+        Goal: Be able to prune branches and leaves from the tree
+      - Naming
+        Goal: Improve project name (bonsaika) to be more interesting and the elements like `goal` to be more meaningful and unambiguous (root goal could mean the root goal in the tree or the root goal property of a goal node)
 

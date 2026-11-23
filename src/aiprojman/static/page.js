@@ -46,6 +46,12 @@
       const id = openGoalId();
       if (id) history.replaceState(null, "", `#goal-${id}`);
       markSelected();
+      // After creating a sub-goal the server marks where to continue typing.
+      const next = panel.querySelector("[data-autofocus]");
+      if (next) {
+        next.focus();
+        next.setSelectionRange(next.value.length, next.value.length);
+      }
     }
   });
   function isPanelField(element) {
@@ -84,9 +90,23 @@
   document.addEventListener("focusout", (event) => {
     if (!reloadSkipped || !panel.contains(event.target)) return;
     if (event.relatedTarget && panel.contains(event.relatedTarget)) return;
+    // Not yet: the window went to the background (focus returns to the same field), or a
+    // new sub-goal title is still being typed (it is never auto-saved; a reload would drop it).
+    if (!document.hasFocus()) return;
+    const pendingTitle = panel.querySelector(".new-child-field");
+    if (pendingTitle && pendingTitle.value.trim()) return;
     reloadSkipped = false;
     const id = openGoalId();
-    if (id) htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML" });
+    if (id) {
+      htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
+    }
+  });
+  // A catch-up that arrives after the panel was closed must not reopen it.
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    const headers = event.detail.requestConfig && event.detail.requestConfig.headers;
+    if (event.detail.target.id === "panel" && headers && headers["X-Catch-Up"] && !openGoalId()) {
+      event.detail.shouldSwap = false;
+    }
   });
 
   document.addEventListener("click", (event) => {
@@ -113,11 +133,25 @@
     }
   });
 
+  // New sub-goal field: Enter opens the new goal, Shift+Enter stays to add another.
+  let stayAfterCreate = false;
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches && event.target.matches(".new-child-field")) {
+      event.preventDefault();
+      stayAfterCreate = event.shiftKey;
+    }
+  }, true);
+  document.body.addEventListener("htmx:configRequest", (event) => {
+    if (event.detail.elt.matches && event.detail.elt.matches(".new-child-field")) {
+      event.detail.parameters.stay = stayAfterCreate ? "1" : "0";
+    }
+  });
+
   // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
   document.body.addEventListener("htmx:beforeRequest", (event) => {
     if (event.detail.elt.closest(".goal-panel input, .goal-panel textarea")) {
       const status = document.getElementById("save-status");
-      if (status) status.textContent = "Saving…";
+      if (status) status.textContent = event.detail.elt.matches(".new-child-field") ? "Creating…" : "Saving…";
     }
   });
 

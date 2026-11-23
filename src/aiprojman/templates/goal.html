@@ -15,9 +15,10 @@
     <dt>Children</dt>
     <dd>{% for child in goal.children %}{{ goal_link(child.id, child.title) }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</dd>
   </dl>
+  <input class="new-child-field" name="title" placeholder="New sub-goal… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-goal" autocomplete="off" hx-post="/goals/{{ goal.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if focus == 'new-child' %} data-autofocus{% endif %}>
   <section>
     <h3>Root goal</h3>
-    <textarea class="goal-field" name="goal" rows="3" aria-label="Root goal" placeholder="What this goal sets out to achieve" hx-post="/goals/{{ goal.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status">{{ goal.goal }}</textarea>
+    <textarea class="goal-field" name="goal" rows="3" aria-label="Root goal" placeholder="What this goal sets out to achieve" hx-post="/goals/{{ goal.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ goal.goal }}</textarea>
   </section>
   <p id="save-status" class="save-status" aria-live="polite"></p>
 </div>
