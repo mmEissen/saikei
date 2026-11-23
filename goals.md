@@ -21,14 +21,14 @@
             Goal: the CLI can render a list of goals with ID in order of priorities. By default only todo and doing.
           - CLI render goal - Done
             Goal: the CLI can render a specific goal (passed by ID) in markdown, showing the title and the root goal.
-          - UI render tree
+          - UI render tree - Done
             Goal: the UI can render the tree of goals like defined in the mockup. It also shows the goal id in the title
-          - UI details view
+          - UI details view - Done
             Goal: When clicking a goal in the UI it opens a details view for that goal to the side, showing the root goal
-        - Create (Branch) Goal UI
-          Goal: A new sub-goal can be created from the UI
         - Edit Goal
           Goal: The title and the root_goal can be updated in the UI and CLI
+        - Create (Branch) Goal UI
+          Goal: A new sub-goal can be created from the UI
         - Prioritise Goal
           Goal: A goal can be re-prioritised through dragging in the ui and in the CLI
 
