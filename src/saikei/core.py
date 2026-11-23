@@ -83,7 +83,7 @@ def init_project(folder: pathlib.Path, title: str, goal: str = "") -> pathlib.Pa
         engine = db.open_database(building)
         try:
             with sqlalchemy.orm.Session(engine) as session:
-                session.add(models.Goal(title=title, goal=goal, rank=0))
+                session.add(models.Branch(title=title, goal=goal, rank=0))
                 session.commit()
             with engine.connect() as connection:
                 # Fold the WAL into the main file so the file alone holds everything.
@@ -146,7 +146,7 @@ def create_goal(
     """
     _require_title(title)
     with db.write_session(engine) as session:
-        parent = session.get(models.Goal, parent_id)
+        parent = session.get(models.Branch, parent_id)
         if parent is None:
             raise GoalNotFoundError(parent_id)
         if parent.pruned_at is not None:
@@ -154,11 +154,11 @@ def create_goal(
         if parent.status is models.Status.DONE:
             raise GoalDoneError(parent_id)
         session.execute(
-            sqlalchemy.update(models.Goal)
-            .where(models.Goal.rank < parent.rank)
-            .values(rank=models.Goal.rank - 1)
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.rank < parent.rank)
+            .values(rank=models.Branch.rank - 1)
         )
-        child = models.Goal(
+        child = models.Branch(
             parent_id=parent_id, title=title, goal=goal, rank=parent.rank - 1
         )
         session.add(child)
@@ -200,7 +200,7 @@ class GoalDetails:
 def _by_priority() -> tuple[
     sqlalchemy.ColumnElement[int], sqlalchemy.ColumnElement[int]
 ]:
-    return models.Goal.rank.asc(), models.Goal.id.asc()
+    return models.Branch.rank.asc(), models.Branch.id.asc()
 
 
 def list_goals(engine: sqlalchemy.Engine, include_done: bool = False) -> list[GoalView]:
@@ -210,8 +210,8 @@ def list_goals(engine: sqlalchemy.Engine, include_done: bool = False) -> list[Go
     if include_done:
         statuses.append(models.Status.DONE)
     query = (
-        sqlalchemy.select(models.Goal)
-        .where(models.Goal.pruned_at.is_(None), models.Goal.status.in_(statuses))
+        sqlalchemy.select(models.Branch)
+        .where(models.Branch.pruned_at.is_(None), models.Branch.status.in_(statuses))
         .order_by(*_by_priority())
     )
     views: list[GoalView] = []
@@ -236,15 +236,19 @@ def get_goal(engine: sqlalchemy.Engine, goal_id: int) -> GoalDetails:
     GoalNotFoundError
     """
     with sqlalchemy.orm.Session(engine) as session:
-        goal = session.get(models.Goal, goal_id)
+        goal = session.get(models.Branch, goal_id)
         if goal is None:
             raise GoalNotFoundError(goal_id)
         parent = (
-            None if goal.parent_id is None else session.get(models.Goal, goal.parent_id)
+            None
+            if goal.parent_id is None
+            else session.get(models.Branch, goal.parent_id)
         )
         children = session.execute(
-            sqlalchemy.select(models.Goal.id, models.Goal.title)
-            .where(models.Goal.parent_id == goal_id, models.Goal.pruned_at.is_(None))
+            sqlalchemy.select(models.Branch.id, models.Branch.title)
+            .where(
+                models.Branch.parent_id == goal_id, models.Branch.pruned_at.is_(None)
+            )
             .order_by(*_by_priority())
         )
         return GoalDetails(
@@ -264,7 +268,7 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
     below them, highest priority first."""
     with sqlalchemy.orm.Session(engine) as session:
         goals = {
-            goal.id: goal for goal in session.scalars(sqlalchemy.select(models.Goal))
+            goal.id: goal for goal in session.scalars(sqlalchemy.select(models.Branch))
         }
     visible: dict[int, bool] = {}
 
@@ -313,8 +317,8 @@ def edit_goal(engine: sqlalchemy.Engine, goal_id: int, goal: str) -> None:
         session.commit()
 
 
-def _editable_goal(session: sqlalchemy.orm.Session, goal_id: int) -> models.Goal:
-    goal = session.get(models.Goal, goal_id)
+def _editable_goal(session: sqlalchemy.orm.Session, goal_id: int) -> models.Branch:
+    goal = session.get(models.Branch, goal_id)
     if goal is None:
         raise GoalNotFoundError(goal_id)
     if goal.pruned_at is not None:

@@ -21,8 +21,8 @@ def _set(database: pathlib.Path, goal_id: int, **values: object) -> None:
     engine = core.open_project(database.parent.parent)
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
-            sqlalchemy.update(models.Goal)
-            .where(models.Goal.id == goal_id)
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == goal_id)
             .values(**values)
         )
         session.commit()

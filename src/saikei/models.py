@@ -27,14 +27,14 @@ class Status(enum.StrEnum):
     DONE = "done"
 
 
-class Goal(Base):
-    """A node in the project's goal tree. The goal without a parent is the project's root goal."""
+class Branch(Base):
+    """A node in the project's tree. The branch without a parent is the trunk."""
 
-    __tablename__ = "goal"
+    __tablename__ = "branch"
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
     parent_id: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.ForeignKey("goal.id")
+        sqlalchemy.ForeignKey("branch.id")
     )
     title: sqlalchemy.orm.Mapped[str]
     goal: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")

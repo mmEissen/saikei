@@ -98,7 +98,7 @@ class TestOpenDatabase:
         engine = db.open_database(path)
 
         # Assert
-        assert _current_revision(engine) == _head(engine) == "0002"
+        assert _current_revision(engine) == _head(engine) == "0003"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -131,9 +131,39 @@ class TestOpenDatabase:
         # Assert
         with engine.connect() as connection:
             assert (
-                connection.exec_driver_sql("SELECT goal FROM goal").scalar()
+                connection.exec_driver_sql("SELECT goal FROM branch").scalar()
                 == "keep me"
             )
+
+    def test_upgrade_renames_goal_table_to_branch(self, tmp_path: pathlib.Path) -> None:
+        # Arrange: a revision-0002 database with a parent and a child
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0002")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO goal (id, parent_id, title, goal, status, rank, created_at, updated_at)"
+                " VALUES (1, NULL, 'Root', 'keep me', 'todo', 1, '2026-11-23', '2026-11-23'),"
+                " (2, 1, 'Child', '', 'todo', 0, '2026-11-23', '2026-11-23')"
+            )
+        engine.dispose()
+
+        # Act
+        engine = db.open_database(path)
+
+        # Assert
+        with engine.connect() as connection:
+            tables = sqlalchemy.inspect(connection).get_table_names()
+            rows = connection.exec_driver_sql(
+                "SELECT id, parent_id, goal FROM branch ORDER BY id"
+            ).all()
+            targets = {
+                row[2]
+                for row in connection.exec_driver_sql("PRAGMA foreign_key_list(branch)")
+            }
+        assert "goal" not in tables
+        assert [tuple(row) for row in rows] == [(1, None, "keep me"), (2, 1, "")]
+        assert targets == {"branch"}
 
     def test_enables_wal_and_foreign_keys(self, tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -174,8 +204,8 @@ class TestOpenDatabase:
         # Assert
         assert results == ["ok"] * 4
 
-    def test_batch_migration_with_child_goals(self, tmp_path: pathlib.Path) -> None:
-        # Arrange: a copy of the shipped migrations plus a batch migration that rebuilds `goal`
+    def test_batch_migration_with_child_branches(self, tmp_path: pathlib.Path) -> None:
+        # Arrange: a copy of the shipped migrations plus a batch migration that rebuilds `branch`
         scripts = tmp_path / "migrations"
         shutil.copytree(
             pathlib.Path(db.__file__).parent / "migrations",
@@ -183,14 +213,14 @@ class TestOpenDatabase:
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         engine = db.open_database(tmp_path / "bonsai.db")
-        (scripts / "versions" / "test_rebuild_goal.py").write_text(
-            _REBUILD_GOAL_MIGRATION.format(down_revision=_head(engine))
+        (scripts / "versions" / "test_rebuild_branch.py").write_text(
+            _REBUILD_BRANCH_MIGRATION.format(down_revision=_head(engine))
         )
         with sqlalchemy.orm.Session(engine) as session:
-            root = models.Goal(title="Root", rank=1)
+            root = models.Branch(title="Root", rank=1)
             session.add(root)
             session.flush()
-            session.add(models.Goal(parent_id=root.id, title="Child", rank=0))
+            session.add(models.Branch(parent_id=root.id, title="Child", rank=0))
             session.commit()
         config = db.alembic_config(engine)
         config.set_main_option("script_location", str(scripts))
@@ -203,7 +233,7 @@ class TestOpenDatabase:
         with engine.connect() as connection:
             tables = sqlalchemy.inspect(connection).get_table_names()
             foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar()
-        assert "_alembic_tmp_goal" not in tables
+        assert "_alembic_tmp_branch" not in tables
         assert foreign_keys == 1
 
 
@@ -215,7 +245,7 @@ def _open_and_report(path: pathlib.Path) -> str:
     return "ok"
 
 
-_REBUILD_GOAL_MIGRATION = """
+_REBUILD_BRANCH_MIGRATION = """
 from alembic import op
 import sqlalchemy as sa
 
@@ -226,7 +256,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("goal", recreate="always") as batch:
+    with op.batch_alter_table("branch", recreate="always") as batch:
         batch.alter_column("title", existing_type=sa.String(), type_=sa.Text())
 
 

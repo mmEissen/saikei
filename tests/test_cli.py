@@ -274,8 +274,8 @@ def _mark_done(folder: pathlib.Path, *goal_ids: int) -> None:
     engine = core.open_project(folder)
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
-            sqlalchemy.update(models.Goal)
-            .where(models.Goal.id.in_(goal_ids))
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id.in_(goal_ids))
             .values(status=models.Status.DONE)
         )
         session.commit()
@@ -406,8 +406,8 @@ class TestShowPruned:
         engine = core.open_project(project)
         with sqlalchemy.orm.Session(engine) as session:
             session.execute(
-                sqlalchemy.update(models.Goal)
-                .where(models.Goal.id == 2)
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
                 .values(pruned_at=sqlalchemy.func.now())
             )
             session.commit()

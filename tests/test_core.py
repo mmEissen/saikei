@@ -57,9 +57,9 @@ class TestIsLocalHost:
         assert actual is False
 
 
-def _goals(engine: sqlalchemy.Engine) -> list[models.Goal]:
+def _goals(engine: sqlalchemy.Engine) -> list[models.Branch]:
     with sqlalchemy.orm.Session(engine, expire_on_commit=False) as session:
-        return list(session.scalars(sqlalchemy.select(models.Goal)))
+        return list(session.scalars(sqlalchemy.select(models.Branch)))
 
 
 class TestInitProject:
@@ -201,8 +201,8 @@ def _ranks(engine: sqlalchemy.Engine) -> dict[str, int]:
 def _update(engine: sqlalchemy.Engine, title: str, **values: object) -> None:
     with sqlalchemy.orm.Session(engine) as session:
         session.execute(
-            sqlalchemy.update(models.Goal)
-            .where(models.Goal.title == title)
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.title == title)
             .values(**values)
         )
         session.commit()
@@ -218,7 +218,7 @@ class TestCreateGoal:
 
         # Assert
         with sqlalchemy.orm.Session(project_engine) as session:
-            child = session.get_one(models.Goal, goal_id)
+            child = session.get_one(models.Branch, goal_id)
             assert child.parent_id == root_id
             assert child.title == "Child"
             assert child.goal == "Do it"
@@ -321,8 +321,8 @@ class TestCreateGoal:
 
         # Assert
         with sqlalchemy.orm.Session(project_engine) as session:
-            child = session.get_one(models.Goal, child_id)
-            parent = session.get_one(models.Goal, parent_id)
+            child = session.get_one(models.Branch, child_id)
+            parent = session.get_one(models.Branch, parent_id)
             assert child.rank < parent.rank
         assert "Other" in _ranks(project_engine)
 
