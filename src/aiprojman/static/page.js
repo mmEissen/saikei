@@ -48,9 +48,45 @@
       markSelected();
     }
   });
-  // A panel reload that fails (its goal was pruned or removed) closes the panel.
+  function isPanelField(element) {
+    return Boolean(element && element.closest && element.closest(".goal-panel input, .goal-panel textarea"));
+  }
+
+  function showSaveError(message) {
+    const status = document.getElementById("save-status");
+    if (!status) return;
+    const error = document.createElement("span");
+    error.className = "error";
+    error.textContent = message;
+    status.replaceChildren(error);
+  }
+
+  // A panel reload that fails (its goal was pruned or removed) closes the panel; a field's
+  // save that fails says so, instead of leaving "Saving…" on screen.
   document.body.addEventListener("htmx:responseError", (event) => {
-    if (event.detail.target && event.detail.target.id === "panel") closePanel();
+    if (isPanelField(event.detail.elt)) {
+      const code = event.detail.xhr.status;
+      showSaveError(code === 404 ? "Not saved: this goal no longer exists" : `Not saved (error ${code})`);
+    } else if (event.detail.target && event.detail.target.id === "panel") {
+      closePanel();
+    }
+  });
+  document.body.addEventListener("htmx:sendError", (event) => {
+    if (isPanelField(event.detail.elt)) showSaveError("Not saved: the server is not reachable");
+  });
+
+  // Live reloads of the panel are skipped while focus is inside it (so typing is never
+  // overwritten). Remember a skipped one and catch up as soon as focus leaves the panel.
+  let reloadSkipped = false;
+  document.body.addEventListener("htmx:sseMessage", () => {
+    if (document.activeElement && document.activeElement.closest(".goal-panel")) reloadSkipped = true;
+  });
+  document.addEventListener("focusout", (event) => {
+    if (!reloadSkipped || !panel.contains(event.target)) return;
+    if (event.relatedTarget && panel.contains(event.relatedTarget)) return;
+    reloadSkipped = false;
+    const id = openGoalId();
+    if (id) htmx.ajax("GET", `/goals/${id}`, { target: "#panel", swap: "innerHTML" });
   });
 
   document.addEventListener("click", (event) => {

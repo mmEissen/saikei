@@ -680,3 +680,29 @@ class TestEscapeLeavesFieldFirst:
 
         # Assert
         assert ".blur()" in script
+
+
+class TestFailedSaveFeedback:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: error answers and network failures of a field's save are shown
+        assert "htmx:sendError" in script
+        assert "Not saved" in script
+
+
+class TestCatchUpAfterEditing:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: a refresh skipped while typing is done once focus leaves the panel
+        assert "htmx:sseMessage" in script
+        assert "focusout" in script
