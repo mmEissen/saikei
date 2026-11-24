@@ -42,7 +42,11 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     @app.get("/compost")
     def compost() -> str:
-        return flask.render_template("compost.html", entries=core.compost(engine))
+        trees = [
+            layout.layout_tree(core.compost_layout_nodes(entry))
+            for entry in core.compost(engine)
+        ]
+        return flask.render_template("compost.html", trees=trees)
 
     @app.post("/compost/<int:branch_id>/restore")
     def restore(branch_id: int) -> tuple[str, int]:

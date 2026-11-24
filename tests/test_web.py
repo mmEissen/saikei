@@ -1667,10 +1667,21 @@ class TestCompost:
 
         body = client.get("/compost").get_data(as_text=True)
 
-        ids = re.findall(
-            r'class="ref compost-branch[^"]*" data-branch-id="(\d+)"', body
-        )
-        assert ids == ["3", "2", "4"]
+        trees = body.split('<div class="compost-tree"')[1:]
+        ids = [
+            sorted(
+                re.findall(
+                    r'class="ref compost-branch[^"]*"[^>]*data-branch-id="(\d+)"', t
+                )
+            )
+            for t in trees
+        ]
+        assert ids == [["3"], ["2", "4"]]
+        assert trees[1].count('<path class="edge"') >= 1
+        assert "<path" not in trees[0]
+        assert "branch-tree" not in body
+        assert 'class="ref branch' not in body
+        assert 'hx-get="/branches' not in body
         assert body == html_snapshot
 
     def test_button_has_no_count(self, database: pathlib.Path) -> None:

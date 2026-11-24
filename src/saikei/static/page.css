@@ -96,10 +96,10 @@ h1 { font-size: 1.4rem; margin: 0; }
 /* The tree: branches are boxes placed with their square's centre on the layout's point,
    over an SVG layer with the edges. The background starts where the title does: it hides
    edges running under a label, but not the ends of edges meeting the square. */
-.branch-tree { position: relative; user-select: none; -webkit-user-select: none; }
-.branch-tree .edges { position: absolute; left: 0; top: 0; }
-.branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
-.branch-tree .branch {
+.branch-tree, .compost-tree { position: relative; user-select: none; -webkit-user-select: none; }
+:is(.branch-tree, .compost-tree) .edges { position: absolute; left: 0; top: 0; }
+:is(.branch-tree, .compost-tree) .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+.branch-tree .branch, .compost-tree .compost-branch {
   position: absolute; margin: 0;
   background: linear-gradient(to right, transparent 15px, var(--panel) 0);
   white-space: nowrap; line-height: 13px; translate: calc(-4.5px - 3px) -50%;
@@ -111,6 +111,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
 .branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
+.compost-tree .compost-branch:hover, .compost-tree .compost-branch:focus-visible { background: var(--line); }
 .branch-tree .branch.selected { outline: 1px solid var(--muted); z-index: 1; }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
@@ -155,8 +156,9 @@ h1 { font-size: 1.4rem; margin: 0; }
 .status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
 .compost-panel header { justify-content: space-between; }
 .compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
-.compost-panel ul { list-style: none; margin: 0; padding: 0; }
-.compost-panel ul ul { padding-left: 16px; }
-.compost-panel li { margin: 2px 0; }
+/* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
+   (layout.PAD) is pulled in so entries sit close to the panel's edge and to each other. */
+.compost-panel .compost-entry { overflow-x: auto; margin: 0 -16px; }
+.compost-panel .compost-entry + .compost-entry { border-top: 1px solid var(--line); }
 .compost-branch { touch-action: none; user-select: none; -webkit-user-select: none; }
 .compost-ghost { position: fixed; z-index: 20; pointer-events: none; opacity: .8; background: var(--panel); }

@@ -1,20 +1,14 @@
-{%- from "_label.html" import label -%}
-{%- macro compost_list(nodes) -%}
-<ul>
-  {%- for node in nodes %}
-  <li><a class="ref compost-branch" data-branch-id="{{ node.branch.id }}" href="#compost" draggable="false">{{ label(node.branch) }}</a>
-    {%- if node.children %}{{ compost_list(node.children) }}{% endif %}</li>
-  {%- endfor %}
-</ul>
-{%- endmacro -%}
+{%- from "_tree.html" import branch_tree -%}
 <div class="branch-panel compost-panel" data-panel="compost" hx-get="/compost" hx-trigger="sse:tree-changed" hx-target="#panel">
   <header>
     <h2>Compost</h2>
     <button type="button" class="close" data-close-panel aria-label="Close compost">×</button>
   </header>
-  {%- if entries %}
+  {%- if trees %}
   <p class="compost-hint">Drag a branch onto the tree to restore it.</p>
-  {{ compost_list(entries) }}
+  {%- for tree in trees %}
+  <div class="compost-entry">{{ branch_tree(tree, compost=true) }}</div>
+  {%- endfor %}
   {%- else %}
   <p class="compost-hint">Nothing pruned</p>
   {%- endif %}
