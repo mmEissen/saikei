@@ -67,8 +67,11 @@ In `TestReparentBranch`:
 
 ```python
 def test_with_descendants_moves_block(self, project_engine):
-    ids = _plant(project_engine, [["D"], ["X"], ["A"], ["C"], ["B"], ["Root"]],
-                 {"A": "Root", "B": "Root", "X": "Root", "C": "B", "D": "A"})
+    ids = _plant(
+        project_engine,
+        [["D"], ["X"], ["A"], ["C"], ["B"], ["Root"]],
+        {"A": "Root", "B": "Root", "X": "Root", "C": "B", "D": "A"},
+    )
     core.reparent_branch(project_engine, ids["A"], ids["C"], with_descendants=True)
     assert _rows(project_engine) == [["X"], ["D"], ["A"], ["C"], ["B"], ["Root"]]
     # without the flag: [["D"], ["X"], ["A"], ["C"], ["B"], ["Root"]]

@@ -89,7 +89,12 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             target_id = int(flask.request.form.get("target", ""))
         except ValueError:
             return flask.render_template("save_status.html", error="invalid move"), 422
-        return moved(lambda: core.move_branch(engine, branch_id, parsed, target_id))
+        with_children = flask.request.form.get("with_children") == "1"
+        return moved(
+            lambda: core.move_branch(
+                engine, branch_id, parsed, target_id, with_descendants=with_children
+            )
+        )
 
     @app.post("/branches/<int:branch_id>/parent")
     def reparent(branch_id: int) -> tuple[str, int]:
@@ -101,13 +106,22 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 "save_status.html", error="invalid parent"
             ), 422
         confirmed = flask.request.form.get("confirm")
+        with_children = flask.request.form.get("with_children") == "1"
         try:
             result = core.reparent_branch(
-                engine, branch_id, parent_id, confirmed=confirmed
+                engine,
+                branch_id,
+                parent_id,
+                confirmed=confirmed,
+                with_descendants=with_children,
             )
         except core.ReparentConfirmationNeededError as error:
             return (
-                flask.render_template("move_confirm.html", reparent=error.reparent),
+                flask.render_template(
+                    "move_confirm.html",
+                    reparent=error.reparent,
+                    with_children=with_children,
+                ),
                 409,
             )
         except (

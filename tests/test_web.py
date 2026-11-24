@@ -989,6 +989,18 @@ class TestMove:
         assert "Moved" in response.get_data(as_text=True)
         assert _order(database) == [3, 4, 2, 1]
 
+    def test_with_children(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/move",
+            data={"placement": "below", "target": "3", "with_children": "1"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 200
+        assert _order(database) == [3, 4, 2, 1]
+
     def test_clamp_message(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -1089,6 +1101,31 @@ class TestReparent:
         assert response.status_code == 200
         assert "#4 now under #3" in response.text
         assert _parent_id(database, 4) == 3
+
+    def test_with_children_confirm_keeps_flag(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        core.create_branch(engine, 1, "D")
+        engine.dispose()
+        _set(database, 1, status=models.Status.DOING)
+        _set(database, 2, status=models.Status.DOING)
+        client = web.create_app(database).test_client()
+        token = core.Reparent(2, 5, (5,), ()).token
+
+        refused = client.post(
+            "/branches/2/parent",
+            data={"parent": "5", "with_children": "1"},
+            headers=HTMX,
+        )
+
+        assert refused.status_code == 409
+        assert '"with_children": "1"' in refused.text
+        confirmed = client.post(
+            "/branches/2/parent",
+            data={"parent": "5", "confirm": token, "with_children": "1"},
+            headers=HTMX,
+        )
+        assert confirmed.status_code == 200
+        assert _order(database) == [3, 4, 2, 5, 1]
 
     def test_needs_confirm_then_confirms(self, database: pathlib.Path) -> None:
         _set(database, 1, status=models.Status.DOING)
