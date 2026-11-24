@@ -493,12 +493,14 @@ def test_compost_drag_cancels(
 def test_move_status_clears(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
+    page.clock.install()
     page.goto(live_url)
 
     _drag_onto(page, 4, 3)
 
     expect(page.locator("#move-status")).not_to_be_empty()
-    expect(page.locator("#move-status")).to_be_empty(timeout=6000)
+    page.clock.run_for(4000)
+    expect(page.locator("#move-status")).to_be_empty()
 
 
 def test_compost_drag_inside_overlay_panel_cancels(
