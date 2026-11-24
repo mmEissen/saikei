@@ -253,6 +253,7 @@ def prune(branch_id: int, confirm: str | None) -> None:
         core.BranchNotFoundError,
         core.BranchPrunedError,
         core.TrunkPruneError,
+        core.DonePruneError,
     ) as error:
         raise click.ClickException(str(error)) from error
     finally:

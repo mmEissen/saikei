@@ -685,11 +685,15 @@ class TestPrune:
         [
             pytest.param(["99"], "branch 99 does not exist", id="missing"),
             pytest.param(["1"], "the trunk cannot be pruned", id="trunk"),
+            pytest.param(["2"], "done branches cannot be pruned (#4)", id="done"),
         ],
     )
     def test_refusals(
         self, move_project: pathlib.Path, args: list[str], message: str
     ) -> None:
+        engine = core.open_project(move_project)
+        core.set_status(engine, 4, models.Status.DONE)
+        engine.dispose()
         runner = click.testing.CliRunner()
 
         result = runner.invoke(cli.main, ["prune", *args])

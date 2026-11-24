@@ -1409,6 +1409,17 @@ class TestPrune:
         assert client.get("/branches/2").status_code == 404
         assert client.get("/branches/4").status_code == 404
 
+    def test_refuses_done_descendant(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/2/prune", headers=HTMX)
+
+        assert response.status_code == 422
+        assert response.headers["HX-Retarget"] == "#save-status"
+        assert "done branches cannot be pruned (#4)" in response.get_data(as_text=True)
+        assert client.get("/branches/2").status_code == 200
+
     def test_stale_token(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 

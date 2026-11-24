@@ -1287,6 +1287,7 @@ class TestPrune:
         assert token == core.Prune(4, (5, 6)).token
         assert len(token) == 8
         assert token != core.Prune(4, (5,)).token
+        assert token != core.Prune(4, (5, 6), (5,)).token
 
     @pytest.mark.parametrize(
         ("prune", "expected"),
@@ -1296,6 +1297,11 @@ class TestPrune:
                 core.Prune(4, (5, 6)),
                 "prunes #4 and sub-branches #5, #6",
                 id="subtree",
+            ),
+            pytest.param(
+                core.Prune(4, (5, 6), (4, 6)),
+                "prunes #4 and sub-branches #5, #6; #4, #6 back to todo",
+                id="demotes",
             ),
         ],
     )
@@ -1334,26 +1340,75 @@ class TestPruneBranch:
             core.prune_branch(project_engine, ids["X"], confirmed=token)
         assert "X" in {node.title for node in core.tree_nodes(project_engine)}
 
-    def test_done_branch(self, project_engine: sqlalchemy.Engine) -> None:
+    def test_refuses_done_branch(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
         _update(project_engine, "c1", status=DONE)
 
-        core.prune_branch(
-            project_engine, ids["c1"], confirmed=core.Prune(ids["c1"], ()).token
+        with pytest.raises(
+            core.DonePruneError,
+            match=rf"done branches cannot be pruned \(#{ids['c1']}\)",
+        ):
+            core.prune_branch(
+                project_engine, ids["c1"], confirmed=core.Prune(ids["c1"], ()).token
+            )
+
+        assert _rows(project_engine) == _ROWS
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_refuses_done_descendant(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "c1", status=DONE)
+        _update(project_engine, "c2", status=DONE)
+        done = ", ".join(f"#{i}" for i in sorted((ids["c1"], ids["c2"])))
+
+        with pytest.raises(core.DonePruneError) as error:
+            core.prune_branch(project_engine, ids["B"])
+
+        assert str(error.value) == f"done branches cannot be pruned ({done})"
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_demotes_doing_subtree(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        for title in ("x1", "X", "Root"):
+            _update(project_engine, title, status=DOING)
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(project_engine, ids["X"])
+        assert error.value.prune == core.Prune(
+            ids["X"], (ids["x1"],), tuple(sorted((ids["X"], ids["x1"])))
         )
 
-        assert "c1" not in {node.title for node in core.tree_nodes(project_engine)}
+        core.prune_branch(project_engine, ids["X"], confirmed=error.value.prune.token)
 
-    def test_keeps_statuses_and_ranks(self, project_engine: sqlalchemy.Engine) -> None:
+        statuses = _statuses(project_engine)
+        assert statuses["X"] == statuses["x1"] == TODO
+        assert statuses["Root"] == DOING
+
+    def test_stale_token_after_status_change(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        token = core.Prune(ids["X"], (ids["x1"],)).token
+        for title in ("x1", "X", "Root"):
+            _update(project_engine, title, status=DOING)
+
+        with pytest.raises(core.PruneConfirmationNeededError):
+            core.prune_branch(project_engine, ids["X"], confirmed=token)
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_keeps_ranks_and_ancestor_statuses(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
         ids = _plant(project_engine, _ROWS)
         _update(project_engine, "x1", status=DOING)
         _update(project_engine, "X", status=DOING)
         _update(project_engine, "Root", status=DOING)
-        statuses = _statuses(project_engine)
+        statuses = _statuses(project_engine) | {"x1": TODO}
         ranks = _all_ranks(project_engine)
 
         core.prune_branch(
-            project_engine, ids["x1"], confirmed=core.Prune(ids["x1"], ()).token
+            project_engine,
+            ids["x1"],
+            confirmed=core.Prune(ids["x1"], (), (ids["x1"],)).token,
         )
 
         assert _statuses(project_engine) == statuses

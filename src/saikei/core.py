@@ -159,6 +159,12 @@ class TrunkPruneError(Exception):
         super().__init__("the trunk cannot be pruned")
 
 
+class DonePruneError(Exception):
+    def __init__(self, done_ids: list[int]) -> None:
+        listed = ", ".join(f"#{branch_id}" for branch_id in done_ids)
+        super().__init__(f"done branches cannot be pruned ({listed})")
+
+
 class SameBranchMoveError(ValueError):
     def __init__(self) -> None:
         super().__init__("a branch cannot be moved relative to itself")
@@ -519,19 +525,26 @@ class Prune:
     branch_id: int
     descendants: tuple[int, ...]
     """Visible branches below it, pruned along with it, ascending ids."""
+    demoted: tuple[int, ...] = ()
+    """Pruned branches going from doing to to-do, ascending ids."""
 
     @property
     def token(self) -> str:
         """Short fingerprint: equal prunes have equal tokens."""
-        fields = (self.branch_id, self.descendants)
+        fields = (self.branch_id, self.descendants, self.demoted)
         return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
 
     @property
     def summary(self) -> str:
-        if not self.descendants:
-            return f"prunes #{self.branch_id}"
-        listed = ", ".join(f"#{branch_id}" for branch_id in self.descendants)
-        return f"prunes #{self.branch_id} and sub-branches {listed}"
+        def listed(ids: tuple[int, ...]) -> str:
+            return ", ".join(f"#{branch_id}" for branch_id in ids)
+
+        summary = f"prunes #{self.branch_id}"
+        if self.descendants:
+            summary += f" and sub-branches {listed(self.descendants)}"
+        if self.demoted:
+            summary += f"; {listed(self.demoted)} back to todo"
+        return summary
 
 
 class PruneConfirmationNeededError(Exception):
@@ -545,18 +558,19 @@ class PruneConfirmationNeededError(Exception):
 def prune_branch(
     engine: sqlalchemy.Engine, branch_id: int, *, confirmed: str | None = None
 ) -> Prune:
-    """Prune a branch: it and everything below it leave the tree for good.
+    """Prune a branch: it and everything below it leave the tree for the compost.
 
     Only the branch itself is marked; its descendants are hidden by the pruned ancestor (see
-    ``tree_nodes``). Statuses and ranks stay as they are. Every prune needs ``confirmed`` to
-    be its ``token``, which covers the sub-branches too, so a token goes stale when the
-    subtree changes.
+    ``tree_nodes``). The compost holds only to-do branches: a subtree with a done branch is
+    refused, doing branches in it become to-do. Ranks stay as they are. Every prune needs
+    ``confirmed`` to be its ``token``, which covers the sub-branches and their statuses, so
+    a token goes stale when the subtree changes.
 
     Raises
     ------
     PruneConfirmationNeededError
         ``confirmed`` is not the prune's ``token``.
-    BranchNotFoundError, BranchPrunedError, TrunkPruneError
+    BranchNotFoundError, BranchPrunedError, TrunkPruneError, DonePruneError
         Nothing is changed. Not visible counts as pruned.
     """
     with db.write_session(engine, f"prune #{branch_id}") as session:
@@ -568,9 +582,17 @@ def prune_branch(
             raise BranchPrunedError(branch_id)
         if branch.parent_id is None:
             raise TrunkPruneError()
-        prune = Prune(branch_id, tuple(sorted(_descendant_ids(branch_id, rows))))
+        descendants = _descendant_ids(branch_id, rows)
+        subtree = [b for row in rows for b in row if b.id in descendants or b is branch]
+        done = sorted(b.id for b in subtree if b.status is models.Status.DONE)
+        if done:
+            raise DonePruneError(done)
+        demoted = sorted(b.id for b in subtree if b.status is models.Status.DOING)
+        prune = Prune(branch_id, tuple(sorted(descendants)), tuple(demoted))
         if confirmed != prune.token:
             raise PruneConfirmationNeededError(prune)
+        for b in subtree:
+            b.status = models.Status.TODO
         branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         session.commit()
         return prune

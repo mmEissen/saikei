@@ -187,6 +187,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             core.BranchNotFoundError,
             core.BranchPrunedError,
             core.TrunkPruneError,
+            core.DonePruneError,
         ) as error:
             return status_line_error(str(error))
         # An empty panel closes it.
