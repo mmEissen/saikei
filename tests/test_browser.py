@@ -518,3 +518,17 @@ def test_compost_drag_inside_overlay_panel_cancels(
     page.wait_for_timeout(300)
     expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
     assert _parent_of(database, 2) == 1
+
+
+def test_compost_entries_sit_close(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    _prune(database, 3)
+    page.goto(f"{live_url}/#compost")
+
+    newer = _box(page, '.compost-branch[data-branch-id="3"]')
+    older = _box(page, '.compost-branch[data-branch-id="4"]')
+
+    # B (one branch) on top, then A's tree with C above A: B's label to C's is one gap.
+    assert 0 < older["y"] - newer["y"] <= 34

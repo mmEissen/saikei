@@ -157,8 +157,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 .compost-panel header { justify-content: space-between; }
 .compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
 /* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
-   (layout.PAD) is pulled in so entries sit close to the panel's edge and to each other. */
+   (layout.PAD, 20px) is pulled in: sideways by #panel's 16px padding, so the tree lines up
+   with the panel's edge, and 12px above and below, so entries sit close (more would clip
+   the labels: the sideways scroll clips vertically too). */
 .compost-panel .compost-entry { overflow-x: auto; margin: 0 -16px; }
+.compost-panel .compost-entry > .compost-tree { margin: -12px 0; }
 .compost-panel .compost-entry + .compost-entry { border-top: 1px solid var(--line); }
 .compost-branch { touch-action: none; user-select: none; -webkit-user-select: none; }
 .compost-ghost { position: fixed; z-index: 20; pointer-events: none; opacity: .8; background: var(--panel); }
