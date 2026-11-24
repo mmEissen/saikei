@@ -1,6 +1,13 @@
 {%- macro branch_link(branch_id, title) -%}
 <a href="#branch-{{ branch_id }}" hx-get="/branches/{{ branch_id }}" hx-target="#panel">{{ title }} (#{{ branch_id }})</a>
 {%- endmacro -%}
+{%- macro confirm_box(label, summary, url, vals) -%}
+  <div class="confirm" role="alertdialog" aria-label="{{ label }}">
+    <p>{{ summary }}</p>
+    <button type="button" hx-post="{{ url }}" hx-vals='{{ vals | tojson }}' hx-target="#panel" data-autofocus>Confirm</button>
+    <button type="button" hx-get="/branches/{{ branch.id }}" hx-target="#panel">Cancel</button>
+  </div>
+{%- endmacro -%}
 {%- set autosave = 'input changed delay:500ms, blur changed' -%}
 <div class="branch-panel" data-branch-id="{{ branch.id }}" hx-get="/branches/{{ branch.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
   <header>
@@ -14,11 +21,10 @@
     {%- endfor %}
   </div>
   {%- if change %}
-  <div class="status-confirm" role="alertdialog" aria-label="Confirm status change">
-    <p>{{ change.summary }}</p>
-    <button type="button" hx-post="/branches/{{ branch.id }}/status" hx-vals='{"status": "{{ change.status.value }}", "confirm": "{{ change.token }}"}' hx-target="#panel" data-autofocus>Confirm</button>
-    <button type="button" hx-get="/branches/{{ branch.id }}" hx-target="#panel">Cancel</button>
-  </div>
+  {{ confirm_box('Confirm status change', change.summary, '/branches/%d/status' % branch.id, {'status': change.status.value, 'confirm': change.token}) }}
+  {%- endif %}
+  {%- if prune %}
+  {{ confirm_box('Confirm prune', prune.summary, '/branches/%d/prune' % branch.id, {'confirm': prune.token}) }}
   {%- endif %}
   <dl>
     <dt>Parent</dt>
@@ -32,6 +38,9 @@
     <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "down"}' hx-target="#save-status">Down</button>
     <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "tie-up"}' hx-target="#save-status">Tie with row above</button>
   </div>
+  {%- endif %}
+  {%- if branch.parent_id is not none %}
+  <button type="button" class="prune" hx-post="/branches/{{ branch.id }}/prune" hx-target="#panel">Prune</button>
   {%- endif %}
   <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if focus == 'new-child' %} data-autofocus{% endif %}>
   <section>

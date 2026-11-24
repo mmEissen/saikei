@@ -48,8 +48,10 @@
       }
       markSelected();
     } else if (target.id === "panel") {
+      // An empty panel (after a prune) is a closed one.
       const id = openBranchId();
-      if (id) history.replaceState(null, "", `#branch-${id}`);
+      if (!id) closePanel();
+      else history.replaceState(null, "", `#branch-${id}`);
       markSelected();
       // The server marks where to continue: a field after creating a sub-branch (cursor at
       // the end), or the Confirm button of a status change.
