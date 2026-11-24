@@ -1308,3 +1308,12 @@ class TestHoverHighlight:
         rule = css.split(".ref:hover, .ref:focus-visible", 1)[1].split("}", 1)[0]
         assert "background: var(--line)" in rule
         assert "underline" not in css
+
+    def test_pointer_cursor(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # draggable branches too show the hand, not the grab cursor
+        assert "cursor: pointer" in css.split(".ref {", 1)[1].split("}", 1)[0]
+        assert "cursor: grab;" not in css

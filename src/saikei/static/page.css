@@ -72,7 +72,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 /* Hover and keyboard focus light up a rounded box around square and title. */
 .ref {
   font-size: 10px; color: var(--fg); text-decoration: none;
-  padding: 1px 3px; margin: 0 -3px; border-radius: 4px; outline: none;
+  padding: 1px 3px; margin: 0 -3px; border-radius: 4px; outline: none; cursor: pointer;
 }
 .ref:hover, .ref:focus-visible { background: var(--line); }
 .square {
@@ -130,7 +130,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 
 .branch-tree .branch[data-status="todo"]:not([data-parent-id=""]),
-.branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }
+.branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { touch-action: none; }
 .branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 1; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
