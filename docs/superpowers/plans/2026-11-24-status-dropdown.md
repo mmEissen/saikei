@@ -133,7 +133,7 @@ class TestStatusMenuScript:
 
         assert "#status-menu" in script
         assert '"toggle"' in script
-        assert ':popover-open' in script
+        assert ":popover-open" in script
         assert '[aria-checked="true"]' in script
         assert "ArrowDown" in script and "ArrowUp" in script
 ```

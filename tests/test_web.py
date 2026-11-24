@@ -884,6 +884,19 @@ class TestBranchLabels:
         assert 'class="ref branch root done"' in tree
 
 
+class TestStatusMenuScript:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        assert "#status-menu" in script
+        assert '"toggle"' in script
+        assert ":popover-open" in script
+        assert '[aria-checked="true"]' in script
+        assert "ArrowDown" in script and "ArrowUp" in script
+
+
 class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()

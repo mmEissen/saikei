@@ -145,6 +145,8 @@
         field.blur();
         return;
       }
+      // An open status menu closes itself on Escape; the panel stays.
+      if (panel.querySelector("#status-menu:popover-open")) return;
       if (openBranchId()) {
         closePanel();
         return;
@@ -156,6 +158,26 @@
       event.preventDefault();
       branch.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
+  });
+
+  // Status menu: opens under the header's square with the current status focused;
+  // arrow keys move between the items. Esc and outside clicks close it natively.
+  document.addEventListener("toggle", (event) => {
+    const menu = event.target;
+    if (!menu.matches || !menu.matches("#status-menu") || event.newState !== "open") return;
+    const rect = panel.querySelector(".status-trigger").getBoundingClientRect();
+    menu.style.top = `${rect.bottom + 4}px`;
+    menu.style.left = `${rect.left}px`;
+    menu.querySelector('[aria-checked="true"]').focus();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const item = event.target.closest && event.target.closest("#status-menu button");
+    if (!item) return;
+    event.preventDefault();
+    const items = [...item.parentElement.querySelectorAll("button")];
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    items[(items.indexOf(item) + step + items.length) % items.length].focus();
   });
 
   // "+ Add child" opens the new sub-branch field; leaving it empty (Escape blurs) closes it
