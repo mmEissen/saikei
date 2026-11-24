@@ -935,6 +935,21 @@ class TestNewChildField:
         assert "–" in _children_entry(body)
 
 
+class TestAddChildKeepsFocus:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert: pressing "+ Add child" must not take focus (Safari and Firefox move it
+        # to the body), or the panel's catch-up reload replaces the just-opened field
+        handler = script.split('addEventListener("mousedown"', 1)[1][:300]
+        assert ".add-child" in handler
+        assert "preventDefault()" in handler
+
+
 class TestCatchUpKeepsTyping:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange

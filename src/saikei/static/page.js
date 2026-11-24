@@ -159,6 +159,11 @@
 
   // "+ Add child" opens the new sub-branch field; leaving it empty (Escape blurs) closes it
   // again. A typed title keeps it open, so the text is not lost.
+  // Pressing the button must not move focus: Safari and Firefox would move it to the body,
+  // and the catch-up reload on leaving the panel would replace the just-opened field.
+  document.addEventListener("mousedown", (event) => {
+    if (event.target.closest && event.target.closest(".branch-panel .add-child")) event.preventDefault();
+  });
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest(".branch-panel .add-child");
     if (!button) return;
