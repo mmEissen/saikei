@@ -23,16 +23,18 @@
 .branch-tree g.branch:focus { outline: none; }
 .branch-tree g.branch:focus-visible text { text-decoration: underline; }
 .branch-tree g.selected rect { stroke: var(--fg); stroke-width: 2.5; }
+.branch-tree .edge.family { stroke: var(--fg); stroke-width: 2; }
+.branch-tree g.branch.family text { text-decoration: underline; }
 </style>
 <g class="edges">
-<path class="edge" d="M34 68 V31.5"/>
-<path class="edge" d="M34 31.5 Q34 27.5 38 27.5 H43.5"/>
-<path class="edge" d="M34 61.5 Q34 57.5 38 57.5 H43.5"/>
-<path class="edge" d="M62 83 V46.5"/>
-<path class="edge" d="M62 46.5 Q62 42.5 66 42.5 H71.5"/>
-<path class="edge" d="M20 96 V76.5"/>
-<path class="edge" d="M20 76.5 Q20 72.5 24 72.5 H29.5"/>
-<path class="edge" d="M20 91.5 Q20 87.5 24 87.5 H57.5"/>
+<path class="edge" data-parent-id="2" data-child-id="" d="M34 68 V31.5"/>
+<path class="edge" data-parent-id="2" data-child-id="4" d="M34 31.5 Q34 27.5 38 27.5 H43.5"/>
+<path class="edge" data-parent-id="2" data-child-id="5" d="M34 61.5 Q34 57.5 38 57.5 H43.5"/>
+<path class="edge" data-parent-id="3" data-child-id="" d="M62 83 V46.5"/>
+<path class="edge" data-parent-id="3" data-child-id="6" d="M62 46.5 Q62 42.5 66 42.5 H71.5"/>
+<path class="edge" data-parent-id="1" data-child-id="" d="M20 96 V76.5"/>
+<path class="edge" data-parent-id="1" data-child-id="2" d="M20 76.5 Q20 72.5 24 72.5 H29.5"/>
+<path class="edge" data-parent-id="1" data-child-id="3" d="M20 91.5 Q20 87.5 24 87.5 H57.5"/>
 </g>
 <g class="branches">
 <g class="branch" data-branch-id="4" data-row="0" data-parent-id="2" data-status="todo" hx-get="/branches/4" hx-target="#panel" tabindex="0" role="button" aria-label="D #4">

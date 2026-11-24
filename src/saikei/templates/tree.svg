@@ -24,10 +24,12 @@
 .branch-tree g.branch:focus { outline: none; }
 .branch-tree g.branch:focus-visible text { text-decoration: underline; }
 .branch-tree g.selected rect { stroke: var(--fg); stroke-width: 2.5; }
+.branch-tree .edge.family { stroke: var(--fg); stroke-width: 2; }
+.branch-tree g.branch.family text { text-decoration: underline; }
 </style>
 <g class="edges">
 {%- for edge in tree.edges %}
-<path class="edge" d="{{ edge.d }}"/>
+<path class="edge" data-parent-id="{{ edge.parent_id }}" data-child-id="{{ '' if edge.child_id is none else edge.child_id }}" d="{{ edge.d }}"/>
 {%- endfor %}
 </g>
 <g class="branches">

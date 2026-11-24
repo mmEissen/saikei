@@ -2,7 +2,8 @@
 // - keep the tree view anchored to the bottom (where the root and current work are);
 // - the details panel: open from the URL hash (#branch-<id>), outline the open branch in the
 //   tree, close with Escape or the × button, and close when its branch disappears;
-// - "+ Add child" opens the new sub-branch field.
+// - "+ Add child" opens the new sub-branch field;
+// - hovering a branch highlights it and its edges.
 (function () {
   const scroller = document.getElementById("tree-scroll");
   const panel = document.getElementById("panel");
@@ -371,6 +372,28 @@
       event.preventDefault();
       treeRefreshHeld = true;
     }
+  });
+
+  // Hovering a branch highlights it with its family: the edge from its parent and the edges
+  // to its children (stems are shared with siblings, so the parent's stem lights up whole).
+  function clearFamily() {
+    document.querySelectorAll(".branch-tree .family").forEach((el) => el.classList.remove("family"));
+  }
+  document.addEventListener("pointerover", (event) => {
+    const g = event.target.closest && event.target.closest(".branch-tree g.branch");
+    if (!g) return;
+    clearFamily();
+    const id = g.getAttribute("data-branch-id");
+    const parentId = g.getAttribute("data-parent-id");
+    g.classList.add("family");
+    const selectors = [`.edge[data-child-id="${id}"]`, `.edge[data-parent-id="${id}"]`];
+    if (parentId) selectors.push(`.edge[data-parent-id="${parentId}"][data-child-id=""]`);
+    document.querySelectorAll(selectors.map((s) => `.branch-tree ${s}`).join(", "))
+      .forEach((edge) => edge.classList.add("family"));
+  });
+  document.addEventListener("pointerout", (event) => {
+    const g = event.target.closest && event.target.closest(".branch-tree g.branch");
+    if (g && !g.contains(event.relatedTarget)) clearFamily();
   });
 
   const match = /^#branch-(\d+)$/.exec(location.hash);
