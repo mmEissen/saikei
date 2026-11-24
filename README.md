@@ -4,17 +4,16 @@ My project management tool for working with coding agents.
 
 ## Install
 
-```sh
-pip install saikei
-```
-
-This installs the `bonsai` command (`saikei` works too).
-
-To teach Claude Code how to use bonsai, install the bundled plugin and restart Claude Code:
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/). Then:
 
 ```sh
-bonsai plugin install
+uv tool install saikei && bonsai plugin install
 ```
+
+This installs the `bonsai` command (`saikei` works too) and the bundled Claude Code plugin that
+teaches agents to use it. Restart Claude Code afterwards.
+
+Upgrade to the latest release with `bonsai upgrade`.
 
 In a bonsai project, every session then starts with the `bonsai:using-bonsai` skill loaded.
 Start work with `/bonsai:next-task`.
@@ -22,8 +21,10 @@ Start work with `/bonsai:next-task`.
 ## Development
 
 ```sh
-poetry install
-poetry run pytest
+uv sync
+uv run pytest
 ```
+
+Run `direnv allow` once, so `bonsai` inside this repo is the working-tree version.
 
 See [AGENTS.md](AGENTS.md) for all commands and rules.

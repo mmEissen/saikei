@@ -6,7 +6,7 @@ import pathlib
 import click
 import sqlalchemy
 
-from saikei import core, db, models, plugin, web
+from saikei import core, db, models, plugin, upgrade, web
 
 _logger = logging.getLogger(__name__)
 
@@ -336,3 +336,13 @@ def plugin_install() -> None:
     except plugin.InstallError as error:
         raise click.ClickException(str(error)) from error
     click.echo("Installed bonsai plugin. Restart Claude Code to load it.")
+
+
+@main.command(name="upgrade")
+def upgrade_() -> None:
+    """Upgrade the system install of saikei and re-point the Claude plugin."""
+    try:
+        upgrade.upgrade()
+    except upgrade.UpgradeError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo("Upgraded saikei. Restart Claude Code to load the new plugin.")

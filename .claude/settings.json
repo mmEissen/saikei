@@ -1,0 +1,14 @@
+{
+  "enabledPlugins": {
+    "bonsai@saikei": false,
+    "bonsai@saikei-dev": true
+  },
+  "extraKnownMarketplaces": {
+    "saikei-dev": {
+      "source": {
+        "source": "directory",
+        "path": "./"
+      }
+    }
+  }
+}
