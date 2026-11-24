@@ -154,7 +154,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   background: none; cursor: pointer;
 }
 .status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
-.compost-panel header { justify-content: space-between; }
+.compost-panel header { justify-content: space-between; margin-bottom: 8px; }
 .compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
 /* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
    (layout.PAD, 20px) is pulled in: sideways by #panel's 16px padding, so the tree lines up

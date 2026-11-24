@@ -1682,6 +1682,7 @@ class TestCompost:
         assert "branch-tree" not in body
         assert 'class="ref branch' not in body
         assert 'hx-get="/branches' not in body
+        assert "Drag a branch" not in body
         assert body == html_snapshot
 
     def test_button_has_no_count(self, database: pathlib.Path) -> None:

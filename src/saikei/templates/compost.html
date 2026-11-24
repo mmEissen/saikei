@@ -5,7 +5,6 @@
     <button type="button" class="close" data-close-panel aria-label="Close compost">×</button>
   </header>
   {%- if trees %}
-  <p class="compost-hint">Drag a branch onto the tree to restore it.</p>
   {%- for tree in trees %}
   <div class="compost-entry">{{ branch_tree(tree, compost=true) }}</div>
   {%- endfor %}
