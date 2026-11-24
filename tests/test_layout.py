@@ -50,6 +50,17 @@ class TestLayoutTree:
             assert branch.x == layout.PAD + branch.col * layout.COL
             assert branch.y == layout.PAD + branch.row * layout.ROW + layout.ROW / 2
 
+    def test_root_means_no_parent(self) -> None:
+        # A subtree laid out alone (a compost entry): its top keeps its parent id.
+        nodes = _nodes((7, 1, 3), (8, 7, 1), (9, 7, 2))
+
+        tree = layout.layout_tree(nodes)
+
+        branches = _by_id(tree)
+        assert not any(branch.is_root for branch in branches.values())
+        assert branches[7].row == 2
+        assert {edge.child_id for edge in tree.edges} >= {8, 9}
+
     def test_ties_share_a_row(self) -> None:
         nodes = _nodes((1, None, 0), (2, 1, -1), (3, 1, -1))
 

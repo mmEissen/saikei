@@ -1823,3 +1823,30 @@ class TestRestoreBranch:
             core.restore_branch(project_engine, ids["x1"], ids["Root"])
 
         assert str(error.value) == f"branch {ids['x1']} is not in the compost"
+
+
+class TestCompostLayoutNodes:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+        [entry] = core.compost(project_engine)
+
+        nodes = core.compost_layout_nodes(entry)
+
+        assert [(n.title, n.parent_id, n.rank) for n in nodes] == [
+            ("B", ids["Root"], 3),
+            ("c2", ids["B"], 0),
+            ("c1", ids["B"], 2),
+        ]
+
+    def test_leaves_out_nested_entry(self, project_engine: sqlalchemy.Engine) -> None:
+        _plant(project_engine, _ROWS)
+        _prune(project_engine, "c1", 1)
+        _prune(project_engine, "B", 2)
+        entry = core.compost(project_engine)[0]
+
+        nodes = core.compost_layout_nodes(entry)
+
+        assert [n.title for n in nodes] == ["B", "c2"]

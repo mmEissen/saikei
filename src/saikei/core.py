@@ -865,6 +865,9 @@ class BranchDetails:
 @dataclasses.dataclass(frozen=True)
 class CompostNode:
     branch: BranchRef
+    parent_id: int | None
+    rank: int
+    """As it was when pruned: the order within an entry still holds."""
     children: tuple[CompostNode, ...]
     """Highest priority first, without pruned branches (they are entries of their own)."""
 
@@ -887,6 +890,8 @@ def compost(engine: sqlalchemy.Engine) -> list[CompostNode]:
     def node(b: models.Branch) -> CompostNode:
         return CompostNode(
             BranchRef(id=b.id, title=b.title, status=b.status),
+            b.parent_id,
+            b.rank,
             tuple(node(child) for child in children.get(b.id, [])),
         )
 
@@ -896,6 +901,30 @@ def compost(engine: sqlalchemy.Engine) -> list[CompostNode]:
         reverse=True,
     )
     return [node(b) for b in pruned]
+
+
+def compost_layout_nodes(entry: CompostNode) -> list[layout.Node]:
+    """The branches of one compost entry, for ``layout.layout_tree``, entry first.
+
+    The entry keeps its old parent id, so the layout places it as a root but does not draw it
+    as the trunk.
+    """
+    nodes: list[layout.Node] = []
+    pending = [entry]
+    while pending:
+        current = pending.pop(0)
+        ref = current.branch
+        nodes.append(
+            layout.Node(
+                id=ref.id,
+                parent_id=current.parent_id,
+                title=ref.title,
+                status=ref.status,
+                rank=current.rank,
+            )
+        )
+        pending.extend(current.children)
+    return nodes
 
 
 def _by_priority() -> tuple[
