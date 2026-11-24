@@ -53,10 +53,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 /* Status: the header's square opens a menu of the three statuses. */
 .branch-panel .status-trigger {
   border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
-  cursor: pointer; line-height: 0;
+  cursor: pointer; line-height: 0; font-size: 1.1rem;
 }
 .branch-panel .status-trigger:hover, .branch-panel .status-trigger:focus-visible { background: var(--line); outline: none; }
-.branch-panel .status-trigger .square { margin-right: 0; }
+/* Same square-to-title ratio as the tree (9px on 10px): the trigger has the title's font size. */
+.branch-panel .status-trigger .square { width: .9em; height: .9em; margin-right: 0; vertical-align: 0; }
 .status-menu {
   position: fixed; inset: auto; margin: 0; padding: 4px; color: var(--fg);
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel);

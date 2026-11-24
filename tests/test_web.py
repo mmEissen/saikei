@@ -913,6 +913,23 @@ class TestStatusMenuScript:
         assert ".branch-panel .status-trigger, #status-menu button" in script
 
 
+class TestStatusSquareSize:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # tree: 9px square on 10px labels; the panel square keeps that ratio to the title
+        assert "font-size: 10px" in css
+        assert ".title-field { flex: 1; min-width: 0; font-size: 1.1rem;" in css
+        rule = css.split(".branch-panel .status-trigger {", 1)[1].split("}", 1)[0]
+        assert "font-size: 1.1rem" in rule
+        square = css.split(".branch-panel .status-trigger .square {", 1)[1].split(
+            "}", 1
+        )[0]
+        assert "width: .9em; height: .9em;" in square
+
+
 class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
