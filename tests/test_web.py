@@ -1296,3 +1296,38 @@ class TestPruneButton:
         script = client.get("/static/page.js").get_data(as_text=True)
 
         assert "if (!id) closePanel();" in script
+
+
+class TestHoverHighlight:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # tree nodes and panel links: a rounded box lights up, no underline
+        rule = css.split(".ref:hover, .ref:focus-visible", 1)[1].split("}", 1)[0]
+        assert "background: var(--line)" in rule
+        assert "underline" not in css
+
+    def test_pointer_cursor(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # draggable branches too show the hand, not the grab cursor
+        assert "cursor: pointer" in css.split(".ref {", 1)[1].split("}", 1)[0]
+        assert "cursor: grab;" not in css
+
+    def test_selected_outlines_box(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # the open branch: a thin grey outline around square and title, not a ring on the square
+        rule = css.split(".branch-tree .branch.selected {", 1)[1].split("}", 1)[0]
+        assert "outline: 1px solid var(--muted)" in rule
+        # on top of the next row's box, but below a dragged branch
+        assert "z-index: 1" in rule
+        dragging = css.split(".branch-tree .branch.dragging {", 1)[1].split("}", 1)[0]
+        assert "z-index: 2" in dragging
+        assert ".selected .square" not in css
