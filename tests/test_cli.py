@@ -716,3 +716,46 @@ class TestStatus:
 
         # Assert
         assert result.exit_code == 2
+
+
+class TestPrune:
+    """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        token = core.Prune(2, (4,)).token
+        refused = runner.invoke(cli.main, ["prune", "2"])
+        assert refused.exit_code == 1
+        assert refused.output == (
+            f"Error: prunes #2 and sub-branches #4. Run again with --confirm {token}\n"
+        )
+        assert [branch_id for _, branch_id in _order(move_project)] == [4, 2, 3, 1]
+
+        # Act
+        result = runner.invoke(cli.main, ["prune", "2", "--confirm", token])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert [branch_id for _, branch_id in _order(move_project)] == [3, 1]
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            pytest.param(["99"], "branch 99 does not exist", id="missing"),
+            pytest.param(["1"], "the trunk cannot be pruned", id="trunk"),
+        ],
+    )
+    def test_refusals(
+        self, move_project: pathlib.Path, args: list[str], message: str
+    ) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["prune", *args])
+
+        # Assert
+        assert result.exit_code == 1
+        assert message in result.output
