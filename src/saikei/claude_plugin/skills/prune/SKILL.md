@@ -5,8 +5,11 @@ description: Use in a bonsai project when a branch is no longer relevant - super
 
 # Prune
 
-Pruning removes a branch and all its sub-branches for good. The trunk cannot
-be pruned.
+Pruning moves a branch and all its sub-branches out of the tree into the
+compost (`bonsai compost` lists it); `bonsai restore ID PARENT` brings a
+branch back, after the user's OK. The trunk cannot be pruned, nor can a
+branch that is done or has done branches below it. Doing branches go back
+to to-do.
 
 1. Run `bonsai show ID` and check its children: they go too.
 2. Propose the prune to the user with the reason. Wait for their OK.

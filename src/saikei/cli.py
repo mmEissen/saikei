@@ -237,10 +237,11 @@ def status(branch_id: int, status: str, confirm: str | None) -> None:
     "--confirm", metavar="TOKEN", help="Apply a prune shown by an earlier run."
 )
 def prune(branch_id: int, confirm: str | None) -> None:
-    """Prune branch ID and its sub-branches from the tree, for good.
+    """Prune branch ID and its sub-branches from the tree into the compost.
 
+    Branches with done branches below them cannot be pruned; doing branches go back to todo.
     Nothing changes on the first run: it prints what would be pruned and a token. Run again
-    with --confirm TOKEN to prune exactly that.
+    with --confirm TOKEN to prune exactly that. `bonsai restore` takes it back.
     """
     engine = _open_project()
     try:
@@ -304,6 +305,55 @@ def _step(
     finally:
         engine.dispose()
     click.echo(step.summary)
+
+
+@main.command()
+def compost() -> None:
+    """List the compost: pruned branches, newest prune first, sub-branches indented."""
+    engine = _open_project()
+    try:
+        entries = core.compost(engine)
+    finally:
+        engine.dispose()
+    if not entries:
+        click.echo("Compost is empty.")
+        return
+    lines: list[tuple[str, str]] = []
+
+    def add(node: core.CompostNode, depth: int) -> None:
+        lines.append((str(node.branch.id), "  " * depth + node.branch.title))
+        for child in node.children:
+            add(child, depth + 1)
+
+    for entry in entries:
+        add(entry, 0)
+    width = max(len("ID"), *(len(branch_id) for branch_id, _ in lines))
+    click.echo(f"{'ID':>{width}}  TITLE")
+    for branch_id, title in lines:
+        click.echo(f"{branch_id:>{width}}  {title}")
+
+
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("parent_id", metavar="PARENT", type=int)
+def restore(branch_id: int, parent_id: int) -> None:
+    """Take branch ID out of the compost and put it under PARENT, with its sub-branches.
+
+    ID may be a compost entry or a branch inside one. It moves directly above PARENT, its
+    sub-branches directly above it. Statuses stay to-do.
+    """
+    engine = _open_project()
+    try:
+        core.restore_branch(engine, branch_id, parent_id)
+    except (
+        core.BranchNotFoundError,
+        core.NotInCompostError,
+        core.BranchPrunedError,
+        core.BranchDoneError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
 
 
 @main.command(name="list")

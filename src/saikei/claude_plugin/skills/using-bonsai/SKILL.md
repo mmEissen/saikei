@@ -25,8 +25,10 @@ only with their OK.
   - Equal rank (a tie) means "order not decided yet".
   - Refine just in time: only the next-up branch gets split into detail;
     future work stays coarse.
-- **Pruned** branches are removed from the tree for good, with their
-  sub-branches.
+- **Pruned** branches leave the tree, with their sub-branches, for the
+  compost. Only to-do work goes there: a branch with a done branch at or
+  below it cannot be pruned, and doing branches go back to to-do. A branch
+  in the compost (an entry or one inside it) can be restored under a parent.
 
 ## Commands
 
@@ -40,6 +42,8 @@ bonsai reparent ID PARENT [--confirm TOKEN]   # moves directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
 bonsai prune ID [--confirm TOKEN]
+bonsai compost                            # pruned branches, newest first, sub-branches indented
+bonsai restore ID PARENT                  # back from the compost, directly above PARENT
 bonsai undo [--confirm TOKEN]             # take back the newest change, yours or the user's
 bonsai redo [--confirm TOKEN]
 bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
@@ -47,11 +51,11 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
 
 ## What you may do without asking
 
-- Free: `bonsai list`, `bonsai show`, `bonsai status ID doing`,
+- Free: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`,
   `bonsai status ID done`, and `bonsai undo` / `bonsai redo` of your own
   changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
-  `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`,
+  `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`,
   and `bonsai undo` / `bonsai redo` of a change the user made (the command
   asks for a token then).
   Propose the exact change (titles, goals, positions), apply it after they
