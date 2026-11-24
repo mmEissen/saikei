@@ -146,6 +146,14 @@ class TrunkMoveError(Exception):
         super().__init__("the trunk cannot be moved")
 
 
+class ReparentCycleError(ValueError):
+    def __init__(self, branch_id: int, parent_id: int) -> None:
+        super().__init__(
+            f"branch {parent_id} is {branch_id} or under it; "
+            "a branch cannot move under itself"
+        )
+
+
 class TrunkPruneError(Exception):
     def __init__(self) -> None:
         super().__init__("the trunk cannot be pruned")
@@ -538,6 +546,130 @@ def prune_branch(
         branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         session.commit()
         return prune
+
+
+@dataclasses.dataclass(frozen=True)
+class Reparent:
+    """What ``reparent_branch`` does (or would do) to the tree."""
+
+    branch_id: int
+    parent_id: int
+    promoted: tuple[int, ...]
+    """New ancestors going from to-do to doing, ascending ids."""
+    demoted: tuple[int, ...]
+    """Old ancestors going from doing to to-do, ascending ids."""
+
+    @property
+    def needs_confirm(self) -> bool:
+        return bool(self.promoted or self.demoted)
+
+    @property
+    def token(self) -> str:
+        """Short fingerprint: equal reparents have equal tokens."""
+        fields = (self.branch_id, self.parent_id, self.promoted, self.demoted)
+        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+    @property
+    def summary(self) -> str:
+        def listed(ids: tuple[int, ...]) -> str:
+            return ", ".join(f"#{branch_id}" for branch_id in ids)
+
+        parts = [f"#{self.branch_id} now under #{self.parent_id}"]
+        if self.promoted:
+            parts.append(f"{listed(self.promoted)} now doing")
+        if self.demoted:
+            parts.append(f"{listed(self.demoted)} back to todo")
+        return "; ".join(parts)
+
+
+class ReparentConfirmationNeededError(Exception):
+    """The reparent changes statuses and is not confirmed; nothing was changed."""
+
+    def __init__(self, reparent: Reparent) -> None:
+        super().__init__(reparent.summary)
+        self.reparent = reparent
+
+
+def reparent_branch(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    parent_id: int,
+    *,
+    confirmed: str | None = None,
+) -> Reparent:
+    """Make ``parent_id`` the parent of ``branch_id``.
+
+    The branch gets a new row directly above its new parent's row, its descendants lifted
+    above it (see ``_place``). When the branch is doing, its old ancestors off the new path
+    to the trunk become to-do and its to-do new ancestors become doing; that needs
+    ``confirmed`` to be the reparent's ``token``. The current parent changes nothing. Only
+    visible branches (see ``tree_nodes``) take part; done branches are never reparented.
+
+    Raises
+    ------
+    ReparentConfirmationNeededError
+        The reparent ``needs_confirm`` and ``confirmed`` is not its ``token``.
+    BranchNotFoundError, BranchPrunedError, TrunkMoveError, ReparentCycleError,
+    DoneBranchMoveError, BranchDoneError
+        Nothing is changed. Not visible counts as pruned.
+    """
+    done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
+    with db.write_session(engine, f"reparent #{branch_id} → #{parent_id}") as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        parent = session.get(models.Branch, parent_id)
+        if parent is None:
+            raise BranchNotFoundError(parent_id)
+        rows = _rows(session)
+        visible = {b.id: b for row in rows for b in row}
+        for checked in (branch, parent):
+            if checked.id not in visible:
+                raise BranchPrunedError(checked.id)
+        if branch.parent_id is None:
+            raise TrunkMoveError
+        if parent_id == branch_id or parent_id in _descendant_ids(branch_id, rows):
+            raise ReparentCycleError(branch_id, parent_id)
+        if branch.status is done:
+            raise DoneBranchMoveError(branch_id)
+        if parent.status is done:
+            raise BranchDoneError(parent_id)
+        if branch.parent_id == parent_id:
+            return Reparent(branch_id, parent_id, (), ())
+
+        def path(start: int | None) -> list[int]:
+            ids: list[int] = []
+            while start is not None:
+                ids.append(start)
+                start = visible[start].parent_id
+            return ids
+
+        promoted: list[int] = []
+        demoted: list[int] = []
+        if branch.status is doing:
+            old_path, new_path = path(branch.parent_id), path(parent_id)
+            demoted = [
+                a for a in old_path if a not in new_path and visible[a].status is doing
+            ]
+            promoted = [a for a in new_path if visible[a].status is todo]
+        reparent = Reparent(
+            branch_id, parent_id, tuple(sorted(promoted)), tuple(sorted(demoted))
+        )
+        if reparent.needs_confirm and confirmed != reparent.token:
+            raise ReparentConfirmationNeededError(reparent)
+
+        branch.parent_id = parent_id
+        for promoted_id in reparent.promoted:
+            visible[promoted_id].status = doing
+        for demoted_id in reparent.demoted:
+            visible[demoted_id].status = todo
+        others = [
+            row for row in ([b for b in r if b is not branch] for r in rows) if row
+        ]
+        parent_row = next(i for i, row in enumerate(others) if parent in row)
+        _place(others, branch, parent_row, tie=False)
+        session.commit()
+        return reparent
 
 
 def undo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
