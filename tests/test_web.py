@@ -998,6 +998,18 @@ class TestBranchLabels:
         assert re.search(r'<header class="done">', own)
         assert 'class="t-done">C <tspan class="id">#4</tspan>' in tree
 
+    def test_done_trunk(self, database: pathlib.Path) -> None:
+        # Arrange
+        for branch in (4, 2, 3, 1):
+            _set(database, branch, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        tree = client.get("/tree").get_data(as_text=True)
+
+        # Assert: greyed like any done branch, and still drawn as the trunk
+        assert 'class="t-root t-done">Root' in tree
+
 
 class TestPrunePill:
     def test_happy_path(self, database: pathlib.Path) -> None:

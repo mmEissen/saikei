@@ -46,7 +46,7 @@
 </g>
 <g class="branch" data-branch-id="1" data-row="3" data-parent-id="" data-status="doing" hx-get="/branches/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root #1">
 <rect x="13.5" y="66" width="13" height="13" rx="2" class="n-doing"/>
-<text x="31.5" y="73" class="t-root">Root <tspan class="id">#1</tspan></text>
+<text x="31.5" y="73" class="t-root t-doing">Root <tspan class="id">#1</tspan></text>
 </g>
 </g>
 </svg>

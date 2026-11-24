@@ -35,7 +35,7 @@
 {%- set size = root_size if branch.is_root else node_size %}
 <g class="branch" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" tabindex="0" role="button" aria-label="{{ branch.label }}">
 <rect x="{{ n(branch.x - size / 2) }}" y="{{ n(branch.y - size / 2) }}" width="{{ size }}" height="{{ size }}" rx="2" class="n-{{ branch.status.value }}"/>
-<text x="{{ n(branch.x + size / 2 + 5) }}" y="{{ n(branch.y + 0.5) }}" class="t-{{ 'root' if branch.is_root else branch.status.value }}">{{ branch.title }} <tspan class="id">#{{ branch.id }}</tspan></text>
+<text x="{{ n(branch.x + size / 2 + 5) }}" y="{{ n(branch.y + 0.5) }}" class="{{ 't-root ' if branch.is_root }}t-{{ branch.status.value }}">{{ branch.title }} <tspan class="id">#{{ branch.id }}</tspan></text>
 </g>
 {%- endfor %}
 </g>
