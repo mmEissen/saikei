@@ -607,6 +607,7 @@ class BranchView:
 class BranchRef:
     id: int
     title: str
+    status: models.Status
 
 
 @dataclasses.dataclass(frozen=True)
@@ -615,8 +616,7 @@ class BranchDetails:
     title: str
     goal: str
     status: models.Status
-    parent_id: int | None
-    parent_title: str | None
+    parent: BranchRef | None
     children: tuple[BranchRef, ...]
     """The branch's non-pruned children, highest priority first."""
     pruned: bool
@@ -669,7 +669,9 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             else session.get(models.Branch, branch.parent_id)
         )
         children = session.execute(
-            sqlalchemy.select(models.Branch.id, models.Branch.title)
+            sqlalchemy.select(
+                models.Branch.id, models.Branch.title, models.Branch.status
+            )
             .where(
                 models.Branch.parent_id == branch_id, models.Branch.pruned_at.is_(None)
             )
@@ -680,9 +682,13 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             title=branch.title,
             goal=branch.goal,
             status=branch.status,
-            parent_id=branch.parent_id,
-            parent_title=None if parent is None else parent.title,
-            children=tuple(BranchRef(id=row.id, title=row.title) for row in children),
+            parent=None
+            if parent is None
+            else BranchRef(id=parent.id, title=parent.title, status=parent.status),
+            children=tuple(
+                BranchRef(id=row.id, title=row.title, status=row.status)
+                for row in children
+            ),
             pruned=branch.pruned_at is not None,
         )
 

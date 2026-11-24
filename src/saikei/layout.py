@@ -44,7 +44,9 @@ class PlacedBranch:
     x: float
     """Centre of the branch's square."""
     y: float
+    title: str
     label: str
+    """Title and id, as shown: ``Title #id``."""
     status: models.Status
     is_root: bool
 
@@ -72,7 +74,7 @@ def label_columns(label: str) -> int:
 
 
 def _label(node: Node) -> str:
-    return f"{node.title} (#{node.id})"
+    return f"{node.title} #{node.id}"
 
 
 def _x(col: int) -> float:
@@ -220,6 +222,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             col=col_of[node.id],
             x=_x(col_of[node.id]),
             y=_y(row_of[node.id]),
+            title=node.title,
             label=_label(node),
             status=node.status,
             is_root=node.parent_id not in by_id,

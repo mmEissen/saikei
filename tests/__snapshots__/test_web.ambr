@@ -4,20 +4,21 @@
   <div class="branch-panel" data-branch-id="2" hx-get="/branches/2" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
     <header>
       <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">
-      <span class="branch-id">#2</span>
+      <span class="id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
     <div class="status-buttons" role="group" aria-label="Status">
       <button type="button" aria-pressed="false" hx-post="/branches/2/status" hx-vals='{"status": "todo"}' hx-target="#panel">todo</button>
       <button type="button" class="status-doing" aria-pressed="true" hx-post="/branches/2/status" hx-vals='{"status": "doing"}' hx-target="#panel">doing</button>
       <button type="button" aria-pressed="false" hx-post="/branches/2/status" hx-vals='{"status": "done"}' hx-target="#panel">done</button>
+      <button type="button" class="prune" hx-post="/branches/2/prune" hx-target="#panel">✂ prune</button>
     </div>
     <dl>
       <dt>Parent</dt>
-      <dd><a href="#branch-1" hx-get="/branches/1" hx-target="#panel">Root (#1)</a></dd>
+      <dd><a class="ref" href="#branch-1" hx-get="/branches/1" hx-target="#panel"><span class="square n-todo"></span>Root <span class="id">#1</span></a></dd>
       <dt>Children</dt>
       <dd class="children">
-        <div><a href="#branch-4" hx-get="/branches/4" hx-target="#panel">C (#4)</a></div>
+        <div><a class="ref" href="#branch-4" hx-get="/branches/4" hx-target="#panel"><span class="square n-todo"></span>C <span class="id">#4</span></a></div>
         <button type="button" class="add-child">+ Add child</button>
         <div class="new-child" hidden>
           <input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
@@ -25,7 +26,6 @@
         </div>
       </dd>
     </dl>
-    <button type="button" class="prune" hx-post="/branches/2/prune" hx-target="#panel">Prune</button>
     <section>
       <h3>Goal</h3>
       <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">Make *A* happen</textarea>

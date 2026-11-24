@@ -258,8 +258,8 @@ def _format_table(views: list[core.BranchView]) -> str:
 def _format_branch(details: core.BranchDetails) -> str:
     parent = (
         "-"
-        if details.parent_id is None
-        else f"#{details.parent_id} {details.parent_title}"
+        if details.parent is None
+        else f"#{details.parent.id} {details.parent.title}"
     )
     children = ", ".join(f"#{child.id}" for child in details.children) or "-"
     return (

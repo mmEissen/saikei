@@ -1,10 +1,10 @@
 {%- macro n(value) %}{{ '%g' % value }}{% endmacro -%}
 <svg xmlns="http://www.w3.org/2000/svg" class="branch-tree" width="{{ n(tree.width) }}" height="{{ n(tree.height) }}" viewBox="0 0 {{ n(tree.width) }} {{ n(tree.height) }}" role="img" aria-label="Branch tree">
 <style>
-.branch-tree { --fg: #1d232b; --muted: #6c7480; --edge: #a7b0bb; --panel: #ffffff;
+.branch-tree { --fg: #1d232b; --muted: #6c7480; --faint: #9aa2ad; --edge: #a7b0bb; --panel: #ffffff;
   --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a; }
 @media (prefers-color-scheme: dark) {
-  .branch-tree { --fg: #e4e8ee; --muted: #8c95a1; --edge: #56616e; --panel: #1a1f26;
+  .branch-tree { --fg: #e4e8ee; --muted: #8c95a1; --faint: #646d78; --edge: #56616e; --panel: #1a1f26;
     --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b; }
 }
 .branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
@@ -15,7 +15,9 @@
 .branch-tree text { font-family: system-ui, sans-serif; font-size: 10px; fill: var(--fg);
   dominant-baseline: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 3px;
   stroke-linejoin: round; }
+.branch-tree .id { fill: var(--muted); }
 .branch-tree .t-done { fill: var(--muted); }
+.branch-tree .t-done .id { fill: var(--faint); }
 .branch-tree .t-doing { font-weight: 500; }
 .branch-tree .t-root { font-size: 12px; font-weight: 600; }
 .branch-tree g.branch { cursor: pointer; }
@@ -33,7 +35,7 @@
 {%- set size = root_size if branch.is_root else node_size %}
 <g class="branch" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" tabindex="0" role="button" aria-label="{{ branch.label }}">
 <rect x="{{ n(branch.x - size / 2) }}" y="{{ n(branch.y - size / 2) }}" width="{{ size }}" height="{{ size }}" rx="2" class="n-{{ branch.status.value }}"/>
-<text x="{{ n(branch.x + size / 2 + 5) }}" y="{{ n(branch.y + 0.5) }}" class="t-{{ 'root' if branch.is_root else branch.status.value }}">{{ branch.label }}</text>
+<text x="{{ n(branch.x + size / 2 + 5) }}" y="{{ n(branch.y + 0.5) }}" class="{{ 't-root ' if branch.is_root }}t-{{ branch.status.value }}">{{ branch.title }} <tspan class="id">#{{ branch.id }}</tspan></text>
 </g>
 {%- endfor %}
 </g>

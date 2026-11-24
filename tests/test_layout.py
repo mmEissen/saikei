@@ -47,7 +47,8 @@ class TestLayoutTree:
         branches = _by_id(tree)
         assert {i: g.row for i, g in branches.items()} == {2: 0, 3: 1, 1: 2}
         assert (branches[1].col, branches[2].col, branches[3].col) == (0, 1, 1)
-        assert branches[2].label == "G2 (#2)"
+        assert branches[2].label == "G2 #2"
+        assert branches[2].title == "G2"
         assert branches[1].is_root and not branches[2].is_root
         for branch in branches.values():
             assert branch.x == layout.PAD + branch.col * layout.COL
