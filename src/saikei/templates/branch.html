@@ -32,13 +32,6 @@
     <dt>Children</dt>
     <dd>{% for child in branch.children %}{{ branch_link(child.id, child.title) }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</dd>
   </dl>
-  {%- if branch.parent_id is not none and branch.status.value != 'done' %}
-  <div class="move-buttons" role="group" aria-label="Priority">
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "up"}' hx-target="#save-status">Up</button>
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "down"}' hx-target="#save-status">Down</button>
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "tie-up"}' hx-target="#save-status">Tie with row above</button>
-  </div>
-  {%- endif %}
   {%- if branch.parent_id is not none %}
   <button type="button" class="prune" hx-post="/branches/{{ branch.id }}/prune" hx-target="#panel">Prune</button>
   {%- endif %}

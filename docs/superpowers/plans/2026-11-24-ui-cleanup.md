@@ -50,7 +50,9 @@ class TestNoPriorityButtons:
 
     def test_step_route_gone(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
-        response = client.post("/branches/3/step", data={"direction": "up"}, headers=HTMX)
+        response = client.post(
+            "/branches/3/step", data={"direction": "up"}, headers=HTMX
+        )
         assert response.status_code == 404
 ```
 
@@ -91,7 +93,7 @@ Delete `TestStep` (web) and both step classes in `test_core.py`.
 - [ ] **Step 1: Write failing tests in `TestNewChildField`**
 
 ```python
-def test_happy_path(self, database):          # GET /branches/2
+def test_happy_path(self, database):  # GET /branches/2
     assert '<button type="button" class="add-child">+ Add child</button>' in body
     assert '<div class="new-child" hidden>' in body
     assert 'hx-post="/branches/2/children"' in body
@@ -99,14 +101,17 @@ def test_happy_path(self, database):          # GET /branches/2
     for needle in ("shiftKey", "stay", "data-autofocus", ".add-child"):
         assert needle in script
 
-def test_open_after_stay(self, database):     # POST children with stay=1
+
+def test_open_after_stay(self, database):  # POST children with stay=1
     assert 'class="add-child" hidden' in body
     assert '<div class="new-child">' in body
 
-def test_no_children(self, database):         # leaf todo branch
+
+def test_no_children(self, database):  # leaf todo branch
     assert "–" not in children_dd and "+ Add child" in body
 
-def test_done_branch(self, database):         # _set(..., status=DONE), leaf
+
+def test_done_branch(self, database):  # _set(..., status=DONE), leaf
     assert "add-child" not in body and "new-child-field" not in body
 ```
 

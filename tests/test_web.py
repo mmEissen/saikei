@@ -266,8 +266,7 @@ class TestBranchPanel:
         assert 'hx-post="/branches/2/title"' in body
         assert 'hx-post="/branches/2/goal"' in body
         assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
-        # The title and goal fields, plus the three priority buttons.
-        assert body.count('hx-target="#save-status"') == 5
+        assert body.count('hx-target="#save-status"') == 2
         assert 'id="save-status"' in body
 
     def test_live_reload_pauses_while_editing(self, database: pathlib.Path) -> None:
@@ -1041,48 +1040,20 @@ class TestMove:
         assert _order(database) == [4, 2, 3, 1]
 
 
-class TestStep:
+class TestNoPriorityButtons:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange
         client = web.create_app(database).test_client()
 
         # Act
-        response = client.post(
-            "/branches/3/step", data={"direction": "up"}, headers=HTMX
-        )
+        body = client.get("/branches/3").get_data(as_text=True)
 
-        # Assert
-        assert response.status_code == 200
-        assert _order(database) == [4, 3, 2, 1]
+        # Assert: dragging in the tree reprioritises
+        assert "/step" not in body
+        assert "move-buttons" not in body
 
-    def test_top_edge_message(self, database: pathlib.Path) -> None:
+    def test_step_route_gone(self, database: pathlib.Path) -> None:
         # Arrange
-        client = web.create_app(database).test_client()
-
-        # Act
-        response = client.post(
-            "/branches/4/step", data={"direction": "up"}, headers=HTMX
-        )
-
-        # Assert
-        assert response.status_code == 200
-        assert "already at the top" in response.get_data(as_text=True)
-
-    def test_invalid_direction_is_422(self, database: pathlib.Path) -> None:
-        # Arrange
-        client = web.create_app(database).test_client()
-
-        # Act
-        response = client.post(
-            "/branches/3/step", data={"direction": "sideways"}, headers=HTMX
-        )
-
-        # Assert
-        assert response.status_code == 422
-
-    def test_pruned_is_404(self, database: pathlib.Path) -> None:
-        # Arrange
-        _set(database, 3, pruned_at=datetime.datetime(2026, 11, 23))
         client = web.create_app(database).test_client()
 
         # Act
@@ -1092,34 +1063,6 @@ class TestStep:
 
         # Assert
         assert response.status_code == 404
-
-
-class TestMoveButtons:
-    def test_happy_path(self, database: pathlib.Path) -> None:
-        # Arrange
-        client = web.create_app(database).test_client()
-
-        # Act
-        body = client.get("/branches/3").get_data(as_text=True)
-
-        # Assert
-        assert 'hx-post="/branches/3/step"' in body
-        for direction in ("up", "down", "tie-up"):
-            assert f'"direction": "{direction}"' in body
-
-    @pytest.mark.parametrize(
-        "branch", [pytest.param(1, id="trunk"), pytest.param(3, id="done")]
-    )
-    def test_absent(self, database: pathlib.Path, branch: int) -> None:
-        # Arrange
-        _set(database, 3, status=models.Status.DONE)
-        client = web.create_app(database).test_client()
-
-        # Act
-        body = client.get(f"/branches/{branch}").get_data(as_text=True)
-
-        # Assert
-        assert "/step" not in body
 
 
 class TestTreeRowData:

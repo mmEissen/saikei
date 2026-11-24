@@ -18,11 +18,6 @@
       <dt>Children</dt>
       <dd><a href="#branch-4" hx-get="/branches/4" hx-target="#panel">C (#4)</a></dd>
     </dl>
-    <div class="move-buttons" role="group" aria-label="Priority">
-      <button type="button" hx-post="/branches/2/step" hx-vals='{"direction": "up"}' hx-target="#save-status">Up</button>
-      <button type="button" hx-post="/branches/2/step" hx-vals='{"direction": "down"}' hx-target="#save-status">Down</button>
-      <button type="button" hx-post="/branches/2/step" hx-vals='{"direction": "tie-up"}' hx-target="#save-status">Tie with row above</button>
-    </div>
     <button type="button" class="prune" hx-post="/branches/2/prune" hx-target="#panel">Prune</button>
     <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
     <section>

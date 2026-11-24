@@ -78,8 +78,6 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9rem; line-height: 1.5;
 }
-.move-buttons { display: flex; gap: 6px; margin: 4px 0 8px; }
-.move-buttons button { font: inherit; font-size: .8rem; padding: 2px 8px; border: 1px solid var(--muted); border-radius: 4px; background: none; color: inherit; cursor: pointer; }
 .save-status { min-height: 1.2em; margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: #d1435b; }
 .new-child-field { display: block; width: calc(100% + 10px); margin-top: 8px; font-size: .9rem; }
