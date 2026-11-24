@@ -35,7 +35,7 @@ Goal: a skill that helps agents understand how to use this tool.
 
 ### Layout
 ```
-src/saikei/plugin/
+src/saikei/claude_plugin/
   .claude-plugin/marketplace.json   # marketplace "saikei", one plugin "bonsai", source "./"
   .claude-plugin/plugin.json        # name "bonsai", version = package version
   hooks/hooks.json                  # SessionStart → `bonsai hook session-start`
