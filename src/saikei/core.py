@@ -210,7 +210,12 @@ class MoveResult:
 
 
 def move_branch(
-    engine: sqlalchemy.Engine, branch_id: int, placement: Placement, target_id: int
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    placement: Placement,
+    target_id: int,
+    *,
+    with_descendants: bool = False,
 ) -> MoveResult:
     """Move a branch relative to ``target_id``'s row.
 
@@ -218,8 +223,9 @@ def move_branch(
     Two clamps keep the tree valid: the branch goes no lower than directly above its parent's
     row and no higher than directly below the lowest done row. Descendants that end up at or
     below the branch are lifted into new rows directly above it, keeping their order and ties;
-    every other branch keeps its row. Visible branches are renumbered (rank = row index),
-    others keep their rank.
+    every other branch keeps its row. With ``with_descendants``, all its open descendants
+    move into rows directly above it instead (see ``_place``). Visible branches are
+    renumbered (rank = row index), others keep their rank.
 
     Raises
     ------
@@ -271,17 +277,31 @@ def move_branch(
         if target_row >= parent_row if tie else position > parent_row:
             tie, position = False, parent_row
             message = f"placed directly above parent #{branch.parent_id}"
-        _place(rows, branch, target_row if tie else position, tie=tie)
+        _place(
+            rows,
+            branch,
+            target_row if tie else position,
+            tie=tie,
+            with_descendants=with_descendants,
+        )
         session.commit()
         return MoveResult(message)
 
 
 def _place(
-    rows: list[list[models.Branch]], branch: models.Branch, row: int, *, tie: bool
+    rows: list[list[models.Branch]],
+    branch: models.Branch,
+    row: int,
+    *,
+    tie: bool,
+    with_descendants: bool = False,
 ) -> None:
     """Put ``branch`` into ``rows[row]`` (``tie``) or a new row before index ``row``, then
     lift its descendants at or below it into new rows directly above it (keeping their order
     and ties) and renumber every row (rank = row index). ``rows`` must not hold ``branch``.
+
+    With ``with_descendants``, every open descendant is lifted, wherever it is, so the branch
+    and its sub-branches form one block; rows left empty are dropped. Done branches never move.
     """
     if tie:
         rows[row].append(branch)
@@ -290,12 +310,20 @@ def _place(
 
     descendants = _descendant_ids(branch.id, rows)
     lifted: list[list[models.Branch]] = []
-    for current in rows[row:]:
-        moving = [b for b in current if b.id in descendants]
+    for current in rows[0 if with_descendants else row :]:
+        moving = [
+            b
+            for b in current
+            if b.id in descendants and b.status is not models.Status.DONE
+        ]
         if moving:
             lifted.append(moving)
-            current[:] = [b for b in current if b.id not in descendants]
-    placed = rows[:row] + lifted + [current for current in rows[row:] if current]
+            current[:] = [b for b in current if b not in moving]
+    placed = (
+        [current for current in rows[:row] if current]
+        + lifted
+        + [current for current in rows[row:] if current]
+    )
 
     for index, current in enumerate(placed):
         for b in current:
@@ -596,11 +624,12 @@ def reparent_branch(
     parent_id: int,
     *,
     confirmed: str | None = None,
+    with_descendants: bool = False,
 ) -> Reparent:
     """Make ``parent_id`` the parent of ``branch_id``.
 
     The branch gets a new row directly above its new parent's row, its descendants lifted
-    above it (see ``_place``). When the branch is doing, its old ancestors off the new path
+    above it (all open ones with ``with_descendants``; see ``_place``). When the branch is doing, its old ancestors off the new path
     to the trunk become to-do and its to-do new ancestors become doing; that needs
     ``confirmed`` to be the reparent's ``token``. The current parent changes nothing. Only
     visible branches (see ``tree_nodes``) take part; done branches are never reparented.
@@ -667,7 +696,7 @@ def reparent_branch(
             row for row in ([b for b in r if b is not branch] for r in rows) if row
         ]
         parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, branch, parent_row, tie=False)
+        _place(others, branch, parent_row, tie=False, with_descendants=with_descendants)
         session.commit()
         return reparent
 

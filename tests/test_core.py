@@ -936,6 +936,87 @@ def _set_statuses(
         _update(engine, title, status=status)
 
 
+class TestMoveBranchWithDescendants:
+    def _move_a_below_b(self, engine: sqlalchemy.Engine, ids: dict[str, int]) -> None:
+        core.move_branch(
+            engine, ids["A"], core.Placement.BELOW, ids["B"], with_descendants=True
+        )
+
+    def test_moves_block(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+
+        self._move_a_below_b(project_engine, ids)
+
+        assert _rows(project_engine) == [["B"], ["C"], ["A"], ["Root"]]
+
+    def test_without_flag_children_stay(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+
+        core.move_branch(project_engine, ids["A"], core.Placement.BELOW, ids["B"])
+
+        assert _rows(project_engine) == [["C"], ["B"], ["A"], ["Root"]]
+
+    def test_leaves_unrelated_tie(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C", "X"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root", "C": "A"},
+        )
+
+        self._move_a_below_b(project_engine, ids)
+
+        assert _rows(project_engine) == [["X"], ["B"], ["C"], ["A"], ["Root"]]
+
+    def test_keeps_order_and_ties(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["E"], ["D", "F"], ["X"], ["C"], ["A"], ["B"], ["Root"]],
+            {
+                "A": "Root",
+                "B": "Root",
+                "X": "Root",
+                "C": "A",
+                "D": "C",
+                "F": "C",
+                "E": "D",
+            },
+        )
+
+        self._move_a_below_b(project_engine, ids)
+
+        assert _rows(project_engine) == [
+            ["X"],
+            ["B"],
+            ["E"],
+            ["D", "F"],
+            ["C"],
+            ["A"],
+            ["Root"],
+        ]
+
+    def test_leaves_done_descendant(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["D"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A", "D": "A"},
+        )
+        _update(project_engine, "C", status=models.Status.DONE)
+
+        self._move_a_below_b(project_engine, ids)
+
+        assert _rows(project_engine) == [["C"], ["B"], ["D"], ["A"], ["Root"]]
+
+
 class TestStatusChange:
     def test_token_is_stable(self) -> None:
         change = core.StatusChange(3, DOING, True, (1, 2), (7,))
@@ -1333,6 +1414,19 @@ class TestReparentBranch:
         assert _parent(project_engine, "C") == "B"
         assert _rows(project_engine) == [["A"], ["C"], ["B"], ["Root"]]
         assert result == core.Reparent(ids["C"], ids["B"], (), ())
+
+    def test_with_descendants_moves_block(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["X"], ["A"], ["C"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root", "C": "B", "D": "A"},
+        )
+
+        core.reparent_branch(project_engine, ids["A"], ids["C"], with_descendants=True)
+
+        assert _rows(project_engine) == [["X"], ["D"], ["A"], ["C"], ["B"], ["Root"]]
 
     def test_lifts_descendants_above_branch(
         self, project_engine: sqlalchemy.Engine
