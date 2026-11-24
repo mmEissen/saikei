@@ -578,7 +578,10 @@
     compostDrag.ghost.style.left = `${event.clientX + 8}px`;
     compostDrag.ghost.style.top = `${event.clientY + 8}px`;
     const targets = treeBranches().filter((branch) => branch.getAttribute("data-status") !== "done");
-    const target = targetAt(targets, event.clientX, event.clientY);
+    // Only a branch the pointer really is over: at narrow widths the panel covers the tree.
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const over = hit && hit.closest(".branch-tree .branch");
+    const target = over && targets.includes(over) ? over : null;
     if (target !== compostDrag.target) {
       if (compostDrag.target) compostDrag.target.classList.remove("reparent-target");
       compostDrag.target = target;

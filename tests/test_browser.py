@@ -501,3 +501,22 @@ def test_move_status_clears(
 
     expect(page.locator("#move-status")).not_to_be_empty()
     expect(page.locator("#move-status")).to_be_empty(timeout=6000)
+
+
+def test_compost_drag_inside_overlay_panel_cancels(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    # At narrow widths the panel covers the tree: branches hidden under it are no targets.
+    _prune(database, 2)
+    page.set_viewport_size({"width": 380, "height": 700})
+    page.goto(f"{live_url}/#compost")
+    expect(page.locator("#panel .compost-panel")).to_be_visible()
+    hidden = _box(page, 'a.branch[data-branch-id="3"]')
+    panel = _box(page, "#panel")
+    assert panel["x"] <= hidden["x"] + 4 <= panel["x"] + panel["width"]
+
+    _drag_from_compost(page, 2, hidden["x"] + 4, hidden["y"] + hidden["height"] / 2)
+
+    page.wait_for_timeout(300)
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
+    assert _parent_of(database, 2) == 1

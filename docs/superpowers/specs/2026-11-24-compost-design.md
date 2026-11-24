@@ -39,7 +39,7 @@ The compost only ever holds to-do branches. So done branches never leave the tre
 - `#move-status` clears itself 4 s after a message, like `#history-status`.
 
 ### Migration 0005
-- Every branch in a pruned subtree (the pruned branch and everything below it) becomes to-do. Only when that changes rows, every row of `change` is deleted (AGENTS.md rule).
+- Every branch in a pruned subtree (the pruned branch and everything below it) becomes to-do. Only when that changes rows, every row of `change` is deleted (AGENTS.md rule). Otherwise only undone entries are deleted: a redo could replay an old prune of done branches.
 - Trade-off: a done branch pruned under 0.2 loses its done status; it was pruned, so judged no longer relevant.
 
 ## Builder calls

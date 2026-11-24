@@ -34,6 +34,10 @@ def upgrade() -> None:
     if connection.exec_driver_sql("SELECT changes()").scalar():
         # The undo history holds the old statuses; replaying it would fail.
         connection.exec_driver_sql("DELETE FROM change")
+    else:
+        # Undo only goes back to states that existed, but a redo could replay an old prune
+        # of a subtree with done or doing branches into the compost.
+        connection.exec_driver_sql("DELETE FROM change WHERE undone")
 
 
 def downgrade() -> None:

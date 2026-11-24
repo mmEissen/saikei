@@ -380,3 +380,25 @@ class TestCompostMigration:
         statuses, changes = self._state(engine)
         assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
         assert changes == 1
+
+    def test_drops_redo_entries(self, tmp_path: pathlib.Path) -> None:
+        # An undone 0.2 prune of a subtree with a done branch must not be redoable: it
+        # would put a done branch into the compost.
+        engine = self._at_0004(tmp_path / "bonsai.db")
+        self._seed(engine, "todo")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE branch SET pruned_at=NULL, status='todo'"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('prune #2', 'user', '2026-01-02', 1, '[]')"
+            )
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        with engine.connect() as connection:
+            labels = (
+                connection.exec_driver_sql("SELECT label FROM change").scalars().all()
+            )
+        assert labels == ["x"]
