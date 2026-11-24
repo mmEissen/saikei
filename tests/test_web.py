@@ -884,15 +884,17 @@ class TestBranchLabels:
         assert 'class="ref branch root done"' in tree
 
 
-class TestPrunePill:
+class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/branches/2").get_data(as_text=True)
 
-        status_row = body.split('class="status-buttons"', 1)[1].split("</div>", 1)[0]
-        assert 'class="prune"' in status_row
-        assert "✂ prune" in status_row
+        footer = body.split('class="panel-footer"', 1)[1]
+        assert 'id="save-status"' in footer
+        assert 'class="prune"' in footer
+        assert "✂ prune" in footer
+        assert footer.index('id="save-status"') < footer.index('class="prune"')
 
 
 class TestCatchUpKeepsTyping:
@@ -1208,16 +1210,34 @@ class TestSetStatus:
         assert _status(database, 4) is models.Status.TODO
 
 
-class TestStatusButtons:
+class TestStatusMenu:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/branches/3").get_data(as_text=True)
 
-        assert body.count('hx-post="/branches/3/status"') == 3
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert 'popovertarget="status-menu"' in header
+        assert '<span class="square n-todo"></span>' in header
+        assert 'aria-label="Status: todo"' in header
+        menu = body.split('id="status-menu"', 1)[1].split("</div>", 1)[0]
+        assert menu.count('hx-post="/branches/3/status"') == 3
+        assert menu.count('role="menuitemradio"') == 3
+        assert menu.count('aria-checked="true"') == 1
         for status in ("todo", "doing", "done"):
-            assert f'"status": "{status}"' in body
-        assert body.count('aria-pressed="true"') == 1
+            assert f'"status": "{status}"' in menu
+        assert "status-buttons" not in body
+        assert "aria-pressed" not in body
+
+    def test_done(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/4").get_data(as_text=True)
+
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert '<span class="square n-done"></span>' in header
+        assert 'aria-label="Status: done"' in header
 
 
 class TestPrune:
