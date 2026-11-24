@@ -896,6 +896,22 @@ class TestStatusMenuScript:
         assert '[aria-checked="true"]' in script
         assert "ArrowDown" in script and "ArrowUp" in script
 
+    def test_placed_before_showing(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # placed in beforetoggle, so the first frame is not drawn at the top-left
+        assert '"beforetoggle"' in script
+
+    def test_pressing_keeps_focus(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Safari/Firefox: mousedown must not blur into a catch-up reload that eats the click
+        assert ".branch-panel .status-trigger, #status-menu button" in script
+
 
 class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:

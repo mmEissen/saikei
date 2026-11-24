@@ -162,13 +162,21 @@
 
   // Status menu: opens under the header's square with the current status focused;
   // arrow keys move between the items. Esc and outside clicks close it natively.
-  document.addEventListener("toggle", (event) => {
+  // Placed before it shows (beforetoggle), focused once shown (toggle).
+  function openingStatusMenu(event) {
     const menu = event.target;
-    if (!menu.matches || !menu.matches("#status-menu") || event.newState !== "open") return;
+    return menu.matches && menu.matches("#status-menu") && event.newState === "open" ? menu : null;
+  }
+  document.addEventListener("beforetoggle", (event) => {
+    const menu = openingStatusMenu(event);
+    if (!menu) return;
     const rect = panel.querySelector(".status-trigger").getBoundingClientRect();
     menu.style.top = `${rect.bottom + 4}px`;
     menu.style.left = `${rect.left}px`;
-    menu.querySelector('[aria-checked="true"]').focus();
+  }, true);
+  document.addEventListener("toggle", (event) => {
+    const menu = openingStatusMenu(event);
+    if (menu) menu.querySelector('[aria-checked="true"]').focus();
   }, true);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -184,8 +192,10 @@
   // again. A typed title keeps it open, so the text is not lost.
   // Pressing the button must not move focus: Safari and Firefox would move it to the body,
   // and the catch-up reload on leaving the panel would replace the just-opened field.
+  // The same holds for the status square and menu items: the reload would eat the click.
   document.addEventListener("mousedown", (event) => {
-    if (event.target.closest && event.target.closest(".branch-panel .add-child")) event.preventDefault();
+    const pressed = ".branch-panel .add-child, .branch-panel .status-trigger, #status-menu button";
+    if (event.target.closest && event.target.closest(pressed)) event.preventDefault();
   });
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest(".branch-panel .add-child");
