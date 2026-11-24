@@ -9,7 +9,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import cli, core, models, plugin, web
+from saikei import cli, core, models, plugin, upgrade, web
 
 
 class TestVersion:
@@ -815,3 +815,34 @@ class TestPluginInstall:
         # Assert
         assert result.exit_code == 1
         assert "claude failed" in result.output
+
+
+class TestUpgrade:
+    def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Arrange
+        monkeypatch.setattr(upgrade, "upgrade", lambda: None)
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["upgrade"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.stdout == (
+            "Upgraded saikei. Restart Claude Code to load the new plugin.\n"
+        )
+
+    def test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Arrange
+        def fail() -> None:
+            raise upgrade.UpgradeError("uv failed")
+
+        monkeypatch.setattr(upgrade, "upgrade", fail)
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["upgrade"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "uv failed" in result.output
