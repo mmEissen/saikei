@@ -10,3 +10,6 @@
 <a class="ref branch{{ ' root' if branch.is_root }}{{ ' done' if branch.status.value == 'done' }}" href="#branch-{{ branch.id }}" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
 {%- endfor %}
 </div>
+{%- if count_oob %}
+<span id="compost-count" hx-swap-oob="true">{{ compost_count }}</span>
+{%- endif %}

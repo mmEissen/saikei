@@ -150,3 +150,17 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
 }
+
+/* Compost: pruned branches in the side panel, dragged back onto the tree. */
+.legend .compost-button {
+  font: inherit; color: inherit; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: none; cursor: pointer;
+}
+.legend .compost-button:hover, .legend .compost-button:focus-visible { color: var(--fg); background: var(--line); }
+.compost-panel header { justify-content: space-between; }
+.compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
+.compost-panel ul { list-style: none; margin: 0; padding: 0; }
+.compost-panel ul ul { padding-left: 16px; }
+.compost-panel li { margin: 2px 0; }
+.compost-branch { touch-action: none; user-select: none; -webkit-user-select: none; }
+.compost-ghost { position: fixed; z-index: 20; pointer-events: none; opacity: .8; background: var(--panel); }

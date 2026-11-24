@@ -30,6 +30,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             "tree": layout.layout_tree(nodes),
             "root_title": root_title,
             "version": core.version(),
+            "compost_count": len(core.compost(engine)),
         }
 
     @app.get("/")
@@ -38,7 +39,31 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     @app.get("/tree")
     def tree() -> str:
-        return flask.render_template("tree.html", **render_context())
+        # The legend's compost count sits outside the tree: it rides along out of band.
+        return flask.render_template("tree.html", **render_context(), count_oob=True)
+
+    @app.get("/compost")
+    def compost() -> str:
+        return flask.render_template("compost.html", entries=core.compost(engine))
+
+    @app.post("/compost/<int:branch_id>/restore")
+    def restore(branch_id: int) -> tuple[str, int]:
+        try:
+            parent_id = int(flask.request.form.get("parent", ""))
+        except ValueError:
+            return flask.render_template(
+                "save_status.html", error="invalid parent"
+            ), 422
+        try:
+            core.restore_branch(engine, branch_id, parent_id)
+        except (
+            core.BranchNotFoundError,
+            core.NotInCompostError,
+            core.BranchPrunedError,
+            core.BranchDoneError,
+        ) as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        return flask.render_template("save_status.html", message="Restored"), 200
 
     @app.get("/branches/<int:branch_id>")
     def branch(branch_id: int) -> str:

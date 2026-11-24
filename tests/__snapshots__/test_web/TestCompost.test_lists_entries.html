@@ -1,0 +1,13 @@
+<div class="branch-panel compost-panel" data-panel="compost" hx-get="/compost" hx-trigger="sse:tree-changed" hx-target="#panel">
+  <header>
+    <h2>Compost</h2>
+    <button type="button" class="close" data-close-panel aria-label="Close compost">×</button>
+  </header>
+  <p class="compost-hint">Drag a branch onto the tree to restore it.</p>
+  <ul>
+  <li><a class="ref compost-branch" data-branch-id="3" href="#compost" draggable="false"><span class="square n-todo"></span>B <span class="id">#3</span></a></li>
+  <li><a class="ref compost-branch" data-branch-id="2" href="#compost" draggable="false"><span class="square n-todo"></span>A <span class="id">#2</span></a><ul>
+  <li><a class="ref compost-branch" data-branch-id="4" href="#compost" draggable="false"><span class="square n-todo"></span>C <span class="id">#4</span></a></li>
+</ul></li>
+</ul>
+</div>

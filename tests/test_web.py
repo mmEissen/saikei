@@ -1621,3 +1621,110 @@ class TestUndoRedo:
         client = web.create_app(database).test_client()
 
         assert 'id="history-status"' in client.get("/").text
+
+
+def _prune_branch(database: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(engine, branch_id)
+        core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+    finally:
+        engine.dispose()
+
+
+class TestCompost:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_empty(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.get("/compost")
+
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert 'data-panel="compost"' in body
+        assert "Nothing pruned" in body
+
+    def test_lists_entries(
+        self, database: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
+    ) -> None:
+        _prune_branch(database, 2)
+        _prune_branch(database, 3)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/compost").get_data(as_text=True)
+
+        ids = re.findall(
+            r'class="ref compost-branch[^"]*" data-branch-id="(\d+)"', body
+        )
+        assert ids == ["3", "2", "4"]
+        assert body == html_snapshot
+
+    def test_legend_count(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 3)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/").get_data(as_text=True)
+        tree = client.get("/tree").get_data(as_text=True)
+
+        assert re.search(
+            r'id="compost-button"[^>]*>Compost \(<span id="compost-count">1<', page
+        )
+        assert '<span id="compost-count" hx-swap-oob="true">1</span>' in tree
+        assert "hx-swap-oob" not in page
+
+    def test_restore(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/4/restore", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 200
+        assert "Restored" in response.get_data(as_text=True)
+        assert _parent_id(database, 4) == 3
+        assert client.get("/branches/4").status_code == 200
+
+    @pytest.mark.parametrize(
+        ("branch_id", "data", "message"),
+        [
+            pytest.param(
+                3, {"parent": "1"}, "branch 3 is not in the compost", id="in-tree"
+            ),
+            pytest.param(2, {"parent": "4"}, "branch 4 is pruned", id="hidden-parent"),
+            pytest.param(2, {"parent": "x"}, "invalid parent", id="bad-parent"),
+            pytest.param(2, {}, "invalid parent", id="no-parent"),
+        ],
+    )
+    def test_restore_refusals(
+        self,
+        database: pathlib.Path,
+        branch_id: int,
+        data: dict[str, str],
+        message: str,
+    ) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post(f"/compost/{branch_id}/restore", data=data, headers=HTMX)
+
+        assert response.status_code == 422
+        assert message in response.get_data(as_text=True)
+
+    def test_restore_done_parent(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/2/restore", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 422
+        assert "branch 3 is done" in response.get_data(as_text=True)
+
+    def test_restore_needs_htmx(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/2/restore", data={"parent": "3"})
+
+        assert response.status_code == 403
