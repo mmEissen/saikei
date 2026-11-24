@@ -16,10 +16,16 @@
       <dt>Parent</dt>
       <dd><a href="#branch-1" hx-get="/branches/1" hx-target="#panel">Root (#1)</a></dd>
       <dt>Children</dt>
-      <dd><a href="#branch-4" hx-get="/branches/4" hx-target="#panel">C (#4)</a></dd>
+      <dd class="children">
+        <div><a href="#branch-4" hx-get="/branches/4" hx-target="#panel">C (#4)</a></div>
+        <button type="button" class="add-child">+ Add child</button>
+        <div class="new-child" hidden>
+          <input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
+          <p class="key-hints" id="new-child-hints"><kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another</p>
+        </div>
+      </dd>
     </dl>
     <button type="button" class="prune" hx-post="/branches/2/prune" hx-target="#panel">Prune</button>
-    <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
     <section>
       <h3>Goal</h3>
       <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">Make *A* happen</textarea>

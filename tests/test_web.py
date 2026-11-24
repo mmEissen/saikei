@@ -868,6 +868,10 @@ class TestCreateChild:
         )
 
 
+def _children_entry(body: str) -> str:
+    return body.split("<dt>Children</dt>", 1)[1].split("</dd>", 1)[0]
+
+
 class TestNewChildField:
     def test_happy_path(self, database: pathlib.Path) -> None:
         # Arrange
@@ -877,12 +881,58 @@ class TestNewChildField:
         body = client.get("/branches/2").get_data(as_text=True)
         script = client.get("/static/page.js").get_data(as_text=True)
 
-        # Assert
-        assert 'class="new-child-field"' in body
-        assert 'hx-post="/branches/2/children"' in body
+        # Assert: the children list ends in a button that opens the hidden field
+        children = _children_entry(body)
+        assert (
+            '<button type="button" class="add-child">+ Add child</button>' in children
+        )
+        assert '<div class="new-child" hidden>' in children
+        assert 'hx-post="/branches/2/children"' in children
+        assert (
+            "<kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another" in children
+        )
         assert "<form" not in body
-        for needle in ("shiftKey", "stay", "data-autofocus"):
+        for needle in ("shiftKey", "stay", "data-autofocus", ".add-child"):
             assert needle in script
+
+    def test_open_after_stay(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.post(
+            "/branches/2/children", data={"title": "New", "stay": "1"}, headers=HTMX
+        ).get_data(as_text=True)
+
+        # Assert
+        children = _children_entry(body)
+        assert 'class="add-child" hidden' in children
+        assert '<div class="new-child">' in children
+
+    def test_no_children(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        # Assert
+        children = _children_entry(body)
+        assert "–" not in children
+        assert "+ Add child" in children
+
+    def test_done_branch(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        # Assert
+        assert "add-child" not in body
+        assert "new-child-field" not in body
+        assert "–" in _children_entry(body)
 
 
 class TestCatchUpKeepsTyping:
