@@ -1385,3 +1385,51 @@ class TestHoverHighlight:
         dragging = css.split(".branch-tree .branch.dragging {", 1)[1].split("}", 1)[0]
         assert "z-index: 2" in dragging
         assert ".selected .square" not in css
+
+
+ROOT_BLOCK = re.compile(r":root\s*\{([^}]*)\}")
+
+
+def _palettes(css: str) -> list[dict[str, str]]:
+    """The light and the dark `:root` variables, as {name: #hex}."""
+    return [
+        dict(re.findall(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6})", block))
+        for block in ROOT_BLOCK.findall(css)
+    ]
+
+
+def _contrast(a: str, b: str) -> float:
+    def luminance(hex_color: str) -> float:
+        channels = [int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (
+            c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+            for c in channels
+        )
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+class TestColorScheme:
+    def test_colors_only_in_root(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # every color is a variable, so the palette lives in one place
+        assert re.findall(r"#[0-9a-fA-F]{3,8}\b", ROOT_BLOCK.sub("", css)) == []
+
+    def test_text_contrast(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # small text meets WCAG AA (4.5:1) on page and panel, light and dark
+        palettes = _palettes(css)
+        assert len(palettes) == 2
+        for palette in palettes:
+            for text in ("fg", "muted", "danger"):
+                for background in ("bg", "panel"):
+                    ratio = _contrast(palette[text], palette[background])
+                    assert ratio >= 4.5, (text, background, round(ratio, 2))
