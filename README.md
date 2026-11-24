@@ -22,8 +22,10 @@ Start work with `/bonsai:next-task`.
 ## Development
 
 ```sh
-poetry install
-poetry run pytest
+uv sync
+uv run pytest
 ```
+
+Run `direnv allow` once, so `bonsai` inside this repo is the working-tree version.
 
 See [AGENTS.md](AGENTS.md) for all commands and rules.

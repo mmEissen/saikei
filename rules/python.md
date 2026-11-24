@@ -2,7 +2,7 @@
 
 ## Tooling
 - latest stable Python version
-- poetry for venv and package management
+- uv for Python, venv and package management
 - ruff for autoformatting
 - pytest for testing
 - pyright for static type checks, with `typeCheckingMode = "strict"`
