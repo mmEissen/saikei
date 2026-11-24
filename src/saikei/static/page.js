@@ -292,7 +292,9 @@
   // between rows (new row); spots below the parent's row or in the done rows are not offered,
   // so the nearest allowed spot is used. Dropping onto another branch (its square or label)
   // reparents under it instead; the branch itself, its descendants, done branches and its
-  // current parent are not offered. Live tree refreshes wait until the drag ends.
+  // current parent are not offered. Holding shift drags the open sub-branches along: they
+  // slide with it, and the drop moves them into rows directly above it (shift at release
+  // decides). Live tree refreshes wait until the drag ends.
   const DRAG_THRESHOLD = 4;
   let drag = null;
   let treeRefreshHeld = false;
@@ -347,17 +349,21 @@
     return spots;
   }
 
-  function reparentTargets(g) {
-    const branches = treeBranches();
-    // The branch and its descendants: add children of the set until nothing is added.
+  // The branch and its descendants: add children of the set until nothing is added.
+  function subtreeIds(g) {
     const subtree = new Set([g.getAttribute("data-branch-id")]);
     for (let size = 0; size !== subtree.size;) {
       size = subtree.size;
-      for (const branch of branches) {
+      for (const branch of treeBranches()) {
         if (subtree.has(branch.getAttribute("data-parent-id"))) subtree.add(branch.getAttribute("data-branch-id"));
       }
     }
-    return branches.filter(
+    return subtree;
+  }
+
+  function reparentTargets(g) {
+    const subtree = subtreeIds(g);
+    return treeBranches().filter(
       (branch) => !subtree.has(branch.getAttribute("data-branch-id"))
         && branch.getAttribute("data-branch-id") !== g.getAttribute("data-parent-id")
         && branch.getAttribute("data-status") !== "done"
@@ -391,11 +397,19 @@
     indicator.style.height = `${height}px`;
   }
 
+  // Move the dragged branch by the pointer's offset, its open sub-branches too while shift is held.
+  function slide() {
+    const transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+    drag.g.style.transform = transform;
+    for (const child of drag.children) child.style.transform = drag.shift ? transform : "";
+  }
+
   function endDrag() {
     if (!drag) return;
     const { g, tree } = drag;
     if (drag.target) drag.target.classList.remove("reparent-target");
     g.style.transform = "";
+    if (drag.children) drag.children.forEach((child) => { child.style.transform = ""; });
     g.classList.remove("dragging");
     const indicator = tree.querySelector(".drop-indicator");
     if (indicator) indicator.remove();
@@ -423,12 +437,20 @@
       drag.started = true;
       drag.spots = dropSpots(drag.g);
       drag.targets = reparentTargets(drag.g);
+      const subtree = subtreeIds(drag.g);
+      drag.children = treeBranches().filter(
+        (branch) => branch !== drag.g && subtree.has(branch.getAttribute("data-branch-id"))
+          && branch.getAttribute("data-status") !== "done"
+      );
       drag.originY = treeY(drag.tree, drag.startY);
       drag.g.setPointerCapture(event.pointerId);
       drag.g.classList.add("dragging");
     }
     const y = treeY(drag.tree, event.clientY);
-    drag.g.style.transform = `translate(${event.clientX - drag.startX}px, ${y - drag.originY}px)`;
+    drag.dx = event.clientX - drag.startX;
+    drag.dy = y - drag.originY;
+    drag.shift = event.shiftKey;
+    slide();
     setReparentTarget(targetAt(drag.targets, event.clientX, event.clientY));
     const indicator = drag.tree.querySelector(".drop-indicator");
     if (drag.target) {
@@ -448,19 +470,21 @@
       // A touch drag ends without a click; the flag must not eat the next tap.
       setTimeout(() => { suppressClick = false; }, 0);
       const { g, spot, target } = drag;
+      const withChildren = event.shiftKey ? { with_children: "1" } : {};
       // Releasing outside the tree cancels.
       const box = scroller.getBoundingClientRect();
       const inside = event.clientX >= box.left && event.clientX <= box.right
         && event.clientY >= box.top && event.clientY <= box.bottom;
       if (inside && target) {
         htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/parent`, {
-          values: { parent: target.getAttribute("data-branch-id") },
+          values: { parent: target.getAttribute("data-branch-id"), ...withChildren },
           target: "#move-status",
           swap: "innerHTML",
         });
-      } else if (inside && spot && !spot.unchanged) {
+      } else if (inside && spot && (event.shiftKey || !spot.unchanged)) {
+        // With shift an unchanged spot can still gather the sub-branches into a block.
         htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/move`, {
-          values: { placement: spot.placement, target: spot.target },
+          values: { placement: spot.placement, target: spot.target, ...withChildren },
           target: "#move-status",
           swap: "innerHTML",
         });
@@ -476,6 +500,14 @@
     event.stopImmediatePropagation();
     event.preventDefault();
   }, true);
+  // Pressing or releasing shift mid-drag shows the change without moving the pointer.
+  for (const type of ["keydown", "keyup"]) {
+    document.addEventListener(type, (event) => {
+      if (event.key !== "Shift" || !drag || !drag.started) return;
+      drag.shift = event.shiftKey;
+      slide();
+    });
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && drag && drag.started) {
       event.stopImmediatePropagation();

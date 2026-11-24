@@ -171,13 +171,22 @@ def _box(
 
 
 def _drag_to(
-    page: playwright.sync_api.Page, branch_id: int, x: float, y: float
+    page: playwright.sync_api.Page,
+    branch_id: int,
+    x: float,
+    y: float,
+    *,
+    shift: bool = False,
 ) -> None:
     box = _box(page, f'a.branch[data-branch-id="{branch_id}"]')
     page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    if shift:
+        page.keyboard.down("Shift")
     page.mouse.down()
     page.mouse.move(x, y, steps=10)
     page.mouse.up()
+    if shift:
+        page.keyboard.up("Shift")
 
 
 def _drag_onto(page: playwright.sync_api.Page, branch_id: int, target_id: int) -> None:
@@ -265,3 +274,96 @@ def test_doing_reparent_confirm_and_cancel(
         "data-parent-id", "3"
     )
     assert _parent_of(database, 4) == 3
+
+
+def _below_b(page: playwright.sync_api.Page) -> tuple[float, float]:
+    """A point in the gap between B (3) and Root (1), left of the branches."""
+    b_box = _box(page, 'a.branch[data-branch-id="3"]')
+    root_box = _box(page, 'a.branch[data-branch-id="1"]')
+    tree_box = _box(page, ".branch-tree")
+    middle = b_box["y"] + b_box["height"] / 2 + root_box["y"] + root_box["height"] / 2
+    return tree_box["x"] + 2, middle / 2
+
+
+def _row(page: playwright.sync_api.Page, branch_id: int) -> int:
+    return int(
+        page.locator(f'a.branch[data-branch-id="{branch_id}"]').get_attribute(
+            "data-row"
+        )
+        or ""
+    )
+
+
+def test_shift_drag_moves_subtree(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+
+    _drag_to(page, 2, *_below_b(page), shift=True)
+
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_attribute(
+        "data-row", "2"
+    )
+    assert (_row(page, 3), _row(page, 4), _row(page, 2)) == (0, 1, 2)
+
+
+def test_drag_without_shift_leaves_children(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+
+    _drag_to(page, 2, *_below_b(page))
+
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_attribute(
+        "data-row", "2"
+    )
+    assert (_row(page, 4), _row(page, 3)) == (0, 1)
+
+
+def test_shift_released_before_drop(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    bodies: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            bodies.append(request.post_data or "")
+            if request.url.endswith("/move")
+            else None
+        ),
+    )
+    x, y = _below_b(page)
+    box = _box(page, 'a.branch[data-branch-id="2"]')
+    page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    page.keyboard.down("Shift")
+    page.mouse.down()
+    page.mouse.move(x, y, steps=10)
+    page.keyboard.up("Shift")
+    page.mouse.move(x, y + 1)
+    page.mouse.up()
+
+    expect(page.locator("#move-status")).to_have_text(re.compile("Moved"))
+    assert len(bodies) == 1
+    assert "with_children" not in bodies[0]
+
+
+def test_shift_drag_slides_children(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    child = page.locator('a.branch[data-branch-id="4"]')
+    x, y = _below_b(page)
+    box = _box(page, 'a.branch[data-branch-id="2"]')
+    page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, y, steps=10)
+
+    assert child.evaluate("e => e.style.transform") == ""
+    page.keyboard.down("Shift")
+    assert child.evaluate("e => e.style.transform") != ""
+    page.keyboard.up("Shift")
+    assert child.evaluate("e => e.style.transform") == ""
+
+    page.keyboard.press("Escape")
+    page.mouse.up()
