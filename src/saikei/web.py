@@ -29,8 +29,6 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             "tree": layout.layout_tree(nodes),
             "root_title": root_title,
             "version": core.version(),
-            "root_size": layout.ROOT_NODE,
-            "node_size": layout.NODE,
         }
 
     @app.get("/")
@@ -38,9 +36,8 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         return flask.render_template("index.html", **render_context())
 
     @app.get("/tree")
-    def tree() -> flask.Response:
-        svg = flask.render_template("tree.svg", **render_context())
-        return flask.Response(svg, mimetype="image/svg+xml")
+    def tree() -> str:
+        return flask.render_template("tree.html", **render_context())
 
     @app.get("/branches/<int:branch_id>")
     def branch(branch_id: int) -> str:

@@ -1,5 +1,6 @@
 // Page behaviour around the htmx swaps:
 // - keep the tree view anchored to the bottom (where the root and current work are);
+// - the tree: HTML branch links over an SVG layer with the edges;
 // - the details panel: open from the URL hash (#branch-<id>), outline the open branch in the
 //   tree, close with Escape or the × button, and close when its branch disappears;
 // - "+ Add child" opens the new sub-branch field.
@@ -16,9 +17,9 @@
 
   function markSelected() {
     const id = openBranchId();
-    document.querySelectorAll(".branch-tree g.branch.selected").forEach((g) => g.classList.remove("selected"));
+    document.querySelectorAll(".branch-tree .branch.selected").forEach((g) => g.classList.remove("selected"));
     if (id) {
-      const g = document.querySelector(`.branch-tree g.branch[data-branch-id="${id}"]`);
+      const g = document.querySelector(`.branch-tree .branch[data-branch-id="${id}"]`);
       if (g) g.classList.add("selected");
     }
   }
@@ -150,7 +151,7 @@
       }
     }
     // Branches in the tree are focusable; Enter or Space opens them like a click.
-    const branch = event.target.closest && event.target.closest(".branch-tree g.branch");
+    const branch = event.target.closest && event.target.closest(".branch-tree .branch");
     if (branch && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       branch.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -226,28 +227,26 @@
   let suppressClick = false;
 
   function treeBranches() {
-    return Array.from(document.querySelectorAll(".branch-tree g.branch"));
+    return Array.from(document.querySelectorAll(".branch-tree .branch"));
   }
 
-  function svgY(svg, clientY) {
-    const point = svg.createSVGPoint();
-    point.y = clientY;
-    return point.matrixTransform(svg.getScreenCTM().inverse()).y;
+  function treeY(tree, clientY) {
+    return clientY - tree.getBoundingClientRect().top;
   }
 
   function dropSpots(g) {
     const id = g.getAttribute("data-branch-id");
     const ownRow = Number(g.getAttribute("data-row"));
     const parent = document.querySelector(
-      `.branch-tree g.branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
+      `.branch-tree .branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
     );
     const parentRow = Number(parent.getAttribute("data-row"));
     const rows = [];
     let lowestDone = -1;
     for (const branch of treeBranches()) {
       const row = Number(branch.getAttribute("data-row"));
-      const rect = branch.querySelector("rect");
-      const centre = Number(rect.getAttribute("y")) + Number(rect.getAttribute("height")) / 2;
+      // Branches are placed with their square's centre at (left, top).
+      const centre = parseFloat(branch.style.top);
       if (!rows[row]) rows[row] = { centre, others: [] };
       // Other branches a drop can name as its target: done branches never are.
       if (branch.getAttribute("data-branch-id") !== id && branch.getAttribute("data-status") !== "done") {
@@ -276,27 +275,25 @@
     return spots;
   }
 
-  function showIndicator(svg, spot) {
-    let indicator = svg.querySelector(".drop-indicator");
+  function showIndicator(tree, spot) {
+    let indicator = tree.querySelector(".drop-indicator");
     if (!indicator) {
-      indicator = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      indicator.setAttribute("class", "drop-indicator");
+      indicator = document.createElement("div");
+      indicator.className = "drop-indicator";
       // Behind the branches, so the dragged branch stays on top.
-      svg.insertBefore(indicator, svg.querySelector("g.branches"));
+      tree.querySelector(".edges").after(indicator);
     }
     const height = spot.gap ? 4 : 12;
-    indicator.setAttribute("x", "0");
-    indicator.setAttribute("width", svg.getAttribute("width"));
-    indicator.setAttribute("y", String(spot.y - height / 2));
-    indicator.setAttribute("height", String(height));
+    indicator.style.top = `${spot.y - height / 2}px`;
+    indicator.style.height = `${height}px`;
   }
 
   function endDrag() {
     if (!drag) return;
-    const { g, svg } = drag;
-    g.removeAttribute("transform");
+    const { g, tree } = drag;
+    g.style.transform = "";
     g.classList.remove("dragging");
-    const indicator = svg.querySelector(".drop-indicator");
+    const indicator = tree.querySelector(".drop-indicator");
     if (indicator) indicator.remove();
     drag = null;
     if (treeRefreshHeld) {
@@ -307,10 +304,10 @@
 
   document.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || drag) return;
-    const g = event.target.closest && event.target.closest(".branch-tree g.branch");
+    const g = event.target.closest && event.target.closest(".branch-tree .branch");
     if (!g || g.getAttribute("data-status") === "done" || !g.getAttribute("data-parent-id")) return;
-    const svg = g.ownerSVGElement;
-    drag = { g, svg, pointerId: event.pointerId, startY: event.clientY, started: false, spot: null };
+    const tree = g.closest(".branch-tree");
+    drag = { g, tree, pointerId: event.pointerId, startY: event.clientY, started: false, spot: null };
   });
   document.addEventListener("pointermove", (event) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
@@ -318,17 +315,17 @@
       if (Math.abs(event.clientY - drag.startY) < DRAG_THRESHOLD) return;
       drag.started = true;
       drag.spots = dropSpots(drag.g);
-      drag.originY = svgY(drag.svg, drag.startY);
+      drag.originY = treeY(drag.tree, drag.startY);
       drag.g.setPointerCapture(event.pointerId);
       drag.g.classList.add("dragging");
     }
-    const y = svgY(drag.svg, event.clientY);
-    drag.g.setAttribute("transform", `translate(0 ${y - drag.originY})`);
+    const y = treeY(drag.tree, event.clientY);
+    drag.g.style.transform = `translateY(${y - drag.originY}px)`;
     drag.spot = drag.spots.reduce(
       (best, spot) => (!best || Math.abs(spot.y - y) < Math.abs(best.y - y) ? spot : best),
       null
     );
-    if (drag.spot) showIndicator(drag.svg, drag.spot);
+    if (drag.spot) showIndicator(drag.tree, drag.spot);
   });
   document.addEventListener("pointerup", (event) => {
     if (!drag || event.pointerId !== drag.pointerId) return;

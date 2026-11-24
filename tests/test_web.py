@@ -52,11 +52,11 @@ class _Texts(html.parser.HTMLParser):
         self._text: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "text":
+        if tag == "a" and "branch" in (dict(attrs).get("class") or "").split():
             self._text = []
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "text" and self._text is not None:
+        if tag == "a" and self._text is not None:
             self.labels.append(" ".join("".join(self._text).split()))
             self._text = None
 
@@ -67,15 +67,15 @@ class _Texts(html.parser.HTMLParser):
 
 class TestTree:
     def test_happy_path(
-        self, database: pathlib.Path, svg_snapshot: syrupy.assertion.SnapshotAssertion
+        self, database: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
         client = web.create_app(database).test_client()
 
         response = client.get("/tree")
 
         assert response.status_code == 200
-        assert response.mimetype == "image/svg+xml"
-        assert response.get_data(as_text=True) == svg_snapshot
+        assert response.mimetype == "text/html"
+        assert response.get_data(as_text=True) == html_snapshot
 
     def test_labels_branches(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -86,7 +86,7 @@ class TestTree:
         assert 'hx-get="/branches/1"' in body
 
     def test_ties(
-        self, tmp_path: pathlib.Path, svg_snapshot: syrupy.assertion.SnapshotAssertion
+        self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
         database = _project(tmp_path, (1, "A"), (1, "B"), (1, "C"))
         _set(database, 2, rank=-5)
@@ -96,10 +96,10 @@ class TestTree:
             web.create_app(database).test_client().get("/tree").get_data(as_text=True)
         )
 
-        assert body == svg_snapshot
+        assert body == html_snapshot
 
     def test_interleaving_branches(
-        self, tmp_path: pathlib.Path, svg_snapshot: syrupy.assertion.SnapshotAssertion
+        self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
         # rows top to bottom D, F, E, A, B, Root — B's child F between A's children
         database = _project(tmp_path, (1, "A"), (1, "B"), (2, "D"), (2, "E"), (3, "F"))
@@ -110,10 +110,10 @@ class TestTree:
             web.create_app(database).test_client().get("/tree").get_data(as_text=True)
         )
 
-        assert body == svg_snapshot
+        assert body == html_snapshot
 
     def test_statuses(
-        self, database: pathlib.Path, svg_snapshot: syrupy.assertion.SnapshotAssertion
+        self, database: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
         _set(database, 1, status=models.Status.DOING)
         _set(database, 2, status=models.Status.DOING)
@@ -123,7 +123,7 @@ class TestTree:
             web.create_app(database).test_client().get("/tree").get_data(as_text=True)
         )
 
-        assert body == svg_snapshot
+        assert body == html_snapshot
 
     def test_labels_carry_ids(self, database: pathlib.Path) -> None:
         parser = _Texts()
@@ -141,7 +141,7 @@ class TestTree:
             web.create_app(database).test_client().get("/tree").get_data(as_text=True)
         )
 
-        assert 'a&lt;b &amp; &#34;c&#34; <tspan class="id">#2</tspan>' in body
+        assert 'a&lt;b &amp; &#34;c&#34; <span class="id">#2</span>' in body
         assert "<b" not in body
 
     def test_hides_pruned_subtree(self, database: pathlib.Path) -> None:
@@ -154,6 +154,20 @@ class TestTree:
 
         assert sorted(parser.labels) == ["B #3", "Root #1"]
 
+    def test_nodes_not_natively_draggable(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/tree").get_data(as_text=True)
+
+        assert body.count('draggable="false"') == 4
+
+    def test_root_marked(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/tree").get_data(as_text=True)
+
+        assert 'class="ref branch root"' in body
+
 
 class TestBranchesAreClickable:
     def test_happy_path(self, database: pathlib.Path) -> None:
@@ -164,7 +178,7 @@ class TestBranchesAreClickable:
         for branch_id in (1, 2, 3, 4):
             assert f'data-branch-id="{branch_id}"' in body
             assert f'hx-get="/branches/{branch_id}"' in body
-        assert body.count('tabindex="0"') == 4
+        assert body.count('href="#branch-') == 4
         assert body.count('hx-target="#panel"') == 4
 
 
@@ -827,7 +841,10 @@ class TestBranchLabels:
 
         body = client.get("/tree").get_data(as_text=True)
 
-        assert '>A <tspan class="id">#2</tspan></text>' in body
+        assert (
+            '<span class="square n-todo"></span>A <span class="id">#2</span></a>'
+            in body
+        )
 
     def test_panel_links(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -854,7 +871,8 @@ class TestBranchLabels:
         assert 'class="ref done"' in _children_entry(panel)
         assert '<span class="square n-done"></span>' in _children_entry(panel)
         assert re.search(r'<header class="done">', own)
-        assert 'class="t-done">C <tspan class="id">#4</tspan>' in tree
+        assert 'class="ref branch done"' in tree
+        assert '<span class="square n-done"></span>C <span class="id">#4</span>' in tree
 
     def test_done_trunk(self, database: pathlib.Path) -> None:
         for branch in (4, 2, 3, 1):
@@ -863,7 +881,7 @@ class TestBranchLabels:
 
         tree = client.get("/tree").get_data(as_text=True)
 
-        assert 'class="t-root t-done">Root' in tree
+        assert 'class="ref branch root done"' in tree
 
 
 class TestPrunePill:
@@ -1056,6 +1074,15 @@ class TestDragScript:
         assert "pointerdown" in script
         assert "/move" in script
         assert "placement" in script
+
+    def test_uses_html_tree(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        assert ".branch-tree .branch" in script
+        for svg_only in ("g.branch", "getScreenCTM", "createElementNS"):
+            assert svg_only not in script
 
 
 class TestDragFeedback:

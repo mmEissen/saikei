@@ -1,12 +1,13 @@
-/* Page chrome only; the tree's own colours live inside its SVG. */
 :root {
   --bg: #f6f7f9; --fg: #1d232b; --muted: #6c7480; --faint: #9aa2ad; --line: #dfe3e8; --panel: #ffffff;
+  --edge: #a7b0bb;
   --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --faint: #646d78; --line: #262d35; --panel: #1a1f26;
+    --edge: #56616e;
     --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b;
   }
 }
@@ -28,7 +29,6 @@ h1 { font-size: 1.4rem; margin: 0; }
   overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel);
 }
-.canvas svg { display: block; }
 .layout { display: flex; gap: 12px; min-height: 0; }
 .layout .canvas { flex: 1; }
 #panel {
@@ -65,19 +65,39 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
 .branch-panel dt { color: var(--muted); }
 .branch-panel dd { margin: 0; overflow-wrap: anywhere; }
-/* Branch labels as in the tree: status square, title, grey id; done branches greyed. */
-.branch-panel .id { color: var(--muted); }
-.branch-panel .done .title-field, .branch-panel .ref.done { color: var(--muted); }
-.branch-panel .done .id { color: var(--faint); }
-.branch-panel .ref { font-size: 10px; color: var(--fg); text-decoration: none; }
-.branch-panel .ref:hover, .branch-panel .ref:focus-visible { text-decoration: underline; }
-.branch-panel .square {
+/* Branch labels, in the tree and the panel: status square, title, grey id; done branches greyed. */
+.id { color: var(--muted); }
+.branch-panel .done .title-field, .ref.done { color: var(--muted); }
+.done .id { color: var(--faint); }
+.ref { font-size: 10px; color: var(--fg); text-decoration: none; }
+.ref:hover, .ref:focus-visible { text-decoration: underline; }
+.square {
   display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
   vertical-align: -1px;
 }
-.branch-panel .n-done { background: var(--done); }
-.branch-panel .n-doing { background: var(--doing); }
-.branch-panel .n-todo { background: var(--todo); }
+.n-done { background: var(--done); }
+.n-doing { background: var(--doing); }
+.n-todo { background: var(--todo); }
+
+/* The tree: branches are boxes placed with their square's centre on the layout's point,
+   over an SVG layer with the edges. The background starts where the title does: it hides
+   edges running under a label, but not the ends of edges meeting the square. */
+.branch-tree { position: relative; user-select: none; -webkit-user-select: none; }
+.branch-tree .edges { position: absolute; left: 0; top: 0; }
+.branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+.branch-tree .branch {
+  position: absolute; padding: 1px 3px; border-radius: 4px;
+  background: linear-gradient(to right, transparent 15px, var(--panel) 0);
+  white-space: nowrap; line-height: 13px; translate: calc(-4.5px - 3px) -50%;
+}
+.branch-tree .branch:focus { outline: none; }
+.branch-tree .branch[data-status="doing"] { font-weight: 500; }
+.branch-tree .branch.root {
+  font-size: 12px; font-weight: 600; translate: calc(-6.5px - 3px) -50%;
+  background: linear-gradient(to right, transparent 19px, var(--panel) 0);
+}
+.branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
+.branch-tree .branch.selected .square { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--fg); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
@@ -105,7 +125,9 @@ h1 { font-size: 1.4rem; margin: 0; }
   font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;
 }
 
-.branch-tree g.branch[data-status="todo"][data-parent-id]:not([data-parent-id=""]),
-.branch-tree g.branch[data-status="doing"][data-parent-id]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }
-.branch-tree g.branch.dragging { cursor: grabbing; opacity: .7; }
-.branch-tree .drop-indicator { fill: var(--doing); opacity: .2; stroke: none; pointer-events: none; }
+.branch-tree .branch[data-status="todo"]:not([data-parent-id=""]),
+.branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }
+.branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 1; }
+.branch-tree .drop-indicator {
+  position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
+}

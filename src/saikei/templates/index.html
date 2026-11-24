@@ -17,7 +17,7 @@
   <div class="layout" hx-ext="sse" sse-connect="/events">
     <main id="tree-scroll" class="canvas">
       <div id="tree" hx-get="/tree" hx-trigger="sse:tree-changed" hx-swap="innerHTML">
-        {% include "tree.svg" %}
+        {% include "tree.html" %}
       </div>
     </main>
     <aside id="panel" aria-live="polite"></aside>
