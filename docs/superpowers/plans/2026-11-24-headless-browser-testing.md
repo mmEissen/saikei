@@ -51,10 +51,17 @@ Expected: lock updated, three browsers downloaded.
 - [ ] **Step 2: Write the failing smoke test** in `tests/test_browser.py`
 
 ```python
-def test_page_shows_tree_without_errors(page: playwright.sync_api.Page, live_url: str) -> None:
+def test_page_shows_tree_without_errors(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    page.on(
+        "console",
+        lambda message: (
+            errors.append(message.text) if message.type == "error" else None
+        ),
+    )
 
     page.goto(live_url)
 
@@ -89,7 +96,9 @@ The bug from 969cc4e: in WebKit/Firefox, mousedown on the status square or a men
 - [ ] **Step 1: Write the test**
 
 ```python
-def test_status_menu_click_changes_status(page: playwright.sync_api.Page, live_url: str) -> None:
+def test_status_menu_click_changes_status(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
     page.goto(live_url)
     page.locator('[data-branch-id="4"]').click()  # opens C's panel
 
@@ -97,7 +106,9 @@ def test_status_menu_click_changes_status(page: playwright.sync_api.Page, live_u
     playwright.sync_api.expect(page.locator("#status-menu")).to_be_visible()
     page.get_by_role("menuitemradio", name=TARGET).click()
 
-    playwright.sync_api.expect(page.locator('[data-branch-id="4"]')).to_have_attribute("data-status", TARGET)
+    playwright.sync_api.expect(page.locator('[data-branch-id="4"]')).to_have_attribute(
+        "data-status", TARGET
+    )
 ```
 
 `TARGET` = a status C can move to without the confirm flow. Check `core` status rules (and `TestStatus*` in `test_web.py`) and pick it; seed C's status with `_set`-style setup only if no plain transition exists.

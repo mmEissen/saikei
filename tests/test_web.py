@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 import syrupy.assertion
+from conftest import make_project
 
 import saikei
 from saikei import core, models, web
@@ -28,21 +29,6 @@ def _set(database: pathlib.Path, branch_id: int, **values: object) -> None:
         )
         session.commit()
     engine.dispose()
-
-
-def _project(folder: pathlib.Path, *branches: tuple[int, str]) -> pathlib.Path:
-    """Project with root "Root" (id 1) and the given (parent_id, title) branches (ids 2, 3, ...)."""
-    database = core.init_project(folder, "Root")
-    engine = core.open_project(folder)
-    for parent_id, title in branches:
-        core.create_branch(engine, parent_id, title)
-    engine.dispose()
-    return database
-
-
-@pytest.fixture
-def database(tmp_path: pathlib.Path) -> pathlib.Path:
-    return _project(tmp_path, (1, "A"), (1, "B"), (2, "C"))
 
 
 class _Texts(html.parser.HTMLParser):
@@ -88,7 +74,7 @@ class TestTree:
     def test_ties(
         self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
-        database = _project(tmp_path, (1, "A"), (1, "B"), (1, "C"))
+        database = make_project(tmp_path, (1, "A"), (1, "B"), (1, "C"))
         _set(database, 2, rank=-5)
         _set(database, 3, rank=-5)
 
@@ -102,7 +88,9 @@ class TestTree:
         self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:
         # rows top to bottom D, F, E, A, B, Root — B's child F between A's children
-        database = _project(tmp_path, (1, "A"), (1, "B"), (2, "D"), (2, "E"), (3, "F"))
+        database = make_project(
+            tmp_path, (1, "A"), (1, "B"), (2, "D"), (2, "E"), (3, "F")
+        )
         for branch_id, rank in {2: -3, 3: -2, 4: -6, 5: -4, 6: -5}.items():
             _set(database, branch_id, rank=rank)
 
@@ -135,7 +123,7 @@ class TestTree:
         assert sorted(parser.labels) == ["A #2", "B #3", "C #4", "Root #1"]
 
     def test_escapes_titles(self, tmp_path: pathlib.Path) -> None:
-        database = _project(tmp_path, (1, 'a<b & "c"'))
+        database = make_project(tmp_path, (1, 'a<b & "c"'))
 
         body = (
             web.create_app(database).test_client().get("/tree").get_data(as_text=True)

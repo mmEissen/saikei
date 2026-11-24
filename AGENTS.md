@@ -9,7 +9,7 @@ In order, higher takes precedence over lower.
 - `general.md`
 
 ## Commands
-- Install: `uv sync`
+- Install: `uv sync`, then once `uv run playwright install chromium webkit firefox` (browsers for `tests/test_browser.py`)
 - Test: `uv run pytest`
 - Lint/format: `uv run ruff format && uv run ruff check`
 - Type check: `uv run pyright`
