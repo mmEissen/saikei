@@ -171,11 +171,7 @@ def create_branch(
     """
     _require_title(title)
     with db.write_session(engine) as session:
-        parent = session.get(models.Branch, parent_id)
-        if parent is None:
-            raise BranchNotFoundError(parent_id)
-        if parent.pruned_at is not None:
-            raise BranchPrunedError(parent_id)
+        parent = _editable_branch(session, parent_id)
         if parent.status is models.Status.DONE:
             raise BranchDoneError(parent_id)
         session.execute(
@@ -797,9 +793,10 @@ def edit_goal(engine: sqlalchemy.Engine, branch_id: int, goal: str) -> None:
 
 
 def _editable_branch(session: sqlalchemy.orm.Session, branch_id: int) -> models.Branch:
+    """The branch, if it exists and is visible (see ``tree_nodes``)."""
     branch = session.get(models.Branch, branch_id)
     if branch is None:
         raise BranchNotFoundError(branch_id)
-    if branch.pruned_at is not None:
+    if not any(branch in row for row in _rows(session)):
         raise BranchPrunedError(branch_id)
     return branch

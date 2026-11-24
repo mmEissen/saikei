@@ -278,6 +278,18 @@ class TestCreateGoal:
             core.create_branch(project_engine, child_id, "New")
         assert _ranks(project_engine) == before
 
+    def test_refuses_hidden_parent(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        old_id = core.create_branch(project_engine, _root_id(project_engine), "Old")
+        child_id = core.create_branch(project_engine, old_id, "Child")
+        _update(project_engine, "Old", pruned_at=datetime.datetime(2026, 11, 22))
+        before = _ranks(project_engine)
+
+        # Act / Assert
+        with pytest.raises(core.BranchPrunedError, match=r"^branch \d+ is pruned$"):
+            core.create_branch(project_engine, child_id, "New")
+        assert _ranks(project_engine) == before
+
     def test_refuses_done_parent(self, project_engine: sqlalchemy.Engine) -> None:
         # Arrange
         child_id = core.create_branch(
@@ -604,6 +616,18 @@ class TestEditTitle:
             core.edit_title(project_engine, tree["A"], "X")
         assert core.get_branch(project_engine, tree["A"]).title == "A"
 
+    def test_refuses_hidden_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        child_id = core.create_branch(project_engine, tree["A"], "A1")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        # Act / Assert
+        with pytest.raises(core.BranchPrunedError):
+            core.edit_title(project_engine, child_id, "X")
+        assert core.get_branch(project_engine, child_id).title == "A1"
+
     def test_edits_done_goal(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
@@ -654,6 +678,18 @@ class TestEditGoal:
         with pytest.raises(core.BranchPrunedError):
             core.edit_goal(project_engine, tree["A"], "X")
         assert core.get_branch(project_engine, tree["A"]).goal == ""
+
+    def test_refuses_hidden_goal(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        child_id = core.create_branch(project_engine, tree["A"], "A1")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        # Act / Assert
+        with pytest.raises(core.BranchPrunedError):
+            core.edit_goal(project_engine, child_id, "X")
+        assert core.get_branch(project_engine, child_id).goal == ""
 
 
 _BRANCHES = {"B": "Root", "X": "Root", "c1": "B", "c2": "B", "x1": "X"}
