@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0003"
+        assert _current_revision(engine) == _head(engine) == "0004"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -139,6 +139,69 @@ class TestOpenDatabase:
         assert "goal" not in tables
         assert [tuple(row) for row in rows] == [(1, None, "keep me"), (2, 1, "")]
         assert targets == {"branch"}
+
+    def test_creates_change_table(self, tmp_path: pathlib.Path) -> None:
+        engine = db.open_database(tmp_path / "bonsai.db")
+
+        with engine.connect() as connection:
+            columns = {
+                column["name"]
+                for column in sqlalchemy.inspect(connection).get_columns("change")
+            }
+
+        assert columns == {"id", "label", "actor", "created_at", "undone", "rows"}
+
+    def test_branch_ids_are_not_reused(self, tmp_path: pathlib.Path) -> None:
+        engine = db.open_database(tmp_path / "bonsai.db")
+
+        assert _insert_delete_insert(engine) == (1, 2)
+
+    def test_upgrade_from_0003_keeps_branches_and_stops_id_reuse(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0003")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (id, parent_id, title, goal, status, rank, created_at, updated_at)"
+                " VALUES (1, NULL, 'Root', 'keep me', 'todo', 1, '2026-11-24', '2026-11-24'),"
+                " (2, 1, 'Child', '', 'doing', 0, '2026-11-24', '2026-11-24')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.begin() as connection:
+            rows = connection.exec_driver_sql(
+                "SELECT id, parent_id, goal, status FROM branch ORDER BY id"
+            ).all()
+            connection.exec_driver_sql("DELETE FROM branch WHERE id = 2")
+            connection.exec_driver_sql(
+                "INSERT INTO branch (parent_id, title, goal, status, rank, created_at, updated_at)"
+                " VALUES (1, 'New', '', 'todo', 0, '2026-11-24', '2026-11-24')"
+            )
+            new_id = connection.exec_driver_sql("SELECT max(id) FROM branch").scalar()
+            targets = {
+                row[2]
+                for row in connection.exec_driver_sql("PRAGMA foreign_key_list(branch)")
+            }
+        assert [tuple(row) for row in rows] == [
+            (1, None, "keep me", "todo"),
+            (2, 1, "", "doing"),
+        ]
+        assert new_id == 3
+        assert targets == {"branch"}
+
+    def test_downgrade_to_0003_drops_change_table(self, tmp_path: pathlib.Path) -> None:
+        engine = db.open_database(tmp_path / "bonsai.db")
+
+        alembic.command.downgrade(db.alembic_config(engine), "0003")
+
+        with engine.connect() as connection:
+            tables = sqlalchemy.inspect(connection).get_table_names()
+        assert "change" not in tables
+        assert "branch" in tables
 
     def test_enables_wal_and_foreign_keys(self, tmp_path: pathlib.Path) -> None:
         engine = db.open_database(tmp_path / "bonsai.db")
@@ -199,6 +262,21 @@ class TestOpenDatabase:
             foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar()
         assert "_alembic_tmp_branch" not in tables
         assert foreign_keys == 1
+
+
+def _insert_delete_insert(engine: sqlalchemy.Engine) -> tuple[int, int]:
+    """Insert a branch, delete it, insert another; return both ids."""
+    ids: list[int] = []
+    for title in ("First", "Second"):
+        with sqlalchemy.orm.Session(engine) as session:
+            branch = models.Branch(title=title, rank=0)
+            session.add(branch)
+            session.commit()
+            ids.append(branch.id)
+        if title == "First":
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DELETE FROM branch")
+    return ids[0], ids[1]
 
 
 def _open_and_report(path: pathlib.Path) -> str:
