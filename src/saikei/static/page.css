@@ -80,17 +80,22 @@ h1 { font-size: 1.4rem; margin: 0; }
 .n-todo { background: var(--todo); }
 
 /* The tree: branches are boxes placed with their square's centre on the layout's point,
-   over an SVG layer with the edges. The opaque box hides edges running under a label. */
+   over an SVG layer with the edges. The background starts where the title does: it hides
+   edges running under a label, but not the ends of edges meeting the square. */
 .branch-tree { position: relative; user-select: none; -webkit-user-select: none; }
 .branch-tree .edges { position: absolute; left: 0; top: 0; }
 .branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
 .branch-tree .branch {
-  position: absolute; padding: 1px 3px; border-radius: 4px; background: var(--panel);
+  position: absolute; padding: 1px 3px; border-radius: 4px;
+  background: linear-gradient(to right, transparent 15px, var(--panel) 0);
   white-space: nowrap; line-height: 13px; translate: calc(-4.5px - 3px) -50%;
 }
 .branch-tree .branch:focus { outline: none; }
 .branch-tree .branch[data-status="doing"] { font-weight: 500; }
-.branch-tree .branch.root { font-size: 12px; font-weight: 600; translate: calc(-6.5px - 3px) -50%; }
+.branch-tree .branch.root {
+  font-size: 12px; font-weight: 600; translate: calc(-6.5px - 3px) -50%;
+  background: linear-gradient(to right, transparent 19px, var(--panel) 0);
+}
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
 .branch-tree .branch.selected .square { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--fg); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -122,7 +127,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 
 .branch-tree .branch[data-status="todo"]:not([data-parent-id=""]),
 .branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }
-.branch-tree .branch.dragging { cursor: grabbing; opacity: .7; }
+.branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 1; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
 }
