@@ -6,9 +6,11 @@ database, so effects the caller never looked at (rank renumbering, promotions) a
 and any mapped table is covered without code of its own.
 """
 
+import collections.abc
 import dataclasses
 import datetime
 import enum
+import hashlib
 import typing
 
 import sqlalchemy
@@ -173,3 +175,131 @@ def _decode(table: sqlalchemy.Table, image: Image) -> dict[str, object]:
         else:
             decoded[name] = value
     return decoded
+
+
+class Direction(enum.StrEnum):
+    UNDO = "undo"
+    REDO = "redo"
+
+
+@dataclasses.dataclass(frozen=True)
+class Step:
+    """One undo or redo of a history entry."""
+
+    direction: Direction
+    entry_id: int
+    label: str
+    actor: models.Actor
+
+    @property
+    def token(self) -> str:
+        """Short fingerprint: goes stale when the history moves on."""
+        fields = (self.entry_id, self.direction.value)
+        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+    @property
+    def summary(self) -> str:
+        done = "undid" if self.direction is Direction.UNDO else "redid"
+        return f"{done}: {self.label} ({self.actor.value})"
+
+
+class NothingToUndoError(Exception):
+    def __init__(self) -> None:
+        super().__init__("nothing to undo")
+
+
+class NothingToRedoError(Exception):
+    def __init__(self) -> None:
+        super().__init__("nothing to redo")
+
+
+class HistoryMismatchError(Exception):
+    """The rows are not as the entry left them: something wrote outside the history."""
+
+    def __init__(self, step: Step) -> None:
+        super().__init__(
+            f"cannot {step.direction.value} “{step.label}”: the tree changed outside the history"
+        )
+        self.step = step
+
+
+class StepConfirmationNeededError(Exception):
+    """The agent is taking back the user's change and has not confirmed with its token."""
+
+    def __init__(self, step: Step) -> None:
+        super().__init__(step.summary)
+        self.step = step
+
+
+def run(
+    session: sqlalchemy.orm.Session, direction: Direction, confirmed: str | None
+) -> Step:
+    """Undo the newest entry or redo the oldest undone one, in a locked, untracked session.
+
+    The agent needs ``confirmed`` to be the step's ``token`` to take back the user's entry.
+    Undo and redo are not entries themselves; they flip the entry's ``undone`` flag.
+
+    Raises
+    ------
+    NothingToUndoError, NothingToRedoError, StepConfirmationNeededError, HistoryMismatchError
+        Nothing is changed.
+    """
+    undo = direction is Direction.UNDO
+    query = sqlalchemy.select(models.Change).where(models.Change.undone.is_(not undo))
+    order = models.Change.id.desc() if undo else models.Change.id.asc()
+    change = session.scalars(query.order_by(order).limit(1)).first()
+    if change is None:
+        raise NothingToUndoError if undo else NothingToRedoError
+    step = Step(direction, change.id, change.label, change.actor)
+    if (
+        actor(session) is models.Actor.AGENT
+        and step.actor is models.Actor.USER
+        and confirmed != step.token
+    ):
+        raise StepConfirmationNeededError(step)
+
+    expected, target = ("after", "before") if undo else ("before", "after")
+    rows = list(reversed(change.rows)) if undo else change.rows
+    tables = models.Base.metadata.tables
+    current = [
+        _read(session, tables[str(row["table"])], _key(tables, row)) for row in rows
+    ]
+    if any(now != row[expected] for now, row in zip(current, rows, strict=True)):
+        raise HistoryMismatchError(step)
+
+    connection = session.connection()
+    # A row may point at one restored later in the same step.
+    connection.exec_driver_sql("PRAGMA defer_foreign_keys=ON")
+    for now, row in zip(current, rows, strict=True):
+        table = tables[str(row["table"])]
+        key = _key(tables, row)
+        where = sqlalchemy.and_(
+            *(table.c[name] == value for name, value in key.items())
+        )
+        image = row[target]
+        if image is None:
+            connection.execute(sqlalchemy.delete(table).where(where))
+        elif now is None:
+            connection.execute(
+                sqlalchemy.insert(table).values(_decode(table, _image(image)))
+            )
+        else:
+            connection.execute(
+                sqlalchemy.update(table)
+                .where(where)
+                .values(_decode(table, _image(image)))
+            )
+    change.undone = undo
+    session.commit()
+    return step
+
+
+def _image(value: object) -> Image:
+    assert isinstance(value, dict)
+    return typing.cast(Image, value)
+
+
+def _key(
+    tables: collections.abc.Mapping[str, sqlalchemy.Table], row: Image
+) -> dict[str, object]:
+    return _decode(tables[str(row["table"])], _image(row["key"]))

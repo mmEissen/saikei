@@ -12,7 +12,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, layout, models
+from saikei import db, history, layout, models
 
 
 def version() -> str:
@@ -538,6 +538,18 @@ def prune_branch(
         branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         session.commit()
         return prune
+
+
+def undo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
+    """Undo the newest change to the tree, whoever made it (see ``history.run``)."""
+    with db.locked_session(engine) as session:
+        return history.run(session, history.Direction.UNDO, confirmed)
+
+
+def redo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
+    """Redo the oldest undone change (see ``history.run``)."""
+    with db.locked_session(engine) as session:
+        return history.run(session, history.Direction.REDO, confirmed)
 
 
 def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:

@@ -1,3 +1,4 @@
+import collections.abc
 import pathlib
 
 import flask.testing
@@ -146,3 +147,154 @@ class TestBulkGuard:
             session.commit()
 
         assert _changes(engine) == []
+
+
+def _rows(engine: sqlalchemy.Engine) -> list[dict[str, object]]:
+    with engine.connect() as connection:
+        return [
+            dict(row)
+            for row in connection.execute(
+                sqlalchemy.select(models.Branch.__table__).order_by(models.Branch.id)
+            ).mappings()
+        ]
+
+
+def _user_engine(engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    return engine.execution_options(**history.actor_option(models.Actor.USER))
+
+
+_ACTIONS: dict[str, collections.abc.Callable[[sqlalchemy.Engine], object]] = {
+    "create": lambda engine: core.create_branch(engine, 2, "New"),
+    "move": lambda engine: core.move_branch(engine, 3, core.Placement.ABOVE, 4),
+    "status": lambda engine: _set_status(engine, 4, models.Status.DOING),
+    "status-demotes": lambda engine: (
+        _set_status(engine, 4, models.Status.DOING),
+        _set_status(engine, 3, models.Status.DOING),
+    ),
+    "done": lambda engine: _set_status(engine, 4, models.Status.DONE),
+    "prune": lambda engine: _prune(engine, 2),
+    "title": lambda engine: core.edit_title(engine, 2, "A2"),
+    "goal": lambda engine: core.edit_goal(engine, 2, "why"),
+}
+
+
+class TestUndoRedo:
+    @pytest.mark.parametrize("action", list(_ACTIONS))
+    def test_round_trip(self, engine: sqlalchemy.Engine, action: str) -> None:
+        original = _rows(engine)
+        _ACTIONS[action](engine)
+        changed = _rows(engine)
+        steps = len(_changes(engine))
+
+        for _ in range(steps):
+            core.undo(engine)
+        assert _rows(engine) == original
+        for _ in range(steps):
+            core.redo(engine)
+        assert _rows(engine) == changed
+
+    def test_step_describes_entry(self, engine: sqlalchemy.Engine) -> None:
+        core.edit_title(engine, 2, "A2")
+
+        undone = core.undo(engine)
+        redone = core.redo(engine)
+
+        assert undone.summary == "undid: title #2 (agent)"
+        assert redone.summary == "redid: title #2 (agent)"
+
+    def test_redo_keeps_id(self, engine: sqlalchemy.Engine) -> None:
+        child_id = core.create_branch(engine, 2, "New")
+
+        core.undo(engine)
+        assert child_id not in {row["id"] for row in _rows(engine)}
+        core.redo(engine)
+
+        assert any(
+            row["id"] == child_id and row["title"] == "New" for row in _rows(engine)
+        )
+
+    def test_undone_id_not_reused(self, engine: sqlalchemy.Engine) -> None:
+        child_id = core.create_branch(engine, 2, "New")
+        core.undo(engine)
+
+        assert core.create_branch(engine, 2, "Other") == child_id + 1
+        with pytest.raises(history.NothingToRedoError):
+            core.redo(engine)
+
+    def test_nothing_to_undo(self, engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(history.NothingToUndoError, match="nothing to undo"):
+            core.undo(engine)
+
+    def test_nothing_to_redo(self, engine: sqlalchemy.Engine) -> None:
+        core.edit_title(engine, 2, "A2")
+
+        with pytest.raises(history.NothingToRedoError, match="nothing to redo"):
+            core.redo(engine)
+
+    def test_mismatch_refuses(self, engine: sqlalchemy.Engine) -> None:
+        core.edit_title(engine, 2, "A2")
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
+                .values(title="outside")
+            )
+        rows = _rows(engine)
+
+        with pytest.raises(
+            history.HistoryMismatchError,
+            match="cannot undo “title #2”: the tree changed outside the history",
+        ):
+            core.undo(engine)
+
+        assert _rows(engine) == rows
+        assert [change.undone for change in _changes(engine)] == [False]
+
+    def test_agent_undo_of_user_entry_needs_token(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        core.edit_title(_user_engine(engine), 2, "A2")
+
+        with pytest.raises(history.StepConfirmationNeededError) as raised:
+            core.undo(engine)
+        assert _rows(engine)[1]["title"] == "A2"
+        assert str(raised.value) == "undid: title #2 (user)"
+
+        core.undo(engine, confirmed=raised.value.step.token)
+        assert _rows(engine)[1]["title"] == "A"
+
+    def test_stale_token_refused(self, engine: sqlalchemy.Engine) -> None:
+        user = _user_engine(engine)
+        core.edit_title(user, 2, "A2")
+        with pytest.raises(history.StepConfirmationNeededError) as raised:
+            core.undo(engine)
+        core.edit_goal(user, 2, "why")
+
+        with pytest.raises(history.StepConfirmationNeededError):
+            core.undo(engine, confirmed=raised.value.step.token)
+        assert _rows(engine)[1]["goal"] == "why"
+
+    def test_agent_redo_of_user_entry_needs_token(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        user = _user_engine(engine)
+        core.edit_title(user, 2, "A2")
+        core.undo(user)
+
+        with pytest.raises(history.StepConfirmationNeededError):
+            core.redo(engine)
+
+    def test_user_undo_of_agent_entry_runs(self, engine: sqlalchemy.Engine) -> None:
+        core.edit_title(engine, 2, "A2")
+
+        core.undo(_user_engine(engine))
+
+        assert _rows(engine)[1]["title"] == "A"
+
+    def test_undo_redo_record_no_entry(self, engine: sqlalchemy.Engine) -> None:
+        core.edit_title(engine, 2, "A2")
+
+        core.undo(engine)
+        core.redo(engine)
+
+        assert len(_changes(engine)) == 1
