@@ -14,7 +14,7 @@ body {
   margin: 0; padding: 24px max(16px, env(safe-area-inset-left, 0px));
   background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif;
   display: grid; gap: 12px; height: 100vh; box-sizing: border-box;
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto 1fr auto;
 }
 header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 h1 { font-size: 1.4rem; margin: 0; }
@@ -59,7 +59,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-panel .status-buttons .status-done { background: var(--done); }
 .branch-panel .status-buttons .status-doing { background: var(--doing); }
 .branch-panel .status-buttons .status-todo { background: var(--todo); }
-.branch-panel .status-buttons .prune { margin-left: 8px; border-color: #d1435b; color: #d1435b; }
+.branch-panel .status-buttons .prune { margin-left: auto; border-color: #d1435b; color: #d1435b; }
 .branch-panel .confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
 .branch-panel .confirm p { margin: 0 0 8px; }
 .branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
@@ -93,9 +93,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .save-status { min-height: 1.2em; margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: #d1435b; }
-.new-child-field { display: block; width: calc(100% + 10px); font-size: .9rem; }
+.new-child-line { display: flex; align-items: center; }
+.new-child-line .square { margin-right: 1px; }
+.new-child-field { flex: 1; min-width: 0; margin-left: 0; font-size: 10px; }
 .branch-panel .add-child {
-  font: inherit; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
+  font: inherit; font-size: 10px; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .add-child:hover, .branch-panel .add-child:focus-visible { color: var(--fg); }
 .branch-panel .key-hints { margin: 2px 0 0; font-size: .75rem; color: var(--muted); }
