@@ -170,15 +170,14 @@ def create_branch(
         Nothing is changed.
     """
     _require_title(title)
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"add “{title}” under #{parent_id}") as session:
         parent = _editable_branch(session, parent_id)
         if parent.status is models.Status.DONE:
             raise BranchDoneError(parent_id)
-        session.execute(
-            sqlalchemy.update(models.Branch)
-            .where(models.Branch.rank < parent.rank)
-            .values(rank=models.Branch.rank - 1)
-        )
+        for above in session.scalars(
+            sqlalchemy.select(models.Branch).where(models.Branch.rank < parent.rank)
+        ):
+            above.rank -= 1
         child = models.Branch(
             parent_id=parent_id, title=title, goal=goal, rank=parent.rank - 1
         )
@@ -220,7 +219,7 @@ def move_branch(
     DoneBranchMoveError
         Nothing is changed. Not visible counts as pruned.
     """
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"move #{branch_id}") as session:
         branch = session.get(models.Branch, branch_id)
         target = session.get(models.Branch, target_id)
         if branch is None:
@@ -387,7 +386,7 @@ def set_status(
         Nothing is changed. Not visible counts as pruned.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
         branch = session.get(models.Branch, branch_id)
         if branch is None:
             raise BranchNotFoundError(branch_id)
@@ -524,7 +523,7 @@ def prune_branch(
     BranchNotFoundError, BranchPrunedError, TrunkPruneError
         Nothing is changed. Not visible counts as pruned.
     """
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"prune #{branch_id}") as session:
         branch = session.get(models.Branch, branch_id)
         if branch is None:
             raise BranchNotFoundError(branch_id)
@@ -718,7 +717,7 @@ def edit_title(engine: sqlalchemy.Engine, branch_id: int, title: str) -> None:
         Nothing is changed.
     """
     _require_title(title)
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"title #{branch_id}") as session:
         _editable_branch(session, branch_id).title = title
         session.commit()
 
@@ -731,7 +730,7 @@ def edit_goal(engine: sqlalchemy.Engine, branch_id: int, goal: str) -> None:
     BranchNotFoundError, BranchPrunedError
         Nothing is changed.
     """
-    with db.write_session(engine) as session:
+    with db.write_session(engine, f"goal #{branch_id}") as session:
         _editable_branch(session, branch_id).goal = goal
         session.commit()
 

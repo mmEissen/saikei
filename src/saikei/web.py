@@ -20,7 +20,7 @@ HEARTBEAT_SECONDS = 15.0
 def create_app(database: pathlib.Path) -> flask.Flask:
     """Build the web UI for the project whose database is at ``database``."""
     app = flask.Flask(__name__)
-    engine = db.open_database(database)
+    engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
         nodes = core.tree_nodes(engine)

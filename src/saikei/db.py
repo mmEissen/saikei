@@ -13,6 +13,8 @@ import sqlalchemy.event
 import sqlalchemy.exc
 import sqlalchemy.orm
 
+from saikei import history, models
+
 DATABASE_PATH = pathlib.PurePath(".bonsai", "bonsai.db")
 
 
@@ -77,17 +79,33 @@ def _enable_wal(engine: sqlalchemy.Engine) -> None:
         time.sleep(0.05)
 
 
-def open_database(path: pathlib.Path) -> sqlalchemy.Engine:
-    """Open the database at ``path``, creating the file if missing, and upgrade it to the latest schema."""
+def open_database(
+    path: pathlib.Path, *, actor: models.Actor = models.Actor.AGENT
+) -> sqlalchemy.Engine:
+    """Open the database at ``path``, creating the file if missing, and upgrade it to the latest schema.
+
+    Writes through the engine are recorded in the history as ``actor``'s.
+    """
     engine = sqlalchemy.create_engine(f"sqlite:///{path}")
     sqlalchemy.event.listen(engine, "connect", _set_pragmas)
     _enable_wal(engine)
     alembic.command.upgrade(alembic_config(engine), "head")
-    return engine
+    return engine.execution_options(**history.actor_option(actor))
 
 
 @contextlib.contextmanager
 def write_session(
+    engine: sqlalchemy.Engine, label: str
+) -> collections.abc.Generator[sqlalchemy.orm.Session]:
+    """Open a locked session (see ``locked_session``) whose commit is recorded in the undo
+    history as one step named ``label``."""
+    with locked_session(engine) as session:
+        history.track(session, label)
+        yield session
+
+
+@contextlib.contextmanager
+def locked_session(
     engine: sqlalchemy.Engine,
 ) -> collections.abc.Generator[sqlalchemy.orm.Session]:
     """Open a session that holds the database's write lock from its first statement.

@@ -307,7 +307,7 @@ def downgrade() -> None:
 """
 
 
-class TestWriteSession:
+class TestLockedSession:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
         engine = db.open_database(path)
@@ -315,7 +315,7 @@ class TestWriteSession:
 
         # the write lock is held from the start, before any statement
         with (
-            db.write_session(engine),
+            db.locked_session(engine),
             pytest.raises(sqlite3.OperationalError, match="locked"),
         ):
             other.execute("BEGIN IMMEDIATE")

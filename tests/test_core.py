@@ -263,7 +263,7 @@ class TestCreateGoal:
     def test_concurrent_branch_keeps_child_above_parent(
         self, tmp_path: pathlib.Path, project_engine: sqlalchemy.Engine
     ) -> None:
-        # right before this connection shifts ranks, another connection branches
+        # right before this connection writes the new branch, another connection branches
         root_id = _root_id(project_engine)
         parent_id = core.create_branch(project_engine, root_id, "Parent")
         other_engine = core.open_project(tmp_path)
@@ -275,7 +275,7 @@ class TestCreateGoal:
             statement = args[2]
             if (
                 isinstance(statement, str)
-                and statement.startswith("UPDATE")
+                and statement.startswith("INSERT INTO branch")
                 and not other.is_alive()
             ):
                 other.start()
