@@ -1,8 +1,8 @@
 import pathlib
 import re
-import time
 
 import playwright.sync_api
+from conftest import wait_for
 from playwright.sync_api import expect
 
 from saikei import core, models
@@ -104,10 +104,7 @@ def _goal(database: pathlib.Path, branch_id: int) -> str:
 
 
 def _wait_for_goal(database: pathlib.Path, branch_id: int, goal: str) -> None:
-    deadline = time.monotonic() + 5
-    while _goal(database, branch_id) != goal and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert _goal(database, branch_id) == goal
+    assert wait_for(lambda: _goal(database, branch_id) == goal)
 
 
 def _wait_for_panel_settled(page: playwright.sync_api.Page) -> None:

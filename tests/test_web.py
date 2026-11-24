@@ -1,11 +1,9 @@
-import collections.abc
 import datetime
 import html
 import html.parser
 import pathlib
 import re
 import threading
-import time
 
 import flask
 import flask.testing
@@ -13,7 +11,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 import syrupy.assertion
-from conftest import make_project
+from conftest import make_project, wait_for
 
 import saikei
 from saikei import core, models, web
@@ -500,15 +498,6 @@ class _Stream:
         self._thread.join(timeout=2)
 
 
-def _wait_for(predicate: collections.abc.Callable[[], bool], seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
-
-
 def _changes(stream: _Stream) -> int:
     return sum(chunk.count("event: tree-changed") for chunk in stream.chunks)
 
@@ -517,25 +506,26 @@ def _changes(stream: _Stream) -> int:
 class TestEvents:
     def test_happy_path(self, database: pathlib.Path) -> None:
         stream = _Stream(web.create_app(database).test_client())
-        assert _wait_for(lambda: _changes(stream) == 1, 2)
+        assert wait_for(lambda: _changes(stream) == 1, 2)
 
         engine = core.open_project(database.parent.parent)
         core.create_branch(engine, 1, "New")
         engine.dispose()
 
         try:
-            assert _wait_for(lambda: _changes(stream) == 2, 2)
+            assert wait_for(lambda: _changes(stream) == 2, 2)
         finally:
             stream.stop()
 
     def test_heartbeat_without_changes(self, database: pathlib.Path) -> None:
         stream = _Stream(web.create_app(database).test_client())
 
-        time.sleep(0.6)
+        def heartbeat() -> bool:
+            return any(": heartbeat" in chunk for chunk in stream.chunks)
+
+        assert wait_for(heartbeat)
         stream.stop()
 
-        lines = [line for chunk in stream.chunks for line in chunk.splitlines() if line]
-        assert any(line == ": heartbeat" for line in lines)
         assert _changes(stream) == 1  # only the one sent on connect
 
     def test_first_message_is_a_change(self, database: pathlib.Path) -> None:
@@ -543,7 +533,7 @@ class TestEvents:
         # restart, reconnect), so every new connection starts with a refresh
         stream = _Stream(web.create_app(database).test_client())
 
-        assert _wait_for(lambda: bool(stream.chunks), 2)
+        assert wait_for(lambda: bool(stream.chunks), 2)
         stream.stop()
 
         assert stream.chunks[0].startswith("event: tree-changed\n")

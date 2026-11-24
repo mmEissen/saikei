@@ -1,7 +1,9 @@
 import collections.abc
 import pathlib
 import threading
+import time
 
+import playwright.sync_api
 import pytest
 import syrupy.assertion
 import syrupy.extensions.single_file
@@ -22,6 +24,31 @@ def html_snapshot(
     snapshot: syrupy.assertion.SnapshotAssertion,
 ) -> syrupy.assertion.SnapshotAssertion:
     return snapshot.use_extension(HTMLSnapshotExtension)
+
+
+def wait_for(predicate: collections.abc.Callable[[], bool], seconds: float = 5) -> bool:
+    """Poll until ``predicate`` holds; False if it still does not after ``seconds``.
+
+    Tests wait on conditions, never for a fixed time: the only sleep in the tests.
+    """
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)  # noqa: TID251
+    return predicate()
+
+
+@pytest.fixture(autouse=True)
+def no_fixed_browser_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fixed waits slow the suite and still race: wait on a condition (``expect``)."""
+
+    def fail(self: playwright.sync_api.Page, timeout: float) -> None:
+        raise AssertionError(
+            "page.wait_for_timeout is banned in tests: wait on a condition"
+        )
+
+    monkeypatch.setattr(playwright.sync_api.Page, "wait_for_timeout", fail)
 
 
 def make_project(folder: pathlib.Path, *branches: tuple[int, str]) -> pathlib.Path:
