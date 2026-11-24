@@ -211,10 +211,18 @@ def test_drag_onto_descendant_does_not_reparent(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
+    reparents: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            reparents.append(request.url) if request.url.endswith("/parent") else None
+        ),
+    )
 
     _drag_onto(page, 2, 4)
 
-    expect(page.locator("#move-status")).not_to_be_empty()
+    expect(page.locator("#move-status")).to_have_text(re.compile("Moved|placed"))
+    assert reparents == []
     assert _parent_of(database, 2) == 1
 
 
