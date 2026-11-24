@@ -21,13 +21,10 @@ class _FakeRun:
 
 class TestUpgrade:
     def test_happy_path(self) -> None:
-        # Arrange
         run = _FakeRun()
 
-        # Act
         upgrade.upgrade(run)
 
-        # Assert
         assert run.calls == [
             ["uv", "tool", "upgrade", "saikei"],
             ["uv", "tool", "dir", "--bin"],
@@ -35,36 +32,28 @@ class TestUpgrade:
         ]
 
     def test_upgrade_fails(self) -> None:
-        # Arrange
         run = _FakeRun(failing_step=0)
 
-        # Act
         with pytest.raises(upgrade.UpgradeError) as error:
             upgrade.upgrade(run)
 
-        # Assert
         assert "uv tool upgrade saikei" in str(error.value)
         assert "boom" in str(error.value)
         assert len(run.calls) == 1
 
     def test_plugin_install_fails(self) -> None:
-        # Arrange
         run = _FakeRun(failing_step=2)
 
-        # Act
         with pytest.raises(upgrade.UpgradeError) as error:
             upgrade.upgrade(run)
 
-        # Assert
         assert "plugin install" in str(error.value)
 
     def test_uv_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         def which(_: str) -> None:
             return None
 
         monkeypatch.setattr(upgrade.shutil, "which", which)
 
-        # Act / Assert
         with pytest.raises(upgrade.UpgradeError, match="uv"):
             upgrade.upgrade()

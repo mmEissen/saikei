@@ -20,7 +20,7 @@
 
 ### Tests
 - test all public functions
-- use arrange act assert pattern in tests
+- use the arrange act assert pattern in tests: separate the sections with a blank line, no `# Arrange`/`# Act`/`# Assert` comments
 - use classes to structure tests:
   - `class TestSomeFunction` contains tests for `def some_function`
   - `TestSomeFunction.test_happy_path` is the bare minimum

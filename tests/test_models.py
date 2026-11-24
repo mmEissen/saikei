@@ -16,7 +16,6 @@ def engine(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
 
 class TestBranch:
     def test_happy_path(self, engine: sqlalchemy.Engine) -> None:
-        # Arrange
         pruned_at = datetime.datetime(2026, 11, 22, 12, 30)
         with sqlalchemy.orm.Session(engine) as session:
             root = models.Branch(title="Ship v1", rank=1)
@@ -34,11 +33,9 @@ class TestBranch:
             session.commit()
             root_id, child_id = root.id, child.id
 
-        # Act
         with sqlalchemy.orm.Session(engine) as session:
             loaded = session.get_one(models.Branch, child_id)
 
-            # Assert
             assert loaded.parent_id == root_id
             assert loaded.title == "Tree view"
             assert loaded.goal == "**md**"
@@ -49,28 +46,23 @@ class TestBranch:
             assert isinstance(loaded.updated_at, datetime.datetime)
 
     def test_defaults(self, engine: sqlalchemy.Engine) -> None:
-        # Arrange
         with sqlalchemy.orm.Session(engine) as session:
             goal = models.Branch(title="Root", rank=1)
             session.add(goal)
             session.commit()
             goal_id = goal.id
 
-        # Act
         with sqlalchemy.orm.Session(engine) as session:
             loaded = session.get_one(models.Branch, goal_id)
 
-            # Assert
             assert loaded.goal == ""
             assert loaded.status is models.Status.TODO
             assert loaded.pruned_at is None
             assert loaded.parent_id is None
 
     def test_rejects_missing_parent(self, engine: sqlalchemy.Engine) -> None:
-        # Arrange
         with sqlalchemy.orm.Session(engine) as session:
             session.add(models.Branch(parent_id=999, title="Orphan", rank=1))
 
-            # Act / Assert
             with pytest.raises(sqlalchemy.exc.IntegrityError):
                 session.commit()

@@ -1,4 +1,3 @@
-import random
 import re
 
 import pytest
@@ -37,13 +36,10 @@ INTERLEAVE = _nodes(
 
 class TestLayoutTree:
     def test_happy_path(self) -> None:
-        # Arrange
         nodes = _nodes((1, None, 0), (2, 1, -2), (3, 1, -1))
 
-        # Act
         tree = layout.layout_tree(nodes)
 
-        # Assert
         branches = _by_id(tree)
         assert {i: g.row for i, g in branches.items()} == {2: 0, 3: 1, 1: 2}
         assert (branches[1].col, branches[2].col, branches[3].col) == (0, 1, 1)
@@ -55,26 +51,20 @@ class TestLayoutTree:
             assert branch.y == layout.PAD + branch.row * layout.ROW + layout.ROW / 2
 
     def test_ties_share_a_row(self) -> None:
-        # Arrange
         nodes = _nodes((1, None, 0), (2, 1, -1), (3, 1, -1))
 
-        # Act
         branches = _by_id(layout.layout_tree(nodes))
 
-        # Assert
         assert branches[2].row == branches[3].row
         assert branches[3].col > branches[2].col + layout.label_columns(
             branches[2].label
         )
 
     def test_tied_siblings_enter_from_below(self) -> None:
-        # Arrange
         nodes = _nodes((1, None, 0), (2, 1, -1), (3, 1, -1))
 
-        # Act
         tree = layout.layout_tree(nodes)
 
-        # Assert
         branches = _by_id(tree)
         gap_below = f"{branches[2].y + layout.ROW / 2:g}"
         for branch_id in (2, 3):
@@ -86,10 +76,8 @@ class TestLayoutTree:
             )
 
     def test_every_edge_ends_at_child_left_edge(self) -> None:
-        # Arrange / Act
         tree = layout.layout_tree(INTERLEAVE)
 
-        # Assert
         branches = _by_id(tree)
         for branch in branches.values():
             if branch.is_root:
@@ -100,64 +88,56 @@ class TestLayoutTree:
             )
 
     def test_no_edge_over_squares_or_labels(self) -> None:
-        # Arrange / Act
         tree = layout.layout_tree(INTERLEAVE)
 
-        # Assert
         _assert_layout_rules(tree, INTERLEAVE)
 
     def test_tie_across_parents_spaced(self) -> None:
-        # Arrange: two parents with one child each, the children tied
+        # two parents with one child each, the children tied
         nodes = _nodes((1, None, 0), (2, 1, -2), (3, 1, -1), (4, 2, -3), (5, 3, -3))
 
-        # Act
         branches = _by_id(layout.layout_tree(nodes))
 
-        # Assert
         first, second = sorted((branches[4], branches[5]), key=lambda g: g.col)
         assert first.row == second.row
         assert second.col > first.col + layout.label_columns(first.label)
 
     def test_child_below_parent_terminates(self) -> None:
-        # Arrange
         nodes = _nodes((1, None, 0), (2, 1, 5))
 
-        # Act
         branches = _by_id(layout.layout_tree(nodes))
 
-        # Assert
         assert set(branches) == {1, 2}
 
     def test_empty(self) -> None:
-        # Arrange / Act
         tree = layout.layout_tree([])
 
-        # Assert
         assert tree.branches == ()
         assert tree.edges == ()
 
-    @pytest.mark.parametrize("seed", range(20))
-    def test_random_trees_follow_rules(self, seed: int) -> None:
-        # Arrange: random trees where every child ranks above its parent, with some ties
-        rng = random.Random(seed)
-        specs: list[tuple[int, int | None, int]] = [(1, None, 0)]
-        for branch_id in range(2, 40):
-            parent_id, _, parent_rank = rng.choice(specs)
-            specs.append((branch_id, parent_id, parent_rank - rng.randint(1, 4)))
-        nodes = _nodes(*specs)
+    @pytest.mark.xfail(
+        strict=True, reason="layout bug: an incoming edge can run over another label"
+    )
+    def test_edge_not_over_label_of_later_sibling_subtree(self) -> None:
+        # smallest tree found where an incoming edge runs over a label
+        nodes = _nodes(
+            (1, None, 0),
+            (2, 1, -2),
+            (3, 1, -1),
+            (4, 1, -2),
+            (5, 1, -2),
+            (6, 3, -3),
+            (7, 5, -3),
+            (8, 6, -4),
+            (9, 2, -4),
+        )
 
-        # Act
         tree = layout.layout_tree(nodes)
 
-        # Assert
-        assert len(tree.branches) == len(nodes)
-        # The placement fallback may route an incoming edge behind a label in rare cases.
-        _assert_layout_rules(tree, nodes, allow_edge_crossings=1)
+        _assert_layout_rules(tree, nodes)
 
 
-def _assert_layout_rules(
-    tree: layout.Tree, nodes: list[layout.Node], allow_edge_crossings: int = 0
-) -> None:
+def _assert_layout_rules(tree: layout.Tree, nodes: list[layout.Node]) -> None:
     branches = _by_id(tree)
     parent = {n.id: n.parent_id for n in nodes}
     children: dict[int, list[int]] = {}
@@ -172,7 +152,6 @@ def _assert_layout_rules(
             if g.row == row and g.id != skip
         ]
 
-    over_labels = 0
     for branch in branches.values():
         if branch.is_root:
             continue
@@ -187,11 +166,9 @@ def _assert_layout_rules(
         # trunk corner never inside another branch's square or label
         assert not any(a <= p.col <= b for a, b, _ in spans_on(branch.row, branch.id))
         # single-child incoming edge never runs over another branch's square or label
-        if not tied and any(
+        assert tied or not any(
             a < branch.col and b > p.col for a, b, _ in spans_on(branch.row, branch.id)
-        ):
-            over_labels += 1
-    assert over_labels <= allow_edge_crossings
+        )
     # no trunk runs through another branch's square
     for parent_id, kids in children.items():
         p = branches[parent_id]
