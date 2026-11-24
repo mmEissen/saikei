@@ -1,0 +1,3 @@
+<span class="confirm" role="alertdialog" aria-label="Confirm reparent"><span>{{ reparent.summary }}?</span>
+<button type="button" hx-post="/branches/{{ reparent.branch_id }}/parent" hx-vals='{{ {"parent": reparent.parent_id, "confirm": reparent.token} | tojson }}' hx-target="#move-status">Confirm</button>
+<button type="button" data-clear-move-status>Cancel</button></span>

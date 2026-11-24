@@ -86,6 +86,13 @@
     status.replaceChildren(error);
   }
 
+  // Cancel on a reparent confirm in the status line: nothing changes, the line clears.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-clear-move-status]")) return;
+    const status = document.getElementById("move-status");
+    if (status) status.replaceChildren();
+  });
+
   // A panel reload that fails (its branch was pruned or removed) closes the panel; a field's
   // save that fails says so, instead of leaving "Saving…" on screen.
   document.body.addEventListener("htmx:responseError", (event) => {

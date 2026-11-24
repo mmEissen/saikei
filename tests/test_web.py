@@ -1069,6 +1069,78 @@ class TestMove:
         assert _order(database) == [4, 2, 3, 1]
 
 
+def _parent_id(database: pathlib.Path, branch_id: int) -> int | None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        parent = core.get_branch(engine, branch_id).parent
+        return None if parent is None else parent.id
+    finally:
+        engine.dispose()
+
+
+class TestReparent:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/4/parent", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 200
+        assert "#4 now under #3" in response.text
+        assert _parent_id(database, 4) == 3
+
+    def test_needs_confirm_then_confirms(self, database: pathlib.Path) -> None:
+        _set(database, 1, status=models.Status.DOING)
+        _set(database, 2, status=models.Status.DOING)
+        _set(database, 4, status=models.Status.DOING)
+        client = web.create_app(database).test_client()
+        token = core.Reparent(4, 3, (3,), (2,)).token
+
+        refused = client.post("/branches/4/parent", data={"parent": "3"}, headers=HTMX)
+
+        assert refused.status_code == 409
+        assert "#4 now under #3; #3 now doing; #2 back to todo" in refused.text
+        assert token in refused.text
+        assert "data-clear-move-status" in refused.text
+        assert _parent_id(database, 4) == 2
+
+        confirmed = client.post(
+            "/branches/4/parent", data={"parent": "3", "confirm": token}, headers=HTMX
+        )
+
+        assert confirmed.status_code == 200
+        assert _parent_id(database, 4) == 3
+
+    @pytest.mark.parametrize(
+        ("branch", "data", "message"),
+        [
+            pytest.param(2, {"parent": "4"}, "cannot move under itself", id="cycle"),
+            pytest.param(4, {"parent": "99"}, "does not exist", id="parent_missing"),
+            pytest.param(4, {"parent": "x"}, "invalid parent", id="not_int"),
+            pytest.param(4, {}, "invalid parent", id="no_field"),
+            pytest.param(1, {"parent": "2"}, "trunk", id="trunk"),
+        ],
+    )
+    def test_refusals_are_422(
+        self, database: pathlib.Path, branch: int, data: dict[str, str], message: str
+    ) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post(f"/branches/{branch}/parent", data=data, headers=HTMX)
+
+        assert response.status_code == 422
+        assert message in response.text
+
+    def test_pruned_is_404(self, database: pathlib.Path) -> None:
+        _set(database, 4, pruned_at=datetime.datetime(2026, 11, 23))
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/4/parent", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 404
+
+
 class TestNoPriorityButtons:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
