@@ -30,7 +30,6 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             "tree": layout.layout_tree(nodes),
             "root_title": root_title,
             "version": core.version(),
-            "compost_count": len(core.compost(engine)),
         }
 
     @app.get("/")
@@ -39,8 +38,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     @app.get("/tree")
     def tree() -> str:
-        # The legend's compost count sits outside the tree: it rides along out of band.
-        return flask.render_template("tree.html", **render_context(), count_oob=True)
+        return flask.render_template("tree.html", **render_context())
 
     @app.get("/compost")
     def compost() -> str:

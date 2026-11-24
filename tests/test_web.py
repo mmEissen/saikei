@@ -1661,18 +1661,15 @@ class TestCompost:
         assert ids == ["3", "2", "4"]
         assert body == html_snapshot
 
-    def test_legend_count(self, database: pathlib.Path) -> None:
+    def test_button_has_no_count(self, database: pathlib.Path) -> None:
         _prune_branch(database, 3)
         client = web.create_app(database).test_client()
 
         page = client.get("/").get_data(as_text=True)
         tree = client.get("/tree").get_data(as_text=True)
 
-        assert re.search(
-            r'id="compost-button"[^>]*>Compost \(<span id="compost-count">1<', page
-        )
-        assert '<span id="compost-count" hx-swap-oob="true">1</span>' in tree
-        assert "hx-swap-oob" not in page
+        assert re.search(r'id="compost-button"[^>]*>Compost</button>', page)
+        assert "compost-count" not in page + tree
 
     def test_restore(self, database: pathlib.Path) -> None:
         _prune_branch(database, 2)

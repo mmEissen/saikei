@@ -411,7 +411,6 @@ def test_compost_opens_and_closes(
     page.goto(f"{live_url}/#compost")
     compost = page.locator("#panel .compost-panel")
     expect(compost).to_be_visible()
-    expect(page.locator("#compost-count")).to_have_text("1")
     compost.locator("[data-close-panel]").click()
     expect(page.locator("#panel")).to_be_empty()
 
@@ -431,7 +430,6 @@ def test_compost_follows_tree_changes(
     _prune(database, 3)
 
     expect(compost.locator('.compost-branch[data-branch-id="3"]')).to_be_visible()
-    expect(page.locator("#compost-count")).to_have_text("2")
     expect(page.locator("#panel .compost-panel")).to_be_visible()
 
 
