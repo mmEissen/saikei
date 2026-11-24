@@ -428,12 +428,24 @@ class TestIndex:
         assert 'hx-get="/tree"' in body
         assert 'hx-trigger="sse:tree-changed"' in body
 
-    def test_legend_below_tree(self, database: pathlib.Path) -> None:
+    def test_status_bar_below_tree(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/").get_data(as_text=True)
 
-        assert body.index('class="layout"') < body.index('class="legend"')
+        assert body.index('class="layout"') < body.index('class="status-bar"')
+
+    def test_no_legend_compost_button_first(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/").get_data(as_text=True)
+
+        bar = body.split('class="status-bar"', 1)[1].split("</div>", 1)[0]
+        assert "legend" not in body
+        assert "To do" not in body
+        assert bar.lstrip(">\n ").startswith(
+            '<button type="button" id="compost-button"'
+        )
 
     def test_no_priority_explanation(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()

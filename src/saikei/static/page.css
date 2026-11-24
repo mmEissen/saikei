@@ -21,11 +21,7 @@ body {
 header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 h1 { font-size: 1.4rem; margin: 0; }
 .version { font-size: .8rem; color: var(--muted); }
-.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: var(--muted); }
-.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
-.legend .done { background: var(--done); }
-.legend .doing { background: var(--doing); }
-.legend .todo { background: var(--todo); }
+.status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: .8rem; color: var(--muted); }
 .canvas {
   overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel);
@@ -152,11 +148,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 
 /* Compost: pruned branches in the side panel, dragged back onto the tree. */
-.legend .compost-button {
+.status-bar .compost-button {
   font: inherit; color: inherit; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
   background: none; cursor: pointer;
 }
-.legend .compost-button:hover, .legend .compost-button:focus-visible { color: var(--fg); background: var(--line); }
+.status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
 .compost-panel header { justify-content: space-between; }
 .compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
 .compost-panel ul { list-style: none; margin: 0; padding: 0; }
