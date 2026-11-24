@@ -51,11 +51,12 @@
       const id = openBranchId();
       if (id) history.replaceState(null, "", `#branch-${id}`);
       markSelected();
-      // After creating a sub-branch the server marks where to continue typing.
+      // The server marks where to continue: a field after creating a sub-branch (cursor at
+      // the end), or the Confirm button of a status change.
       const next = panel.querySelector("[data-autofocus]");
       if (next) {
         next.focus();
-        next.setSelectionRange(next.value.length, next.value.length);
+        if (next.matches("input, textarea")) next.setSelectionRange(next.value.length, next.value.length);
       }
     }
   });

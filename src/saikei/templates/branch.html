@@ -8,7 +8,18 @@
     <span class="branch-id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
-  <p class="status status-{{ branch.status.value }}">{{ branch.status.value }}</p>
+  <div class="status-buttons" role="group" aria-label="Status">
+    {%- for value in ('todo', 'doing', 'done') %}
+    <button type="button"{% if branch.status.value == value %} class="status-{{ value }}" aria-pressed="true"{% else %} aria-pressed="false"{% endif %} hx-post="/branches/{{ branch.id }}/status" hx-vals='{"status": "{{ value }}"}' hx-target="#panel">{{ value }}</button>
+    {%- endfor %}
+  </div>
+  {%- if change %}
+  <div class="status-confirm" role="alertdialog" aria-label="Confirm status change">
+    <p>{{ change.summary }}</p>
+    <button type="button" hx-post="/branches/{{ branch.id }}/status" hx-vals='{"status": "{{ change.status.value }}", "confirm": "{{ change.token }}"}' hx-target="#panel" data-autofocus>Confirm</button>
+    <button type="button" hx-get="/branches/{{ branch.id }}" hx-target="#panel">Cancel</button>
+  </div>
+  {%- endif %}
   <dl>
     <dt>Parent</dt>
     <dd>{% if branch.parent_id is not none %}{{ branch_link(branch.parent_id, branch.parent_title) }}{% else %}–{% endif %}</dd>
@@ -27,5 +38,5 @@
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
   </section>
-  <p id="save-status" class="save-status" aria-live="polite"></p>
+  <p id="save-status" class="save-status" aria-live="polite">{% if message %}<span class="saved">{{ message }}</span>{% endif %}</p>
 </div>

@@ -50,10 +50,17 @@ h1 { font-size: 1.4rem; margin: 0; }
   color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
 .branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--line); }
-.branch-panel .status { display: inline-block; font-size: .8rem; padding: 2px 8px; border-radius: 999px; color: #fff; margin: 8px 0; }
-.branch-panel .status-done { background: var(--done); }
-.branch-panel .status-doing { background: var(--doing); }
-.branch-panel .status-todo { background: var(--todo); }
+.branch-panel .status-buttons { display: flex; gap: 4px; margin: 8px 0; }
+.branch-panel .status-buttons button {
+  font: inherit; font-size: .8rem; padding: 2px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: none; color: var(--muted);
+}
+.branch-panel .status-buttons button[aria-pressed="true"] { color: #fff; border-color: transparent; }
+.branch-panel .status-buttons .status-done { background: var(--done); }
+.branch-panel .status-buttons .status-doing { background: var(--doing); }
+.branch-panel .status-buttons .status-todo { background: var(--todo); }
+.branch-panel .status-confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
+.branch-panel .status-confirm p { margin: 0 0 8px; }
 .branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
 .branch-panel dt { color: var(--muted); }
 .branch-panel dd { margin: 0; overflow-wrap: anywhere; }

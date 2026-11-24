@@ -6,7 +6,7 @@ import pathlib
 import click
 import sqlalchemy
 
-from saikei import core, db, web
+from saikei import core, db, models, web
 
 _logger = logging.getLogger(__name__)
 
@@ -137,6 +137,37 @@ def move(branch_id: int, above: int | None, below: int | None, tie: int | None) 
         engine.dispose()
     if result.message is not None:
         click.echo(result.message)
+
+
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("status", type=click.Choice([status.value for status in models.Status]))
+@click.option(
+    "--confirm", metavar="TOKEN", help="Apply a change shown by an earlier run."
+)
+def status(branch_id: int, status: str, confirm: str | None) -> None:
+    """Set the status of branch ID.
+
+    Doing moves the branch to the top priority and makes it the only focus; when that moves
+    it or sets other branches back to todo, nothing changes and the change is printed with a
+    token: run again with --confirm TOKEN to apply exactly that change.
+    """
+    engine = _open_project()
+    try:
+        core.set_status(engine, branch_id, models.Status(status), confirmed=confirm)
+    except core.ConfirmationNeededError as error:
+        raise click.ClickException(
+            f"{error.change.summary}. Run again with --confirm {error.change.token}"
+        ) from error
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.BranchDoneError,
+        core.OpenChildrenError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
 
 
 @main.command(name="list")

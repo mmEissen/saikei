@@ -640,3 +640,79 @@ class TestMove:
         # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
+
+
+def _status(project: pathlib.Path, branch_id: int) -> models.Status:
+    engine = core.open_project(project)
+    try:
+        return core.get_branch(engine, branch_id).status
+    finally:
+        engine.dispose()
+
+
+class TestStatus:
+    """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["status", "4", "doing"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert _status(move_project, 4) is models.Status.DOING
+
+    def test_needs_confirm(self, move_project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+        token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
+        refused = runner.invoke(cli.main, ["status", "3", "doing"])
+        assert refused.exit_code == 1
+        assert refused.output == (
+            "Error: #3 moves to top priority; #1 now doing. "
+            f"Run again with --confirm {token}\n"
+        )
+        assert _order(move_project) == [(0, 4), (1, 2), (2, 3), (3, 1)]
+
+        # Act
+        result = runner.invoke(cli.main, ["status", "3", "doing", "--confirm", token])
+
+        # Assert
+        assert result.exit_code == 0
+        assert _order(move_project)[0] == (0, 3)
+        assert _status(move_project, 3) is models.Status.DOING
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            pytest.param(["99", "done"], "branch 99 does not exist", id="missing"),
+            pytest.param(
+                ["2", "done"], "branch 2 has open sub-branches #4", id="open_children"
+            ),
+        ],
+    )
+    def test_refusals(
+        self, move_project: pathlib.Path, args: list[str], message: str
+    ) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["status", *args])
+
+        # Assert
+        assert result.exit_code == 1
+        assert message in result.output
+
+    def test_invalid_status(self, move_project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["status", "2", "finished"])
+
+        # Assert
+        assert result.exit_code == 2
