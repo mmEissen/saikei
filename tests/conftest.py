@@ -46,7 +46,10 @@ def live_url(database: pathlib.Path) -> collections.abc.Iterator[str]:
     server = werkzeug.serving.make_server(
         "127.0.0.1", 0, web.create_app(database), threaded=True
     )
-    thread = threading.Thread(target=server.serve_forever)
+    # A short poll interval makes shutdown() return quickly (default 0.5s).
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}
+    )
     thread.start()
     yield f"http://127.0.0.1:{server.port}"
     server.shutdown()
