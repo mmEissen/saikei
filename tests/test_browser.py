@@ -70,14 +70,20 @@ def test_cmd_z_undoes_and_redoes(
     expect(page.locator("#history-status")).to_have_text("Redid: title #3 (agent)")
 
 
-def test_cmd_z_in_field_is_text_undo(
-    page: playwright.sync_api.Page, live_url: str
-) -> None:
+def _record_posts(page: playwright.sync_api.Page) -> list[str]:
+    """URLs of the POST requests the page sends from now on."""
     posts: list[str] = []
     page.on(
         "request",
         lambda request: posts.append(request.url) if request.method == "POST" else None,
     )
+    return posts
+
+
+def test_cmd_z_in_field_is_text_undo(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    posts = _record_posts(page)
     page.goto(live_url)
     page.locator('a.branch[data-branch-id="4"]').click()
     field = page.locator(".branch-panel .goal-field")
@@ -118,14 +124,14 @@ def _open_panel(page: playwright.sync_api.Page, branch_id: int) -> None:
 def test_goal_saves_after_5s_idle(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
+    posts = _record_posts(page)
     page.clock.install()
     page.goto(live_url)
     _open_panel(page, 4)
     page.locator(".branch-panel .goal-field").press_sequentially("why")
 
     page.clock.run_for(4000)
-    page.wait_for_timeout(300)
-    assert _goal(database, 4) == ""
+    assert not any(url.endswith("/goal") for url in posts)
 
     page.clock.run_for(1500)
     _wait_for_goal(database, 4, "why")
@@ -469,6 +475,7 @@ def test_drag_sub_branch_from_compost(
 def test_compost_drag_cancels(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
+    posts = _record_posts(page)
     _prune(database, 2)
     page.goto(live_url)
     _open_compost(page)
@@ -484,7 +491,7 @@ def test_compost_drag_cancels(
     page.keyboard.press("Escape")
     page.mouse.up()
 
-    page.wait_for_timeout(300)
+    assert not any(url.endswith("/restore") for url in posts)
     expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
     expect(page.locator("#panel .compost-panel")).to_be_visible()
     assert _parent_of(database, 2) == 1
@@ -507,6 +514,7 @@ def test_compost_drag_inside_overlay_panel_cancels(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     # At narrow widths the panel covers the tree: branches hidden under it are no targets.
+    posts = _record_posts(page)
     _prune(database, 2)
     page.set_viewport_size({"width": 380, "height": 700})
     page.goto(f"{live_url}/#compost")
@@ -517,7 +525,7 @@ def test_compost_drag_inside_overlay_panel_cancels(
 
     _drag_from_compost(page, 2, hidden["x"] + 4, hidden["y"] + hidden["height"] / 2)
 
-    page.wait_for_timeout(300)
+    assert not any(url.endswith("/restore") for url in posts)
     expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
     assert _parent_of(database, 2) == 1
 
