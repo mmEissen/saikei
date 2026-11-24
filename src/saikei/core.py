@@ -1,6 +1,7 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
 import dataclasses
+import datetime
 import enum
 import hashlib
 import os
@@ -145,6 +146,11 @@ class TrunkMoveError(Exception):
         super().__init__("the trunk cannot be moved")
 
 
+class TrunkPruneError(Exception):
+    def __init__(self) -> None:
+        super().__init__("the trunk cannot be pruned")
+
+
 class SameBranchMoveError(ValueError):
     def __init__(self) -> None:
         super().__init__("a branch cannot be moved relative to itself")
@@ -165,11 +171,7 @@ def create_branch(
     """
     _require_title(title)
     with db.write_session(engine) as session:
-        parent = session.get(models.Branch, parent_id)
-        if parent is None:
-            raise BranchNotFoundError(parent_id)
-        if parent.pruned_at is not None:
-            raise BranchPrunedError(parent_id)
+        parent = _editable_branch(session, parent_id)
         if parent.status is models.Status.DONE:
             raise BranchDoneError(parent_id)
         session.execute(
@@ -537,6 +539,70 @@ def set_status(
         return change
 
 
+@dataclasses.dataclass(frozen=True)
+class Prune:
+    """What ``prune_branch`` does (or would do) to the tree."""
+
+    branch_id: int
+    descendants: tuple[int, ...]
+    """Visible branches below it, pruned along with it, ascending ids."""
+
+    @property
+    def token(self) -> str:
+        """Short fingerprint: equal prunes have equal tokens."""
+        fields = (self.branch_id, self.descendants)
+        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+    @property
+    def summary(self) -> str:
+        if not self.descendants:
+            return f"prunes #{self.branch_id}"
+        listed = ", ".join(f"#{branch_id}" for branch_id in self.descendants)
+        return f"prunes #{self.branch_id} and sub-branches {listed}"
+
+
+class PruneConfirmationNeededError(Exception):
+    """Pruning is not confirmed with the prune's token; nothing was changed."""
+
+    def __init__(self, prune: Prune) -> None:
+        super().__init__(prune.summary)
+        self.prune = prune
+
+
+def prune_branch(
+    engine: sqlalchemy.Engine, branch_id: int, *, confirmed: str | None = None
+) -> Prune:
+    """Prune a branch: it and everything below it leave the tree for good.
+
+    Only the branch itself is marked; its descendants are hidden by the pruned ancestor (see
+    ``tree_nodes``). Statuses and ranks stay as they are. Every prune needs ``confirmed`` to
+    be its ``token``, which covers the sub-branches too, so a token goes stale when the
+    subtree changes.
+
+    Raises
+    ------
+    PruneConfirmationNeededError
+        ``confirmed`` is not the prune's ``token``.
+    BranchNotFoundError, BranchPrunedError, TrunkPruneError
+        Nothing is changed. Not visible counts as pruned.
+    """
+    with db.write_session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        rows = _rows(session)
+        if not any(branch in row for row in rows):
+            raise BranchPrunedError(branch_id)
+        if branch.parent_id is None:
+            raise TrunkPruneError()
+        prune = Prune(branch_id, tuple(sorted(_descendant_ids(branch_id, rows))))
+        if confirmed != prune.token:
+            raise PruneConfirmationNeededError(prune)
+        branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        session.commit()
+        return prune
+
+
 def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:
     children: dict[int, list[int]] = {}
     for row in rows:
@@ -628,27 +694,22 @@ def list_branches(
     engine: sqlalchemy.Engine, include_done: bool = False
 ) -> list[BranchView]:
     """Return the branches to do and doing (and done with ``include_done``), highest priority
-    first. Pruned branches are left out."""
-    statuses = [models.Status.TODO, models.Status.DOING]
+    first. Only visible branches are listed (see ``tree_nodes``)."""
+    statuses = {models.Status.TODO, models.Status.DOING}
     if include_done:
-        statuses.append(models.Status.DONE)
-    query = (
-        sqlalchemy.select(models.Branch)
-        .where(models.Branch.pruned_at.is_(None), models.Branch.status.in_(statuses))
-        .order_by(*_by_priority())
-    )
+        statuses.add(models.Status.DONE)
     views: list[BranchView] = []
     with sqlalchemy.orm.Session(engine) as session:
-        previous_rank: int | None = None
         shown_rank = -1
-        for branch in session.scalars(query):
-            if branch.rank != previous_rank:
+        for row in _rows(session):
+            listed = [branch for branch in row if branch.status in statuses]
+            if listed:
                 shown_rank += 1
-                previous_rank = branch.rank
-            views.append(
+            views.extend(
                 BranchView(
                     shown_rank, branch.id, branch.status, branch.title, branch.parent_id
                 )
+                for branch in listed
             )
     return views
 
@@ -732,9 +793,10 @@ def edit_goal(engine: sqlalchemy.Engine, branch_id: int, goal: str) -> None:
 
 
 def _editable_branch(session: sqlalchemy.orm.Session, branch_id: int) -> models.Branch:
+    """The branch, if it exists and is visible (see ``tree_nodes``)."""
     branch = session.get(models.Branch, branch_id)
     if branch is None:
         raise BranchNotFoundError(branch_id)
-    if branch.pruned_at is not None:
+    if not any(branch in row for row in _rows(session)):
         raise BranchPrunedError(branch_id)
     return branch

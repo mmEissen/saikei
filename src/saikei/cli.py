@@ -170,6 +170,34 @@ def status(branch_id: int, status: str, confirm: str | None) -> None:
         engine.dispose()
 
 
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
+@click.option(
+    "--confirm", metavar="TOKEN", help="Apply a prune shown by an earlier run."
+)
+def prune(branch_id: int, confirm: str | None) -> None:
+    """Prune branch ID and its sub-branches from the tree, for good.
+
+    Nothing changes on the first run: it prints what would be pruned and a token. Run again
+    with --confirm TOKEN to prune exactly that.
+    """
+    engine = _open_project()
+    try:
+        core.prune_branch(engine, branch_id, confirmed=confirm)
+    except core.PruneConfirmationNeededError as error:
+        raise click.ClickException(
+            f"{error.prune.summary}. Run again with --confirm {error.prune.token}"
+        ) from error
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.TrunkPruneError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
 @main.command(name="list")
 @click.option("--all", "include_done", is_flag=True, help="Also show done branches.")
 def list_(include_done: bool) -> None:

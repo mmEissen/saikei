@@ -1314,3 +1314,99 @@ class TestStatusButtons:
         for status in ("todo", "doing", "done"):
             assert f'"status": "{status}"' in body
         assert body.count('aria-pressed="true"') == 1
+
+
+class TestPrune:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+        token = core.Prune(2, (4,)).token
+        dialog = client.post("/branches/2/prune", headers=HTMX)
+        body = dialog.get_data(as_text=True)
+        assert dialog.status_code == 409
+        assert "prunes #2 and sub-branches #4" in body
+        assert token in body
+        assert client.get("/branches/2").status_code == 200
+
+        # Act
+        response = client.post(
+            "/branches/2/prune", data={"confirm": token}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 200
+        assert response.get_data(as_text=True) == ""
+        assert client.get("/branches/2").status_code == 404
+        assert client.get("/branches/4").status_code == 404
+
+    def test_stale_token(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/2/prune", data={"confirm": "00000000"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 409
+        assert client.get("/branches/2").status_code == 200
+
+    def test_trunk(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        response = client.post(
+            "/branches/1/prune", data={"confirm": "00000000"}, headers=HTMX
+        )
+
+        # Assert
+        assert response.status_code == 422
+        assert "the trunk cannot be pruned" in response.get_data(as_text=True)
+        assert response.headers["HX-Retarget"] == "#save-status"
+
+    def test_requires_htmx(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+        token = core.Prune(3, ()).token
+
+        # Act
+        response = client.post("/branches/3/prune", data={"confirm": token})
+
+        # Assert
+        assert response.status_code == 403
+        assert client.get("/branches/3").status_code == 200
+
+
+class TestPruneButton:
+    @pytest.mark.parametrize(
+        ("branch_id", "shown"),
+        [
+            pytest.param(3, True, id="branch"),
+            pytest.param(1, False, id="trunk"),
+        ],
+    )
+    def test_happy_path(
+        self, database: pathlib.Path, branch_id: int, shown: bool
+    ) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get(f"/branches/{branch_id}").get_data(as_text=True)
+
+        # Assert
+        assert (f'hx-post="/branches/{branch_id}/prune"' in body) is shown
+
+    def test_empty_panel_closes(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Assert
+        assert "if (!id) closePanel();" in script

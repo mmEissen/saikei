@@ -59,8 +59,8 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-panel .status-buttons .status-done { background: var(--done); }
 .branch-panel .status-buttons .status-doing { background: var(--doing); }
 .branch-panel .status-buttons .status-todo { background: var(--todo); }
-.branch-panel .status-confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
-.branch-panel .status-confirm p { margin: 0 0 8px; }
+.branch-panel .confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
+.branch-panel .confirm p { margin: 0 0 8px; }
 .branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
 .branch-panel dt { color: var(--muted); }
 .branch-panel dd { margin: 0; overflow-wrap: anywhere; }

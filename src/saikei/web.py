@@ -44,8 +44,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     @app.get("/branches/<int:branch_id>")
     def branch(branch_id: int) -> str:
-        if branch_id not in {node.id for node in core.tree_nodes(engine)}:
-            flask.abort(404)
+        require_shown_branch(branch_id)
         return flask.render_template(
             "branch.html", branch=core.get_branch(engine, branch_id)
         )
@@ -137,6 +136,30 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             )
         )
 
+    @app.post("/branches/<int:branch_id>/prune")
+    def prune(branch_id: int) -> flask.Response:
+        require_shown_branch(branch_id)
+        confirmed = flask.request.form.get("confirm")
+        try:
+            core.prune_branch(engine, branch_id, confirmed=confirmed)
+        except core.PruneConfirmationNeededError as error:
+            return flask.make_response(
+                flask.render_template(
+                    "branch.html",
+                    branch=core.get_branch(engine, branch_id),
+                    prune=error.prune,
+                ),
+                409,
+            )
+        except (
+            core.BranchNotFoundError,
+            core.BranchPrunedError,
+            core.TrunkPruneError,
+        ) as error:
+            return status_line_error(str(error))
+        # An empty panel closes it.
+        return flask.make_response("")
+
     def status_line_error(message: str) -> flask.Response:
         """A 422 shown in the panel's status line, leaving the rest of the panel as is."""
         response = flask.make_response(
@@ -162,9 +185,12 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         message = result.message or "Moved"
         return flask.render_template("save_status.html", message=message), 200
 
-    def require_shown_branch_and_field(branch_id: int, field: str) -> str:
+    def require_shown_branch(branch_id: int) -> None:
         if branch_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
+
+    def require_shown_branch_and_field(branch_id: int, field: str) -> str:
+        require_shown_branch(branch_id)
         value = flask.request.form.get(field)
         if value is None:
             flask.abort(400)
