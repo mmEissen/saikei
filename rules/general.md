@@ -14,15 +14,7 @@
 - Don't address tech debt for its own sake, but work it into delivering user value
 
 ## Issue tracking
-- Issues must deliver user value
-- Issues must define a root goal
-- Estimate issues with t-shirt sizes. Roughly how long would it take one engineer to build:
-  - XS under an hour
-  - S a few hours
-  - M about a day
-  - L several days
-  - XL more than a week
-- Issues with estimates L or larger must be split before starting
+- Plan work in bonsai and follow the bonsai skills (`/bonsai:using-bonsai`)
 
 ## Version control
 - Use git for version control
