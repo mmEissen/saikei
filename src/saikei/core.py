@@ -698,27 +698,22 @@ def list_branches(
     engine: sqlalchemy.Engine, include_done: bool = False
 ) -> list[BranchView]:
     """Return the branches to do and doing (and done with ``include_done``), highest priority
-    first. Pruned branches are left out."""
-    statuses = [models.Status.TODO, models.Status.DOING]
+    first. Only visible branches are listed (see ``tree_nodes``)."""
+    statuses = {models.Status.TODO, models.Status.DOING}
     if include_done:
-        statuses.append(models.Status.DONE)
-    query = (
-        sqlalchemy.select(models.Branch)
-        .where(models.Branch.pruned_at.is_(None), models.Branch.status.in_(statuses))
-        .order_by(*_by_priority())
-    )
+        statuses.add(models.Status.DONE)
     views: list[BranchView] = []
     with sqlalchemy.orm.Session(engine) as session:
-        previous_rank: int | None = None
         shown_rank = -1
-        for branch in session.scalars(query):
-            if branch.rank != previous_rank:
+        for row in _rows(session):
+            listed = [branch for branch in row if branch.status in statuses]
+            if listed:
                 shown_rank += 1
-                previous_rank = branch.rank
-            views.append(
+            views.extend(
                 BranchView(
                     shown_rank, branch.id, branch.status, branch.title, branch.parent_id
                 )
+                for branch in listed
             )
     return views
 

@@ -396,6 +396,19 @@ class TestListGoals:
         # Assert
         assert [v.title for v in views] == ["B", "Root"]
 
+    def test_hides_pruned_subtree(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        # Arrange
+        core.create_branch(project_engine, tree["A"], "A1")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        # Act
+        views = core.list_branches(project_engine, include_done=True)
+
+        # Assert
+        assert [v.title for v in views] == ["B", "Root"]
+
     def test_dense_rank_for_ties(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:
