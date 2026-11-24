@@ -41,7 +41,7 @@
       {%- set adding = focus == 'new-child' %}
       <button type="button" class="add-child"{% if adding %} hidden{% endif %}>+ Add child</button>
       <div class="new-child"{% if not adding %} hidden{% endif %}>
-        <input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if adding %} data-autofocus{% endif %}>
+        <div class="new-child-line"><span class="square n-todo"></span><input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if adding %} data-autofocus{% endif %}></div>
         <p class="key-hints" id="new-child-hints"><kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another</p>
       </div>
       {%- elif not branch.children %}–

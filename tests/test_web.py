@@ -422,6 +422,20 @@ class TestIndex:
         assert 'hx-get="/tree"' in body
         assert 'hx-trigger="sse:tree-changed"' in body
 
+    def test_legend_below_tree(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/").get_data(as_text=True)
+
+        assert body.index('class="layout"') < body.index('class="legend"')
+
+    def test_no_priority_explanation(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/").get_data(as_text=True)
+
+        assert "Higher row" not in body
+
     def test_uses_only_local_scripts(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -751,6 +765,17 @@ class TestNewChildField:
         assert "<form" not in body
         for needle in ("shiftKey", "stay", "data-autofocus", ".add-child"):
             assert needle in script
+
+    def test_new_child_field_has_todo_square(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/2").get_data(as_text=True)
+
+        new_child = _children_entry(body).split('class="new-child"', 1)[1]
+        assert re.search(
+            r'<span class="square n-todo"></span>\s*<input class="new-child-field"',
+            new_child,
+        )
 
     def test_open_after_stay(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()

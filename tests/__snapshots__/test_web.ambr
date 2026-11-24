@@ -21,7 +21,7 @@
         <div><a class="ref" href="#branch-4" hx-get="/branches/4" hx-target="#panel"><span class="square n-todo"></span>C <span class="id">#4</span></a></div>
         <button type="button" class="add-child">+ Add child</button>
         <div class="new-child" hidden>
-          <input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel">
+          <div class="new-child-line"><span class="square n-todo"></span><input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"></div>
           <p class="key-hints" id="new-child-hints"><kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another</p>
         </div>
       </dd>
