@@ -142,6 +142,38 @@ def move(branch_id: int, above: int | None, below: int | None, tie: int | None) 
 
 @main.command()
 @click.argument("branch_id", metavar="ID", type=int)
+@click.argument("parent_id", metavar="PARENT", type=int)
+@click.option(
+    "--confirm", metavar="TOKEN", help="Apply a reparent shown by an earlier run."
+)
+def reparent(branch_id: int, parent_id: int, confirm: str | None) -> None:
+    """Make PARENT the parent of branch ID; it moves directly above its new parent.
+
+    When a doing branch moves, the doing path changes with it: nothing changes on the first
+    run, it prints the change and a token. Run again with --confirm TOKEN to apply exactly
+    that change. Done branches are not reparented.
+    """
+    engine = _open_project()
+    try:
+        core.reparent_branch(engine, branch_id, parent_id, confirmed=confirm)
+    except core.ReparentConfirmationNeededError as error:
+        raise click.ClickException(
+            f"{error.reparent.summary}. Run again with --confirm {error.reparent.token}"
+        ) from error
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.BranchDoneError,
+        core.TrunkMoveError,
+        core.ReparentCycleError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
 @click.argument("status", type=click.Choice([status.value for status in models.Status]))
 @click.option(
     "--confirm", metavar="TOKEN", help="Apply a change shown by an earlier run."

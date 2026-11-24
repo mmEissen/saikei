@@ -593,6 +593,49 @@ class TestStatus:
         assert result.exit_code == 2
 
 
+class TestReparent:
+    """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["reparent", "4", "3"])
+
+        assert result.exit_code == 0
+        assert result.output == ""
+        show = runner.invoke(cli.main, ["show", "4"])
+        assert "Parent: #3 B\n" in show.output
+        assert [branch_id for _, branch_id in _order(move_project)] == [2, 4, 3, 1]
+
+    def test_doing_needs_confirm(self, move_project: pathlib.Path) -> None:
+        engine = core.open_project(move_project)
+        core.set_status(engine, 4, models.Status.DOING)
+        engine.dispose()
+        runner = click.testing.CliRunner()
+        token = core.Reparent(4, 3, (3,), (2,)).token
+        refused = runner.invoke(cli.main, ["reparent", "4", "3"])
+        assert refused.exit_code == 1
+        assert refused.output == (
+            "Error: #4 now under #3; #3 now doing; #2 back to todo. "
+            f"Run again with --confirm {token}\n"
+        )
+
+        result = runner.invoke(cli.main, ["reparent", "4", "3", "--confirm", token])
+
+        assert result.exit_code == 0
+        assert "Parent: #3 B\n" in runner.invoke(cli.main, ["show", "4"]).output
+
+    def test_cycle_refused(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["reparent", "2", "4"])
+
+        assert result.exit_code == 1
+        assert result.output == (
+            "Error: branch 4 is 2 or under it; a branch cannot move under itself\n"
+        )
+
+
 class TestPrune:
     """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
 
