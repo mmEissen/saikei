@@ -1,6 +1,7 @@
 import json
 import pathlib
 import re
+import subprocess
 
 import click
 import pytest
@@ -124,3 +125,53 @@ class TestSessionStartOutput:
         # Assert
         assert output is not None
         assert database.stat().st_size == 0
+
+
+class _FakeRun:
+    def __init__(self, failing_step: int | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.failing_step = failing_step
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        code = 1 if len(self.calls) == self.failing_step else 0
+        self.calls.append(argv)
+        return subprocess.CompletedProcess(argv, code, stdout="boom", stderr="")
+
+
+class TestInstall:
+    def test_runs_steps_in_order(self) -> None:
+        # Arrange
+        run = _FakeRun()
+
+        # Act
+        plugin.install(run)
+
+        # Assert
+        assert run.calls == [
+            ["claude", "plugin", "marketplace", "add", str(plugin.PLUGIN_DIR)],
+            ["claude", "plugin", "install", "bonsai@saikei"],
+        ]
+
+    def test_step_fails(self) -> None:
+        # Arrange
+        run = _FakeRun(failing_step=0)
+
+        # Act
+        with pytest.raises(plugin.InstallError) as error:
+            plugin.install(run)
+
+        # Assert
+        assert "claude plugin marketplace add" in str(error.value)
+        assert "boom" in str(error.value)
+        assert len(run.calls) == 1
+
+    def test_claude_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Arrange
+        def which(_: str) -> None:
+            return None
+
+        monkeypatch.setattr(plugin.shutil, "which", which)
+
+        # Act / Assert
+        with pytest.raises(plugin.InstallError, match="claude"):
+            plugin.install()

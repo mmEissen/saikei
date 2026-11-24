@@ -321,3 +321,18 @@ def hook_session_start() -> None:
     output = plugin.session_start_output(pathlib.Path.cwd())
     if output is not None:
         click.echo(output)
+
+
+@main.group(name="plugin")
+def plugin_() -> None:
+    """The bonsai Claude Code plugin."""
+
+
+@plugin_.command(name="install")
+def plugin_install() -> None:
+    """Install or re-point the bonsai plugin in Claude Code, for the current user."""
+    try:
+        plugin.install()
+    except plugin.InstallError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo("Installed bonsai plugin. Restart Claude Code to load it.")
