@@ -39,15 +39,20 @@ bonsai move ID --above|--below|--tie OTHER
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
 bonsai prune ID [--confirm TOKEN]
+bonsai undo [--confirm TOKEN]             # take back the newest change, yours or the user's
+bonsai redo [--confirm TOKEN]
 bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
 ```
 
 ## What you may do without asking
 
 - Free: `bonsai list`, `bonsai show`, `bonsai status ID doing`,
-  `bonsai status ID done`.
+  `bonsai status ID done`, and `bonsai undo` / `bonsai redo` of your own
+  changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
-  `bonsai move`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`.
+  `bonsai move`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`,
+  and `bonsai undo` / `bonsai redo` of a change the user made (the command
+  asks for a token then).
   Propose the exact change (titles, goals, positions), apply it after they
   agree.
 - `--confirm TOKEN`: some commands change nothing and exit with an error

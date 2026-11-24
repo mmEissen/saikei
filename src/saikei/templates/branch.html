@@ -9,11 +9,11 @@
     <button type="button" hx-get="/branches/{{ branch.id }}" hx-target="#panel">Cancel</button>
   </div>
 {%- endmacro -%}
-{%- set autosave = 'input changed delay:500ms, blur changed' -%}
+{%- set autosave = 'input changed delay:5s, blur changed' -%}
 <div class="branch-panel" data-branch-id="{{ branch.id }}" hx-get="/branches/{{ branch.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
   <header{% if branch.status.value == 'done' %} class="done"{% endif %}>
     <button type="button" class="status-trigger" popovertarget="status-menu" aria-haspopup="menu" aria-label="Status: {{ branch.status.value }}"><span class="square n-{{ branch.status.value }}"></span></button>
-    <input class="title-field" name="title" value="{{ branch.title }}" aria-label="Title" autocomplete="off" hx-post="/branches/{{ branch.id }}/title" hx-trigger="{{ autosave }}" hx-target="#save-status">
+    <input class="title-field" name="title" value="{{ branch.title }}" aria-label="Title" autocomplete="off" hx-post="/branches/{{ branch.id }}/title" hx-trigger="{{ autosave }}, keydown[key=='Enter']" hx-target="#save-status">
     <span class="id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>

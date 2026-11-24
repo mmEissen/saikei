@@ -226,7 +226,11 @@ class TestBranchPanel:
         assert 'name="goal"' in body
         assert 'hx-post="/branches/2/title"' in body
         assert 'hx-post="/branches/2/goal"' in body
-        assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
+        assert (
+            "hx-trigger=\"input changed delay:5s, blur changed, keydown[key=='Enter']\""
+            in body
+        )
+        assert body.count('hx-trigger="input changed delay:5s, blur changed"') == 1
         assert body.count('hx-target="#save-status"') == 2
         assert 'id="save-status"' in body
 
@@ -1433,3 +1437,67 @@ class TestColorScheme:
                 for background in ("bg", "panel"):
                     ratio = _contrast(palette[text], palette[background])
                     assert ratio >= 4.5, (text, background, round(ratio, 2))
+
+
+class TestUndoRedo:
+    def test_undo_then_redo(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        core.edit_title(engine, 2, "A2")
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        undone = client.post("/undo", headers=HTMX)
+        assert undone.status_code == 200
+        assert "Undid: title #2 (agent)" in undone.text
+        assert _title(database, 2) == "A"
+
+        redone = client.post("/redo", headers=HTMX)
+        assert redone.status_code == 200
+        assert "Redid: title #2 (agent)" in redone.text
+        assert _title(database, 2) == "A2"
+
+    def test_nothing_to_redo(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post("/redo", headers=HTMX)
+
+        assert response.status_code == 200
+        assert "Nothing to redo" in response.text
+
+    def test_nothing_to_undo(self, tmp_path: pathlib.Path) -> None:
+        client = web.create_app(make_project(tmp_path)).test_client()
+
+        response = client.post("/undo", headers=HTMX)
+
+        assert response.status_code == 200
+        assert "Nothing to undo" in response.text
+
+    def test_mismatch_is_422(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        core.edit_title(engine, 2, "A2")
+        engine.dispose()
+        _set(database, 2, title="outside")
+        client = web.create_app(database).test_client()
+
+        response = client.post("/undo", headers=HTMX)
+
+        assert response.status_code == 422
+        assert "the tree changed outside the history" in response.text
+        assert _title(database, 2) == "outside"
+
+    @pytest.mark.parametrize("path", ["/undo", "/redo"])
+    def test_needs_htmx(self, database: pathlib.Path, path: str) -> None:
+        client = web.create_app(database).test_client()
+
+        assert client.post(path).status_code == 403
+        assert (
+            client.post(
+                path, headers={**HTMX, "Origin": "https://evil.example"}
+            ).status_code
+            == 403
+        )
+
+    def test_page_has_history_status(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        assert 'id="history-status"' in client.get("/").text

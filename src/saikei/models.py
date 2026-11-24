@@ -27,10 +27,20 @@ class Status(enum.StrEnum):
     DONE = "done"
 
 
+class Actor(enum.StrEnum):
+    """Who made a change: the human in the web UI or the agent through the CLI."""
+
+    USER = "user"
+    AGENT = "agent"
+
+
 class Branch(Base):
     """A node in the project's tree. The branch without a parent is the trunk."""
 
     __tablename__ = "branch"
+    # Ids are referenced outside the database (commits, notes): never hand out an id
+    # again after undo deletes its branch.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
     parent_id: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
@@ -50,4 +60,31 @@ class Branch(Base):
     )
     updated_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=_utc_now, onupdate=_utc_now
+    )
+
+
+class Change(Base):
+    """One undo step: the rows one write session changed, before and after.
+
+    ``rows`` holds ``{"table", "key", "before", "after"}`` dicts in capture order; ``key``,
+    ``before`` and ``after`` map column names to JSON values, ``before`` is ``None`` for an
+    inserted row and ``after`` for a deleted one.
+    """
+
+    __tablename__ = "change"
+    # Confirmation tokens name an entry by id: an id handed out again would let a stale
+    # token confirm a different change.
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    label: sqlalchemy.orm.Mapped[str]
+    actor: sqlalchemy.orm.Mapped[Actor] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Enum(Actor, native_enum=False, values_callable=_enum_values)
+    )
+    created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=_utc_now
+    )
+    undone: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(default=False)
+    rows: sqlalchemy.orm.Mapped[list[dict[str, object]]] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.JSON
     )

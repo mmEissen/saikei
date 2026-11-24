@@ -160,6 +160,24 @@
     }
   });
 
+  // Undo/redo: cmd-z / ctrl-z undoes the newest change to the tree, cmd-shift-z, ctrl-shift-z
+  // and ctrl-y redo. In a text field the browser's own text undo applies instead.
+  let historyStatusTimer = null;
+  document.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.shiftKey);
+    if (key !== "z" && !redo) return;
+    if (event.target.closest && event.target.closest("input, textarea, [contenteditable]")) return;
+    event.preventDefault();
+    htmx.ajax("POST", redo ? "/redo" : "/undo", { target: "#history-status", swap: "innerHTML" });
+  });
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id !== "history-status") return;
+    clearTimeout(historyStatusTimer);
+    historyStatusTimer = setTimeout(() => event.detail.target.replaceChildren(), 4000);
+  });
+
   // Status menu: opens under the header's square with the current status focused;
   // arrow keys move between the items. Esc and outside clicks close it natively.
   // Placed before it shows (beforetoggle), focused once shown (toggle).
@@ -226,6 +244,19 @@
     if (event.detail.elt.matches && event.detail.elt.matches(".new-child-field")) {
       event.detail.parameters.stay = stayAfterCreate ? "1" : "0";
     }
+  });
+
+  // Closing or reloading the page fires no blur: send the focused field's text on the way
+  // out (keepalive outlives the page; HX-Request passes the server's request guard).
+  window.addEventListener("pagehide", () => {
+    const field = document.activeElement;
+    if (!field || !field.matches || !field.matches(".branch-panel .title-field, .branch-panel .goal-field")) return;
+    fetch(field.getAttribute("hx-post"), {
+      method: "POST",
+      keepalive: true,
+      headers: { "HX-Request": "true" },
+      body: new URLSearchParams({ [field.name]: field.value }),
+    });
   });
 
   // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.

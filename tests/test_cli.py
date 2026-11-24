@@ -9,7 +9,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import cli, core, models, plugin, upgrade, web
+from saikei import cli, core, db, history, models, plugin, upgrade, web
 
 
 class TestVersion:
@@ -628,6 +628,109 @@ class TestPrune:
 
         assert result.exit_code == 1
         assert message in result.output
+
+
+def _title(project: pathlib.Path, branch_id: int) -> str:
+    engine = core.open_project(project)
+    try:
+        return core.get_branch(engine, branch_id).title
+    finally:
+        engine.dispose()
+
+
+def _edit_title_as_user(project: pathlib.Path, branch_id: int, title: str) -> None:
+    engine = db.open_database(db.find_database(project), actor=models.Actor.USER)
+    core.edit_title(engine, branch_id, title)
+    engine.dispose()
+
+
+class TestUndo:
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+
+        result = runner.invoke(cli.main, ["undo"])
+
+        assert result.exit_code == 0
+        assert result.output == "undid: title #2 (agent)\n"
+        assert _title(move_project, 2) == "A"
+
+    def test_user_change_needs_confirm(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        _edit_title_as_user(move_project, 2, "A2")
+        engine = core.open_project(move_project)
+        with pytest.raises(history.StepConfirmationNeededError) as raised:
+            core.undo(engine)
+        engine.dispose()
+        token = raised.value.step.token
+
+        refused = runner.invoke(cli.main, ["undo"])
+
+        assert refused.exit_code == 1
+        assert refused.output == (
+            f"Error: undo title #2 (user). Run again with --confirm {token}\n"
+        )
+        assert _title(move_project, 2) == "A2"
+        result = runner.invoke(cli.main, ["undo", "--confirm", token])
+        assert result.exit_code == 0
+        assert result.output == "undid: title #2 (user)\n"
+        assert _title(move_project, 2) == "A"
+
+    def test_nothing_to_undo(self, project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["undo"])
+
+        assert result.exit_code == 1
+        assert result.output == "Error: nothing to undo\n"
+
+    def test_mismatch(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+        engine = core.open_project(move_project)
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
+                .values(title="outside")
+            )
+        engine.dispose()
+
+        result = runner.invoke(cli.main, ["undo"])
+
+        assert result.exit_code == 1
+        assert "the tree changed outside the history" in result.output
+
+
+class TestRedo:
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+        runner.invoke(cli.main, ["undo"])
+
+        result = runner.invoke(cli.main, ["redo"])
+
+        assert result.exit_code == 0
+        assert result.output == "redid: title #2 (agent)\n"
+        assert _title(move_project, 2) == "A2"
+
+    def test_user_change_needs_confirm(self, move_project: pathlib.Path) -> None:
+        _edit_title_as_user(move_project, 2, "A2")
+        engine = db.open_database(
+            db.find_database(move_project), actor=models.Actor.USER
+        )
+        core.undo(engine)
+        engine.dispose()
+
+        refused = click.testing.CliRunner().invoke(cli.main, ["redo"])
+
+        assert refused.exit_code == 1
+        assert refused.output.startswith("Error: redo title #2 (user). Run again")
+        assert _title(move_project, 2) == "A"
+
+    def test_nothing_to_redo(self, project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["redo"])
+
+        assert result.exit_code == 1
+        assert result.output == "Error: nothing to redo\n"
 
 
 class TestHookSessionStart:
