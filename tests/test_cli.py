@@ -449,6 +449,11 @@ class TestMove:
             pytest.param(
                 ["3", "--tie", "2"], [(0, 4), (1, 2), (1, 3), (2, 1)], id="tie"
             ),
+            pytest.param(
+                ["2", "--below", "3", "--with-children"],
+                [(0, 3), (1, 4), (2, 2), (3, 1)],
+                id="with_children",
+            ),
         ],
     )
     def test_happy_path(
@@ -606,6 +611,26 @@ class TestReparent:
         show = runner.invoke(cli.main, ["show", "4"])
         assert "Parent: #3 B\n" in show.output
         assert [branch_id for _, branch_id in _order(move_project)] == [2, 4, 3, 1]
+
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [
+            pytest.param([], [4, 3, 2, 5, 1], id="alone"),
+            pytest.param(["--with-children"], [3, 4, 2, 5, 1], id="with_children"),
+        ],
+    )
+    def test_with_children(
+        self, move_project: pathlib.Path, flags: list[str], expected: list[int]
+    ) -> None:
+        engine = core.open_project(move_project)
+        core.create_branch(engine, 1, "D")
+        engine.dispose()
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["reparent", "2", "5", *flags])
+
+        assert result.exit_code == 0
+        assert [branch_id for _, branch_id in _order(move_project)] == expected
 
     def test_doing_needs_confirm(self, move_project: pathlib.Path) -> None:
         engine = core.open_project(move_project)

@@ -105,11 +105,23 @@ def branch(parent_id: int, title: str, goal: str) -> None:
 @click.option("--above", type=int, metavar="OTHER", help="New row above OTHER's row.")
 @click.option("--below", type=int, metavar="OTHER", help="New row below OTHER's row.")
 @click.option("--tie", type=int, metavar="OTHER", help="Into OTHER's row.")
-def move(branch_id: int, above: int | None, below: int | None, tie: int | None) -> None:
+@click.option(
+    "--with-children",
+    is_flag=True,
+    help="Move its open sub-branches along, into rows directly above it.",
+)
+def move(
+    branch_id: int,
+    above: int | None,
+    below: int | None,
+    tie: int | None,
+    with_children: bool,
+) -> None:
     """Move branch ID to a new row above or below OTHER's row, or into OTHER's row (--tie).
 
     A branch stays above its parent and below the done branches; sub-branches that would end
-    up below it move up with it. Prints a note when the branch was placed elsewhere.
+    up below it move up with it (all of them with --with-children). Prints a note when the
+    branch was placed elsewhere.
     """
     given = [
         (placement, target)
@@ -125,7 +137,9 @@ def move(branch_id: int, above: int | None, below: int | None, tie: int | None) 
     [(placement, target_id)] = given
     engine = _open_project()
     try:
-        result = core.move_branch(engine, branch_id, placement, target_id)
+        result = core.move_branch(
+            engine, branch_id, placement, target_id, with_descendants=with_children
+        )
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
@@ -146,8 +160,16 @@ def move(branch_id: int, above: int | None, below: int | None, tie: int | None) 
 @click.option(
     "--confirm", metavar="TOKEN", help="Apply a reparent shown by an earlier run."
 )
-def reparent(branch_id: int, parent_id: int, confirm: str | None) -> None:
-    """Make PARENT the parent of branch ID; it moves directly above its new parent.
+@click.option(
+    "--with-children",
+    is_flag=True,
+    help="Move its open sub-branches along, into rows directly above it.",
+)
+def reparent(
+    branch_id: int, parent_id: int, confirm: str | None, with_children: bool
+) -> None:
+    """Make PARENT the parent of branch ID; it moves directly above its new parent, with
+    its open sub-branches directly above it when --with-children is given.
 
     When a doing branch moves, the doing path changes with it: nothing changes on the first
     run, it prints the change and a token. Run again with --confirm TOKEN to apply exactly
@@ -155,7 +177,13 @@ def reparent(branch_id: int, parent_id: int, confirm: str | None) -> None:
     """
     engine = _open_project()
     try:
-        core.reparent_branch(engine, branch_id, parent_id, confirmed=confirm)
+        core.reparent_branch(
+            engine,
+            branch_id,
+            parent_id,
+            confirmed=confirm,
+            with_descendants=with_children,
+        )
     except core.ReparentConfirmationNeededError as error:
         raise click.ClickException(
             f"{error.reparent.summary}. Run again with --confirm {error.reparent.token}"
