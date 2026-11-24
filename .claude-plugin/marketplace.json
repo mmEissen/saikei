@@ -1,0 +1,12 @@
+{
+  "name": "saikei-dev",
+  "description": "The bonsai plugin from this repo's working tree, for developing saikei.",
+  "owner": { "name": "Momo Sophie Eissenhauer" },
+  "plugins": [
+    {
+      "name": "bonsai",
+      "description": "Skills for managing a saikei project tree together with an AI agent.",
+      "source": "./src/saikei/claude_plugin"
+    }
+  ]
+}
