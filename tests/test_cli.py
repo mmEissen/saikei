@@ -1,4 +1,5 @@
 import datetime
+import json
 import logging
 import pathlib
 
@@ -8,7 +9,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import cli, core, models, web
+from saikei import cli, core, models, plugin, web
 
 
 class TestVersion:
@@ -759,3 +760,58 @@ class TestPrune:
         # Assert
         assert result.exit_code == 1
         assert message in result.output
+
+
+class TestHookSessionStart:
+    def test_output_is_only_json(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["hook", "session-start"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert "additionalContext" in json.loads(result.stdout)["hookSpecificOutput"]
+
+    def test_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["hook", "session-start"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.stdout == ""
+
+
+class TestPluginInstall:
+    def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Arrange
+        monkeypatch.setattr(plugin, "install", lambda: None)
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["plugin", "install"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.stdout == (
+            "Installed bonsai plugin. Restart Claude Code to load it.\n"
+        )
+
+    def test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Arrange
+        def fail() -> None:
+            raise plugin.InstallError("claude failed")
+
+        monkeypatch.setattr(plugin, "install", fail)
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["plugin", "install"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "claude failed" in result.output

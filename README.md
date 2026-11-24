@@ -10,6 +10,15 @@ pip install saikei
 
 This installs the `bonsai` command (`saikei` works too).
 
+To teach Claude Code how to use bonsai, install the bundled plugin and restart Claude Code:
+
+```sh
+bonsai plugin install
+```
+
+In a bonsai project, every session then starts with the `bonsai:using-bonsai` skill loaded.
+Start work with `/bonsai:next-task`.
+
 ## Development
 
 ```sh

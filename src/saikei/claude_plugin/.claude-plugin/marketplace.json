@@ -1,0 +1,12 @@
+{
+  "name": "saikei",
+  "description": "The bonsai plugin bundled with the installed saikei package.",
+  "owner": { "name": "Momo Sophie Eissenhauer" },
+  "plugins": [
+    {
+      "name": "bonsai",
+      "description": "Skills for managing a saikei project tree together with an AI agent.",
+      "source": "./"
+    }
+  ]
+}

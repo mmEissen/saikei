@@ -6,7 +6,7 @@ import pathlib
 import click
 import sqlalchemy
 
-from saikei import core, db, models, web
+from saikei import core, db, models, plugin, web
 
 _logger = logging.getLogger(__name__)
 
@@ -308,3 +308,31 @@ def edit_goal(branch_id: int, text: str) -> None:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
+
+
+@main.group()
+def hook() -> None:
+    """Hooks run by the bonsai Claude Code plugin."""
+
+
+@hook.command(name="session-start")
+def hook_session_start() -> None:
+    """Print the context that loads the using-bonsai skill, inside a project only."""
+    output = plugin.session_start_output(pathlib.Path.cwd())
+    if output is not None:
+        click.echo(output)
+
+
+@main.group(name="plugin")
+def plugin_() -> None:
+    """The bonsai Claude Code plugin."""
+
+
+@plugin_.command(name="install")
+def plugin_install() -> None:
+    """Install or re-point the bonsai plugin in Claude Code, for the current user."""
+    try:
+        plugin.install()
+    except plugin.InstallError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo("Installed bonsai plugin. Restart Claude Code to load it.")
