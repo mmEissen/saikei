@@ -91,6 +91,35 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return flask.render_template("save_status.html", error="invalid move"), 422
         return moved(lambda: core.move_branch(engine, branch_id, parsed, target_id))
 
+    @app.post("/branches/<int:branch_id>/parent")
+    def reparent(branch_id: int) -> tuple[str, int]:
+        require_shown_branch(branch_id)
+        try:
+            parent_id = int(flask.request.form.get("parent", ""))
+        except ValueError:
+            return flask.render_template(
+                "save_status.html", error="invalid parent"
+            ), 422
+        confirmed = flask.request.form.get("confirm")
+        try:
+            result = core.reparent_branch(
+                engine, branch_id, parent_id, confirmed=confirmed
+            )
+        except core.ReparentConfirmationNeededError as error:
+            return (
+                flask.render_template("move_confirm.html", reparent=error.reparent),
+                409,
+            )
+        except (
+            core.BranchNotFoundError,
+            core.BranchPrunedError,
+            core.BranchDoneError,
+            core.TrunkMoveError,
+            core.ReparentCycleError,
+        ) as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        return flask.render_template("save_status.html", message=result.summary), 200
+
     @app.post("/branches/<int:branch_id>/status")
     def set_status(branch_id: int) -> flask.Response:
         value = require_shown_branch_and_field(branch_id, "status")

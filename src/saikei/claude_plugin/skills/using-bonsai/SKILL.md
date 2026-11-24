@@ -36,6 +36,7 @@ bonsai show ID                            # one branch as markdown: status, pare
 bonsai status ID todo|doing|done [--confirm TOKEN]
 bonsai branch PARENT_ID TITLE [--goal TEXT]   # prints the new id
 bonsai move ID --above|--below|--tie OTHER
+bonsai reparent ID PARENT [--confirm TOKEN]   # moves directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
 bonsai prune ID [--confirm TOKEN]
@@ -50,7 +51,7 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
   `bonsai status ID done`, and `bonsai undo` / `bonsai redo` of your own
   changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
-  `bonsai move`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`,
+  `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`,
   and `bonsai undo` / `bonsai redo` of a change the user made (the command
   asks for a token then).
   Propose the exact change (titles, goals, positions), apply it after they

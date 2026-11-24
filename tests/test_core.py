@@ -1302,3 +1302,223 @@ class TestPruneBranch:
             core.prune_branch(project_engine, branch_id, confirmed="00000000")
         after = {goal.title: goal.pruned_at for goal in _goals(project_engine)}
         assert after == before
+
+
+def _parent(engine: sqlalchemy.Engine, title: str) -> str | None:
+    by_id = {goal.id: goal for goal in _goals(engine)}
+    goal = next(g for g in by_id.values() if g.title == title)
+    return None if goal.parent_id is None else by_id[goal.parent_id].title
+
+
+def _history_count(engine: sqlalchemy.Engine) -> int:
+    with sqlalchemy.orm.Session(engine) as session:
+        return (
+            session.scalar(sqlalchemy.select(sqlalchemy.func.count(models.Change.id)))
+            or 0
+        )
+
+
+class TestReparentBranch:
+    def test_moves_under_new_parent_directly_above_it(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+
+        result = core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        assert _parent(project_engine, "C") == "B"
+        assert _rows(project_engine) == [["A"], ["C"], ["B"], ["Root"]]
+        assert result == core.Reparent(ids["C"], ids["B"], (), ())
+
+    def test_lifts_descendants_above_branch(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["B"], ["E"], ["D"], ["C"], ["A"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A", "D": "C", "E": "D"},
+        )
+
+        core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        assert _rows(project_engine) == [
+            ["E"],
+            ["D"],
+            ["C"],
+            ["B"],
+            ["A"],
+            ["Root"],
+        ]
+
+    def test_same_parent_changes_nothing(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["B"], ["A"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        before = _all_ranks(project_engine)
+        changes = _history_count(project_engine)
+
+        result = core.reparent_branch(project_engine, ids["C"], ids["A"])
+
+        assert result == core.Reparent(ids["C"], ids["A"], (), ())
+        assert _all_ranks(project_engine) == before
+        assert _history_count(project_engine) == changes
+
+    @pytest.mark.parametrize(
+        ("branch", "parent", "setup", "error"),
+        [
+            pytest.param(999, "B", None, core.BranchNotFoundError, id="no-branch"),
+            pytest.param("C", 999, None, core.BranchNotFoundError, id="no-parent"),
+            pytest.param("C", "B", "prune-B", core.BranchPrunedError, id="pruned"),
+            pytest.param("Root", "A", None, core.TrunkMoveError, id="trunk"),
+            pytest.param("C", "C", None, core.ReparentCycleError, id="self"),
+            pytest.param("A", "D", None, core.ReparentCycleError, id="descendant"),
+            pytest.param("D", "B", "done-D", core.DoneBranchMoveError, id="done"),
+            pytest.param("C", "B", "done-B", core.BranchDoneError, id="done-parent"),
+        ],
+    )
+    def test_errors(
+        self,
+        project_engine: sqlalchemy.Engine,
+        branch: str | int,
+        parent: str | int,
+        setup: str | None,
+        error: type[Exception],
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["C"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A", "D": "C"},
+        )
+        if setup == "prune-B":
+            _update(project_engine, "B", pruned_at=datetime.datetime(2026, 1, 1))
+        elif setup == "done-D":
+            _set_statuses(project_engine, DONE, "D")
+        elif setup == "done-B":
+            _set_statuses(project_engine, DONE, "B")
+        before = _all_ranks(project_engine)
+        parents = {g.title: g.parent_id for g in _goals(project_engine)}
+
+        with pytest.raises(error):
+            core.reparent_branch(
+                project_engine,
+                ids[branch] if isinstance(branch, str) else branch,
+                ids[parent] if isinstance(parent, str) else parent,
+            )
+
+        assert _all_ranks(project_engine) == before
+        assert {g.title: g.parent_id for g in _goals(project_engine)} == parents
+
+    def test_doing_branch_moves_doing_path(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C")
+
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+        reparent = raised.value.reparent
+        assert (reparent.promoted, reparent.demoted) == ((ids["B"],), (ids["A"],))
+        assert _parent(project_engine, "C") == "A"
+        assert _statuses(project_engine)["A"] is DOING
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["B"], confirmed=reparent.token
+        )
+
+        assert _parent(project_engine, "C") == "B"
+        assert _statuses(project_engine) == {
+            "Root": DOING,
+            "A": TODO,
+            "B": DOING,
+            "C": DOING,
+        }
+
+    def test_shared_ancestor_stays_doing(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["X", "Y"], ["A"], ["Root"]],
+            {"A": "Root", "X": "A", "Y": "A", "C": "X"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "X", "C")
+
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["Y"])
+        reparent = raised.value.reparent
+        assert (reparent.promoted, reparent.demoted) == ((ids["Y"],), (ids["X"],))
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["Y"], confirmed=reparent.token
+        )
+
+        assert _statuses(project_engine) == {
+            "Root": DOING,
+            "A": DOING,
+            "X": TODO,
+            "Y": DOING,
+            "C": DOING,
+        }
+
+    def test_todo_branch_needs_no_token(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "B")
+        before = _statuses(project_engine)
+
+        core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        assert _parent(project_engine, "C") == "B"
+        assert _statuses(project_engine) == before
+
+    def test_stale_token_rejected(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+        _set_statuses(project_engine, DOING, "B")
+
+        with pytest.raises(core.ReparentConfirmationNeededError):
+            core.reparent_branch(
+                project_engine,
+                ids["C"],
+                ids["B"],
+                confirmed=raised.value.reparent.token,
+            )
+
+        assert _parent(project_engine, "C") == "A"
+
+    def test_undo_restores(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        before = _all_ranks(project_engine)
+
+        core.reparent_branch(project_engine, ids["C"], ids["B"])
+        core.undo(project_engine)
+
+        assert _parent(project_engine, "C") == "A"
+        assert _all_ranks(project_engine) == before
