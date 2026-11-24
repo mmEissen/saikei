@@ -15,7 +15,6 @@ description: Use in a bonsai project when a branch is too big or vague to start,
 4. Propose the list to the user, in the order you'd do them. Wait for their
    OK and edits.
 5. Create each agreed sub-branch with
-   `bonsai branch ID "TITLE" --goal "GOAL"`. Each new branch ranks directly
-   above its parent, so create them last-first if order matters, or order
-   them afterwards with `bonsai:prioritise`.
+   `bonsai branch ID "TITLE" --goal "GOAL"`, in the order you'd do them: the
+   first created ranks highest.
 6. Run `bonsai list` and show the user the result.

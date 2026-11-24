@@ -175,3 +175,24 @@ class TestInstall:
         # Act / Assert
         with pytest.raises(plugin.InstallError, match="claude"):
             plugin.install()
+
+
+class TestHooksJson:
+    def test_silent_without_bonsai_on_path(self, tmp_path: pathlib.Path) -> None:
+        # Arrange: bonsai installed in a venv that is not on the session's PATH
+        hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
+        [entry] = hooks["hooks"]["SessionStart"]
+        [command] = entry["hooks"]
+
+        # Act
+        result = subprocess.run(
+            ["/bin/sh", "-c", command["command"]],
+            env={"PATH": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        # Assert
+        assert result.returncode == 0
+        assert result.stdout == ""

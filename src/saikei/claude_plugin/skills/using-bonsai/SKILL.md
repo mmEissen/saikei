@@ -46,12 +46,14 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
 
 - Free: `bonsai list`, `bonsai show`, `bonsai status ID doing`,
   `bonsai status ID done`.
-- Ask the user first: `bonsai branch`, `bonsai move`, `bonsai prune`,
-  `bonsai edit title`, `bonsai edit goal`. Propose the exact change (titles,
-  goals, positions), apply it after they agree.
-- `--confirm TOKEN`: some commands print the change they would make and a
-  token instead of acting. Show the user that change; run with
-  `--confirm TOKEN` only after they agree. Never confirm on your own.
+- Ask the user first: `bonsai status ID todo`, `bonsai branch`,
+  `bonsai move`, `bonsai prune`, `bonsai edit title`, `bonsai edit goal`.
+  Propose the exact change (titles, goals, positions), apply it after they
+  agree.
+- `--confirm TOKEN`: some commands change nothing and exit with an error
+  showing the change they would make and a token. That is expected, not a
+  failure. Show the user that change; run with `--confirm TOKEN` only after
+  they agree. Never confirm on your own.
 
 ## Which skill when
 
