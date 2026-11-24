@@ -101,7 +101,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
 .branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
-.branch-tree .branch.selected { outline: 1px solid var(--muted); }
+.branch-tree .branch.selected { outline: 1px solid var(--muted); z-index: 1; }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
@@ -131,7 +131,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 
 .branch-tree .branch[data-status="todo"]:not([data-parent-id=""]),
 .branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { touch-action: none; }
-.branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 1; }
+.branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 2; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
 }

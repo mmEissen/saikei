@@ -1326,4 +1326,8 @@ class TestHoverHighlight:
         # the open branch: a thin grey outline around square and title, not a ring on the square
         rule = css.split(".branch-tree .branch.selected {", 1)[1].split("}", 1)[0]
         assert "outline: 1px solid var(--muted)" in rule
+        # on top of the next row's box, but below a dragged branch
+        assert "z-index: 1" in rule
+        dragging = css.split(".branch-tree .branch.dragging {", 1)[1].split("}", 1)[0]
+        assert "z-index: 2" in dragging
         assert ".selected .square" not in css
