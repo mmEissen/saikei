@@ -1,0 +1,26 @@
+---
+name: next-task
+description: Use in a bonsai project when starting work, when the user says "next" or asks what to work on, or when a task is finished and the next one should begin.
+---
+
+# Next task
+
+1. Run `bonsai list`.
+2. Pick the branch:
+   - A branch is `doing`: continue the highest-ranked doing leaf. Tell the
+     user which one.
+   - Otherwise take the rank-0 to-do branch. If the user named a branch,
+     take that one. Tell the user which branch you picked and wait for their
+     OK.
+3. Run `bonsai show ID` and read the goal and its parent's goal.
+4. Too big to start in one go, or its goal is vague? Use `bonsai:split`
+   first and start on the first sub-branch instead.
+5. Run `bonsai status ID doing`. If it prints a change and a token instead,
+   show the user the change and confirm only after their OK.
+6. Do the work. If superpowers is available, hand the branch's title and
+   goal to `superpowers:brainstorming` as the request; the goal is the why.
+7. When the work is finished (merged or accepted by the user), run
+   `bonsai status ID done`.
+8. Run `bonsai show PARENT_ID`. If all its children are done now, ask the
+   user whether the parent is done too.
+9. Offer the next task; do not start it unasked.

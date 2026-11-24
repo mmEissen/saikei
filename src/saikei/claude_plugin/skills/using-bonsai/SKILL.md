@@ -1,0 +1,62 @@
+---
+name: using-bonsai
+description: Use in any project with a `.bonsai/` folder - explains the bonsai project tree, the `bonsai` CLI, what you may change without asking, and which bonsai skill to use when.
+---
+
+# Using bonsai
+
+This project plans its work as a tree, managed with the `bonsai` CLI. The
+user gardens the tree with you: splitting goals, ordering them, pruning dead
+ones. The tree is the user's plan, so you read it freely but change its shape
+only with their OK.
+
+## Concepts
+
+- **Trunk:** the root, the project as a whole and its goal.
+- **Branch:** a node with one deliverable goal that contributes to its
+  parent's goal. Leaves are the actual work items.
+- **Status:** `todo`, `doing`, `done`. Only one subtree is doing (the focus),
+  plus the path from it up to the trunk. A branch can only be done when all
+  its sub-branches are done.
+- **Priority** is a row: higher row = higher priority. `bonsai list` shows it
+  as RANK, 0 is highest.
+  - A child always ranks above its parent.
+  - Done branches never move; their order records the order work was done.
+  - Equal rank (a tie) means "order not decided yet".
+  - Refine just in time: only the next-up branch gets split into detail;
+    future work stays coarse.
+- **Pruned** branches are removed from the tree for good, with their
+  sub-branches.
+
+## Commands
+
+```
+bonsai list [--all]                       # to-do and doing by priority (--all adds done)
+bonsai show ID                            # one branch as markdown: status, parent, children, goal
+bonsai status ID todo|doing|done [--confirm TOKEN]
+bonsai branch PARENT_ID TITLE [--goal TEXT]   # prints the new id
+bonsai move ID --above|--below|--tie OTHER
+bonsai edit title ID TEXT
+bonsai edit goal ID TEXT
+bonsai prune ID [--confirm TOKEN]
+bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
+```
+
+## What you may do without asking
+
+- Free: `bonsai list`, `bonsai show`, `bonsai status ID doing`,
+  `bonsai status ID done`.
+- Ask the user first: `bonsai branch`, `bonsai move`, `bonsai prune`,
+  `bonsai edit title`, `bonsai edit goal`. Propose the exact change (titles,
+  goals, positions), apply it after they agree.
+- `--confirm TOKEN`: some commands print the change they would make and a
+  token instead of acting. Show the user that change; run with
+  `--confirm TOKEN` only after they agree. Never confirm on your own.
+
+## Which skill when
+
+- Starting work, or "what's next?": `bonsai:next-task`
+- A goal is too big to start, or needs a plan: `bonsai:split`
+- Changing what comes first: `bonsai:prioritise`
+- A new idea or problem comes up mid-task: `bonsai:capture`
+- A branch is no longer relevant: `bonsai:prune`
