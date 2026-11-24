@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="branch-tree" width="167.1" height="85" viewBox="0 0 167.1 85" role="img" aria-label="Branch tree">
+<svg xmlns="http://www.w3.org/2000/svg" class="branch-tree" width="141.9" height="85" viewBox="0 0 141.9 85" role="img" aria-label="Branch tree">
 <style>
-.branch-tree { --fg: #1d232b; --muted: #6c7480; --edge: #a7b0bb; --panel: #ffffff;
+.branch-tree { --fg: #1d232b; --muted: #6c7480; --faint: #9aa2ad; --edge: #a7b0bb; --panel: #ffffff;
   --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a; }
 @media (prefers-color-scheme: dark) {
-  .branch-tree { --fg: #e4e8ee; --muted: #8c95a1; --edge: #56616e; --panel: #1a1f26;
+  .branch-tree { --fg: #e4e8ee; --muted: #8c95a1; --faint: #646d78; --edge: #56616e; --panel: #1a1f26;
     --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b; }
 }
 .branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
@@ -14,7 +14,9 @@
 .branch-tree text { font-family: system-ui, sans-serif; font-size: 10px; fill: var(--fg);
   dominant-baseline: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 3px;
   stroke-linejoin: round; }
+.branch-tree .id { fill: var(--muted); }
 .branch-tree .t-done { fill: var(--muted); }
+.branch-tree .t-done .id { fill: var(--faint); }
 .branch-tree .t-doing { font-weight: 500; }
 .branch-tree .t-root { font-size: 12px; font-weight: 600; }
 .branch-tree g.branch { cursor: pointer; }
@@ -25,25 +27,25 @@
 <g class="edges">
 <path class="edge" d="M20 51 V38"/>
 <path class="edge" d="M20 46.5 Q20 42.5 24 42.5 H29.5"/>
-<path class="edge" d="M20 38 Q20 35 23 35 H91.5 Q94.5 35 94.5 32 V30.5 Q94.5 27.5 97.5 27.5 H99.5"/>
+<path class="edge" d="M20 38 Q20 35 23 35 H77.5 Q80.5 35 80.5 32 V30.5 Q80.5 27.5 83.5 27.5 H85.5"/>
 <path class="edge" d="M24.5 35 V30.5 Q24.5 27.5 27.5 27.5 H29.5"/>
 </g>
 <g class="branches">
-<g class="branch" data-branch-id="2" data-row="0" data-parent-id="1" data-status="todo" hx-get="/branches/2" hx-target="#panel" tabindex="0" role="button" aria-label="A (#2)">
+<g class="branch" data-branch-id="2" data-row="0" data-parent-id="1" data-status="todo" hx-get="/branches/2" hx-target="#panel" tabindex="0" role="button" aria-label="A #2">
 <rect x="29.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
-<text x="43.5" y="28" class="t-todo">A (#2)</text>
+<text x="43.5" y="28" class="t-todo">A <tspan class="id">#2</tspan></text>
 </g>
-<g class="branch" data-branch-id="3" data-row="0" data-parent-id="1" data-status="todo" hx-get="/branches/3" hx-target="#panel" tabindex="0" role="button" aria-label="B (#3)">
-<rect x="99.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
-<text x="113.5" y="28" class="t-todo">B (#3)</text>
+<g class="branch" data-branch-id="3" data-row="0" data-parent-id="1" data-status="todo" hx-get="/branches/3" hx-target="#panel" tabindex="0" role="button" aria-label="B #3">
+<rect x="85.5" y="23" width="9" height="9" rx="2" class="n-todo"/>
+<text x="99.5" y="28" class="t-todo">B <tspan class="id">#3</tspan></text>
 </g>
-<g class="branch" data-branch-id="4" data-row="1" data-parent-id="1" data-status="todo" hx-get="/branches/4" hx-target="#panel" tabindex="0" role="button" aria-label="C (#4)">
+<g class="branch" data-branch-id="4" data-row="1" data-parent-id="1" data-status="todo" hx-get="/branches/4" hx-target="#panel" tabindex="0" role="button" aria-label="C #4">
 <rect x="29.5" y="38" width="9" height="9" rx="2" class="n-todo"/>
-<text x="43.5" y="43" class="t-todo">C (#4)</text>
+<text x="43.5" y="43" class="t-todo">C <tspan class="id">#4</tspan></text>
 </g>
-<g class="branch" data-branch-id="1" data-row="2" data-parent-id="" data-status="todo" hx-get="/branches/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root (#1)">
+<g class="branch" data-branch-id="1" data-row="2" data-parent-id="" data-status="todo" hx-get="/branches/1" hx-target="#panel" tabindex="0" role="button" aria-label="Root #1">
 <rect x="13.5" y="51" width="13" height="13" rx="2" class="n-todo"/>
-<text x="31.5" y="58" class="t-root">Root (#1)</text>
+<text x="31.5" y="58" class="t-root">Root <tspan class="id">#1</tspan></text>
 </g>
 </g>
 </svg>

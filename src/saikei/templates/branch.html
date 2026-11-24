@@ -1,5 +1,5 @@
-{%- macro branch_link(branch_id, title) -%}
-<a href="#branch-{{ branch_id }}" hx-get="/branches/{{ branch_id }}" hx-target="#panel">{{ title }} (#{{ branch_id }})</a>
+{%- macro branch_link(ref) -%}
+<a class="ref{% if ref.status.value == 'done' %} done{% endif %}" href="#branch-{{ ref.id }}" hx-get="/branches/{{ ref.id }}" hx-target="#panel"><span class="square n-{{ ref.status.value }}"></span>{{ ref.title }} <span class="id">#{{ ref.id }}</span></a>
 {%- endmacro -%}
 {%- macro confirm_box(label, summary, url, vals) -%}
   <div class="confirm" role="alertdialog" aria-label="{{ label }}">
@@ -10,15 +10,18 @@
 {%- endmacro -%}
 {%- set autosave = 'input changed delay:500ms, blur changed' -%}
 <div class="branch-panel" data-branch-id="{{ branch.id }}" hx-get="/branches/{{ branch.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
-  <header>
+  <header{% if branch.status.value == 'done' %} class="done"{% endif %}>
     <input class="title-field" name="title" value="{{ branch.title }}" aria-label="Title" autocomplete="off" hx-post="/branches/{{ branch.id }}/title" hx-trigger="{{ autosave }}" hx-target="#save-status">
-    <span class="branch-id">#{{ branch.id }}</span>
+    <span class="id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
   <div class="status-buttons" role="group" aria-label="Status">
     {%- for value in ('todo', 'doing', 'done') %}
     <button type="button"{% if branch.status.value == value %} class="status-{{ value }}" aria-pressed="true"{% else %} aria-pressed="false"{% endif %} hx-post="/branches/{{ branch.id }}/status" hx-vals='{"status": "{{ value }}"}' hx-target="#panel">{{ value }}</button>
     {%- endfor %}
+    {%- if branch.parent %}
+    <button type="button" class="prune" hx-post="/branches/{{ branch.id }}/prune" hx-target="#panel">✂ prune</button>
+    {%- endif %}
   </div>
   {%- if change %}
   {{ confirm_box('Confirm status change', change.summary, '/branches/%d/status' % branch.id, {'status': change.status.value, 'confirm': change.token}) }}
@@ -28,11 +31,11 @@
   {%- endif %}
   <dl>
     <dt>Parent</dt>
-    <dd>{% if branch.parent_id is not none %}{{ branch_link(branch.parent_id, branch.parent_title) }}{% else %}–{% endif %}</dd>
+    <dd>{% if branch.parent %}{{ branch_link(branch.parent) }}{% else %}–{% endif %}</dd>
     <dt>Children</dt>
     <dd class="children">
       {%- for child in branch.children %}
-      <div>{{ branch_link(child.id, child.title) }}</div>
+      <div>{{ branch_link(child) }}</div>
       {%- endfor %}
       {%- if branch.status.value != 'done' %}
       {%- set adding = focus == 'new-child' %}
@@ -45,9 +48,6 @@
       {%- endif %}
     </dd>
   </dl>
-  {%- if branch.parent_id is not none %}
-  <button type="button" class="prune" hx-post="/branches/{{ branch.id }}/prune" hx-target="#panel">Prune</button>
-  {%- endif %}
   <section>
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>

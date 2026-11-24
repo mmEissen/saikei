@@ -452,8 +452,7 @@ class TestGetGoal:
             title="C",
             goal="Do C",
             status=models.Status.TODO,
-            parent_id=tree["A"],
-            parent_title="A",
+            parent=core.BranchRef(tree["A"], "A", models.Status.TODO),
             children=(),
             pruned=False,
         )
@@ -465,11 +464,10 @@ class TestGetGoal:
         details = core.get_branch(project_engine, tree["Root"])
 
         # Assert
-        assert details.parent_id is None
-        assert details.parent_title is None
+        assert details.parent is None
         assert details.children == (
-            core.BranchRef(tree["A"], "A"),
-            core.BranchRef(tree["B"], "B"),
+            core.BranchRef(tree["A"], "A", models.Status.TODO),
+            core.BranchRef(tree["B"], "B", models.Status.TODO),
         )
 
     def test_leaves_out_pruned_children(
@@ -482,7 +480,7 @@ class TestGetGoal:
         details = core.get_branch(project_engine, tree["Root"])
 
         # Assert
-        assert details.children == (core.BranchRef(tree["B"], "B"),)
+        assert details.children == (core.BranchRef(tree["B"], "B", models.Status.TODO),)
 
     def test_shows_done_goal(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]

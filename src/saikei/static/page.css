@@ -1,12 +1,12 @@
 /* Page chrome only; the tree's own colours live inside its SVG. */
 :root {
-  --bg: #f6f7f9; --fg: #1d232b; --muted: #6c7480; --line: #dfe3e8; --panel: #ffffff;
+  --bg: #f6f7f9; --fg: #1d232b; --muted: #6c7480; --faint: #9aa2ad; --line: #dfe3e8; --panel: #ffffff;
   --done: #3f9a5b; --todo: #3b74d1; --doing: #e0832a;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --line: #262d35; --panel: #1a1f26;
+    --bg: #13171c; --fg: #e4e8ee; --muted: #8c95a1; --faint: #646d78; --line: #262d35; --panel: #1a1f26;
     --done: #5cbf7b; --todo: #6a9cf0; --doing: #f29d4b;
   }
 }
@@ -59,12 +59,25 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-panel .status-buttons .status-done { background: var(--done); }
 .branch-panel .status-buttons .status-doing { background: var(--doing); }
 .branch-panel .status-buttons .status-todo { background: var(--todo); }
+.branch-panel .status-buttons .prune { margin-left: 8px; border-color: #d1435b; color: #d1435b; }
 .branch-panel .confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
 .branch-panel .confirm p { margin: 0 0 8px; }
 .branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
 .branch-panel dt { color: var(--muted); }
 .branch-panel dd { margin: 0; overflow-wrap: anywhere; }
-.branch-panel a { color: var(--todo); }
+/* Branch labels as in the tree: status square, title, grey id; done branches greyed. */
+.branch-panel .id { color: var(--muted); }
+.branch-panel .done .title-field, .branch-panel .ref.done { color: var(--muted); }
+.branch-panel .done .id { color: var(--faint); }
+.branch-panel .ref { font-size: 10px; color: var(--fg); text-decoration: none; }
+.branch-panel .ref:hover, .branch-panel .ref:focus-visible { text-decoration: underline; }
+.branch-panel .square {
+  display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
+  vertical-align: -1px;
+}
+.branch-panel .n-done { background: var(--done); }
+.branch-panel .n-doing { background: var(--doing); }
+.branch-panel .n-todo { background: var(--todo); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
@@ -73,7 +86,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .title-field:hover, .goal-field:hover, .new-child-field:hover { border-color: var(--line); }
 .title-field:focus, .goal-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1rem; font-weight: 700; }
-.branch-panel .branch-id { color: var(--muted); font-size: .85rem; }
+.branch-panel header .id { font-size: .85rem; }
 .goal-field {
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9rem; line-height: 1.5;

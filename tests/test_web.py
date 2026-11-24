@@ -49,17 +49,20 @@ class _Texts(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.labels: list[str] = []
-        self._in_text = False
+        self._text: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._in_text = tag == "text"
+        if tag == "text":
+            self._text = []
 
     def handle_endtag(self, tag: str) -> None:
-        self._in_text = False
+        if tag == "text" and self._text is not None:
+            self.labels.append(" ".join("".join(self._text).split()))
+            self._text = None
 
     def handle_data(self, data: str) -> None:
-        if self._in_text and data.strip():
-            self.labels.append(data.strip())
+        if self._text is not None:
+            self._text.append(data)
 
 
 class TestTree:
@@ -146,7 +149,7 @@ class TestTree:
         )
 
         # Assert
-        assert sorted(parser.labels) == ["A (#2)", "B (#3)", "C (#4)", "Root (#1)"]
+        assert sorted(parser.labels) == ["A #2", "B #3", "C #4", "Root #1"]
 
     def test_escapes_titles(self, tmp_path: pathlib.Path) -> None:
         # Arrange
@@ -158,7 +161,7 @@ class TestTree:
         )
 
         # Assert
-        assert "a&lt;b &amp; &#34;c&#34; (#2)" in body
+        assert 'a&lt;b &amp; &#34;c&#34; <tspan class="id">#2</tspan>' in body
         assert "<b" not in body
 
     def test_hides_pruned_subtree(self, database: pathlib.Path) -> None:
@@ -172,7 +175,7 @@ class TestTree:
         )
 
         # Assert
-        assert sorted(parser.labels) == ["B (#3)", "Root (#1)"]
+        assert sorted(parser.labels) == ["B #3", "Root #1"]
 
 
 class TestBranchesAreClickable:
@@ -760,7 +763,8 @@ class TestCreateChild:
         assert 'value="New"' in body
         assert re.search(r'<textarea class="goal-field"[^>]*data-autofocus', body)
         engine = _engine_for(database)
-        assert core.get_branch(engine, 5).parent_id == 2
+        parent = core.get_branch(engine, 5).parent
+        assert parent is not None and parent.id == 2
         engine.dispose()
 
     def test_stay_on_parent(self, database: pathlib.Path) -> None:
@@ -776,7 +780,7 @@ class TestCreateChild:
         assert response.status_code == 200
         body = response.get_data(as_text=True)
         assert 'data-branch-id="2"' in body
-        assert "New (#5)" in body
+        assert 'New <span class="id">#5</span>' in body
         assert re.search(r'<input class="new-child-field"[^>]*data-autofocus', body)
 
     def test_typed_order(self, database: pathlib.Path) -> None:
@@ -948,6 +952,65 @@ class TestAddChildKeepsFocus:
         handler = script.split('addEventListener("mousedown"', 1)[1][:300]
         assert ".add-child" in handler
         assert "preventDefault()" in handler
+
+
+class TestBranchLabels:
+    def test_tree(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/tree").get_data(as_text=True)
+
+        # Assert: title, then the id in grey, no brackets
+        assert '>A <tspan class="id">#2</tspan></text>' in body
+
+    def test_panel_links(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/2").get_data(as_text=True)
+
+        # Assert: parent and children look like tree branches
+        assert (
+            '<span class="square n-todo"></span>Root <span class="id">#1</span></a>'
+            in body
+        )
+        assert (
+            '<span class="square n-todo"></span>C <span class="id">#4</span></a>'
+            in _children_entry(body)
+        )
+
+    def test_done(self, database: pathlib.Path) -> None:
+        # Arrange
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        # Act
+        panel = client.get("/branches/2").get_data(as_text=True)
+        own = client.get("/branches/4").get_data(as_text=True)
+        tree = client.get("/tree").get_data(as_text=True)
+
+        # Assert
+        assert 'class="ref done"' in _children_entry(panel)
+        assert '<span class="square n-done"></span>' in _children_entry(panel)
+        assert re.search(r'<header class="done">', own)
+        assert 'class="t-done">C <tspan class="id">#4</tspan>' in tree
+
+
+class TestPrunePill:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        # Arrange
+        client = web.create_app(database).test_client()
+
+        # Act
+        body = client.get("/branches/2").get_data(as_text=True)
+
+        # Assert: a pill in the status row
+        status_row = body.split('class="status-buttons"', 1)[1].split("</div>", 1)[0]
+        assert 'class="prune"' in status_row
+        assert "✂ prune" in status_row
 
 
 class TestCatchUpKeepsTyping:
