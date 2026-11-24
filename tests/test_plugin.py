@@ -31,10 +31,8 @@ def _frontmatter(text: str) -> dict[str, str]:
 
 class TestPackageData:
     def test_skill_names(self) -> None:
-        # Arrange / Act
         skills = _skill_files()
 
-        # Assert
         assert set(skills) == _SKILLS
         for name, text in skills.items():
             fields = _frontmatter(text)
@@ -42,29 +40,25 @@ class TestPackageData:
             assert fields["description"]
 
     def test_plugin_version(self) -> None:
-        # Arrange / Act
         manifest = json.loads(
             (plugin.PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text()
         )
 
-        # Assert
         assert manifest["name"] == "bonsai"
         assert manifest["version"] == saikei.__version__
 
     def test_marketplace(self) -> None:
-        # Arrange / Act
         marketplace = json.loads(
             (plugin.PLUGIN_DIR / ".claude-plugin" / "marketplace.json").read_text()
         )
 
-        # Assert
         assert marketplace["name"] == "saikei"
         [entry] = marketplace["plugins"]
         assert entry["name"] == "bonsai"
         assert entry["source"] == "./"
 
     def test_commands_exist(self) -> None:
-        # Arrange: commands are written in code (`bonsai list` or a code line)
+        # commands are written in code (`bonsai list` or a code line)
         mentions = [
             match.groups()
             for text in _skill_files().values()
@@ -73,7 +67,6 @@ class TestPackageData:
             )
         ]
 
-        # Act / Assert
         assert mentions
         for command, sub in mentions:
             assert command in cli.main.commands, command
@@ -94,14 +87,11 @@ class TestSessionStartOutput:
         "cwd", [pytest.param(".", id="project"), pytest.param("a/b", id="subfolder")]
     )
     def test_in_project(self, tmp_path: pathlib.Path, cwd: str) -> None:
-        # Arrange
         _make_project(tmp_path)
         (tmp_path / cwd).mkdir(parents=True, exist_ok=True)
 
-        # Act
         output = plugin.session_start_output(tmp_path / cwd)
 
-        # Assert
         assert output is not None
         hook = json.loads(output)["hookSpecificOutput"]
         assert hook["hookEventName"] == "SessionStart"
@@ -109,20 +99,16 @@ class TestSessionStartOutput:
         assert not hook["additionalContext"].startswith("---")
 
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
-        # Act
         output = plugin.session_start_output(tmp_path)
 
-        # Assert
         assert output is None
 
     def test_does_not_touch_database(self, tmp_path: pathlib.Path) -> None:
-        # Arrange: an empty file is not a valid database, opening it would migrate it
+        # an empty file is not a valid database, opening it would migrate it
         database = _make_project(tmp_path)
 
-        # Act
         output = plugin.session_start_output(tmp_path)
 
-        # Assert
         assert output is not None
         assert database.stat().st_size == 0
 
@@ -140,51 +126,42 @@ class _FakeRun:
 
 class TestInstall:
     def test_runs_steps_in_order(self) -> None:
-        # Arrange
         run = _FakeRun()
 
-        # Act
         plugin.install(run)
 
-        # Assert
         assert run.calls == [
             ["claude", "plugin", "marketplace", "add", str(plugin.PLUGIN_DIR)],
             ["claude", "plugin", "install", "bonsai@saikei"],
         ]
 
     def test_step_fails(self) -> None:
-        # Arrange
         run = _FakeRun(failing_step=0)
 
-        # Act
         with pytest.raises(plugin.InstallError) as error:
             plugin.install(run)
 
-        # Assert
         assert "claude plugin marketplace add" in str(error.value)
         assert "boom" in str(error.value)
         assert len(run.calls) == 1
 
     def test_claude_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         def which(_: str) -> None:
             return None
 
         monkeypatch.setattr(plugin.shutil, "which", which)
 
-        # Act / Assert
         with pytest.raises(plugin.InstallError, match="claude"):
             plugin.install()
 
 
 class TestHooksJson:
     def test_silent_without_bonsai_on_path(self, tmp_path: pathlib.Path) -> None:
-        # Arrange: bonsai installed in a venv that is not on the session's PATH
+        # bonsai installed in a venv that is not on the session's PATH
         hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
         [entry] = hooks["hooks"]["SessionStart"]
         [command] = entry["hooks"]
 
-        # Act
         result = subprocess.run(
             ["/bin/sh", "-c", command["command"]],
             env={"PATH": str(tmp_path)},
@@ -193,6 +170,5 @@ class TestHooksJson:
             check=False,
         )
 
-        # Assert
         assert result.returncode == 0
         assert result.stdout == ""

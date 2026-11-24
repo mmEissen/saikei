@@ -14,13 +14,10 @@ from saikei import cli, core, models, plugin, upgrade, web
 
 class TestVersion:
     def test_happy_path(self) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["version"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == f"{saikei.__version__}\n"
 
@@ -63,14 +60,11 @@ class TestUi:
         fake_run: _FakeRun,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        # Arrange
         caplog.set_level(logging.INFO)
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["ui"])
 
-        # Assert
         assert result.exit_code == 0
         assert fake_run.calls == [("127.0.0.1", 8765)]
         assert fake_run.databases == [(project / ".bonsai" / "bonsai.db").resolve()]
@@ -79,15 +73,12 @@ class TestUi:
     def test_custom_host_and_port(
         self, project: pathlib.Path, fake_run: _FakeRun
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(
             cli.main, ["ui", "--host", "localhost", "--port", "8123"]
         )
 
-        # Assert
         assert result.exit_code == 0
         assert fake_run.calls == [("localhost", 8123)]
 
@@ -98,13 +89,10 @@ class TestUi:
     def test_rejects_invalid_port(
         self, project: pathlib.Path, fake_run: _FakeRun, port: str
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["ui", "--port", port])
 
-        # Assert
         assert result.exit_code == 2
         assert fake_run.calls == []
 
@@ -114,13 +102,10 @@ class TestUi:
         fake_run: _FakeRun,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["ui", "--host", "0.0.0.0"])
 
-        # Assert
         assert result.exit_code == 0
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("no authentication" in r.getMessage() for r in warnings)
@@ -131,26 +116,20 @@ class TestUi:
         fake_run: _FakeRun,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["ui", "--host", "localhost"])
 
-        # Assert
         assert result.exit_code == 0
         assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
     def test_fails_outside_project(
         self, in_tmp_path: pathlib.Path, fake_run: _FakeRun
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["ui"])
 
-        # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
         assert fake_run.calls == []
@@ -158,28 +137,22 @@ class TestUi:
 
 class TestInit:
     def test_happy_path(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(
             cli.main, ["init", "AiProjMan", "--goal", "Build a tool"]
         )
 
-        # Assert
         assert result.exit_code == 0
         assert ".bonsai/bonsai.db" in result.output
         assert (in_tmp_path / ".bonsai" / "bonsai.db").is_file()
 
     def test_refuses_existing_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["init", "First"])
 
-        # Act
         result = runner.invoke(cli.main, ["init", "Second"])
 
-        # Assert
         assert result.exit_code == 1
         assert "already exists" in result.output
 
@@ -187,82 +160,61 @@ class TestInit:
         "title", [pytest.param("", id="empty"), pytest.param("   ", id="blank")]
     )
     def test_rejects_empty_title(self, in_tmp_path: pathlib.Path, title: str) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["init", title])
 
-        # Assert
         assert result.exit_code == 2
         assert not (in_tmp_path / ".bonsai").exists()
 
     def test_hides_migration_logs(
         self, in_tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # Arrange
         caplog.set_level(logging.INFO)
         runner = click.testing.CliRunner()
 
-        # Act
         runner.invoke(cli.main, ["init", "Project"])
 
-        # Assert
         assert not [r for r in caplog.records if r.name.startswith("alembic")]
 
 
 class TestBranch:
     def test_happy_path(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "1", "Child", "--goal", "Do it"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == "2\n"
 
     def test_refuses_missing_parent(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "99", "X"])
 
-        # Assert
         assert result.exit_code == 1
         assert "does not exist" in result.output
 
     def test_rejects_empty_title(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "1", ""])
 
-        # Assert
         assert result.exit_code == 2
         assert "must not be empty" in result.output
 
     def test_rejects_non_numeric_parent(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "abc", "X"])
 
-        # Assert
         assert result.exit_code == 2
 
     def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "1", "X"])
 
-        # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
 
@@ -286,14 +238,11 @@ def _mark_done(folder: pathlib.Path, *branch_ids: int) -> None:
 
 class TestList:
     def test_happy_path(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
 
-        # Act
         result = runner.invoke(cli.main, ["list"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == (
             "RANK  ID  STATUS  TITLE  PARENT\n"
@@ -303,98 +252,76 @@ class TestList:
         )
 
     def test_all_includes_done(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
         _mark_done(project, 2)
 
-        # Act
         default = runner.invoke(cli.main, ["list"])
         everything = runner.invoke(cli.main, ["list", "--all"])
 
-        # Assert
         assert " A " not in default.output
         assert everything.output.splitlines()[1] == "   0   2  done    A           1"
 
     def test_nothing_to_show(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
         _mark_done(project, 1, 2, 3)
 
-        # Act
         result = runner.invoke(cli.main, ["list"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == "No branches to show.\n"
 
     def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["list"])
 
-        # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
 
 
 class TestShow:
     def test_happy_path(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
         runner.invoke(cli.main, ["branch", "2", "C", "--goal", "Do C"])
 
-        # Act
         result = runner.invoke(cli.main, ["show", "4"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == (
             "# C (#4)\n\nStatus: todo\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
 
-        # Act
         result = runner.invoke(cli.main, ["show", "1"])
 
-        # Assert
         assert "Parent: -\n" in result.output
         assert "Children: #2, #3\n" in result.output
         assert result.output.endswith("## Goal\n\n(none)\n")
 
     def test_missing_goal(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["show", "99"])
 
-        # Assert
         assert result.exit_code == 1
         assert "branch 99 does not exist" in result.output
 
     def test_rejects_non_numeric_id(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["show", "abc"])
 
-        # Assert
         assert result.exit_code == 2
 
 
 class TestShowPruned:
     def test_marks_pruned_goal(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         _branch_a_and_bee(runner)
         engine = core.open_project(project)
@@ -407,85 +334,65 @@ class TestShowPruned:
             session.commit()
         engine.dispose()
 
-        # Act
         result = runner.invoke(cli.main, ["show", "2"])
 
-        # Assert
         assert result.exit_code == 0
         assert "Status: todo (pruned)\n" in result.output
 
 
 class TestBranchTitle:
     def test_rejects_multiline_title(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["branch", "1", "Two\nlines"])
 
-        # Assert
         assert result.exit_code == 2
         assert "single line" in result.output
 
 
 class TestEditTitle:
     def test_happy_path(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["branch", "1", "A"])
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "title", "2", "New"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == ""
         assert runner.invoke(cli.main, ["show", "2"]).output.startswith("# New (#2)\n")
 
     def test_rejects_empty_title(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["branch", "1", "A"])
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "title", "2", ""])
 
-        # Assert
         assert result.exit_code == 2
         assert runner.invoke(cli.main, ["show", "2"]).output.startswith("# A (#2)\n")
 
     def test_missing_goal(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "title", "99", "X"])
 
-        # Assert
         assert result.exit_code == 1
         assert "does not exist" in result.output
 
     def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "title", "1", "X"])
 
-        # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
 
 
 class TestEditGoal:
     def test_happy_path(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "goal", "1", "Line 1\nLine 2"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == ""
         assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
@@ -493,25 +400,19 @@ class TestEditGoal:
         )
 
     def test_allows_empty(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["edit", "goal", "1", "Something"])
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "goal", "1", ""])
 
-        # Assert
         assert result.exit_code == 0
         assert runner.invoke(cli.main, ["show", "1"]).output.endswith("(none)\n")
 
     def test_missing_goal(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["edit", "goal", "99", "X"])
 
-        # Assert
         assert result.exit_code == 1
         assert "does not exist" in result.output
 
@@ -556,25 +457,19 @@ class TestMove:
         args: list[str],
         expected: list[tuple[int, int]],
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["move", *args])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == ""
         assert _order(move_project) == expected
 
     def test_clamp_prints_message(self, move_project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["move", "4", "--below", "2"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == "placed directly above parent #2\n"
 
@@ -588,13 +483,10 @@ class TestMove:
     def test_requires_exactly_one_option(
         self, move_project: pathlib.Path, args: list[str]
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["move", *args])
 
-        # Assert
         assert result.exit_code == 2
         assert _order(move_project) == [(0, 4), (1, 2), (2, 3), (3, 1)]
 
@@ -611,7 +503,6 @@ class TestMove:
     def test_refusals(
         self, move_project: pathlib.Path, args: list[str], message: str
     ) -> None:
-        # Arrange
         engine = core.open_project(move_project)
         core.create_branch(engine, 1, "Done")
         core.create_branch(engine, 1, "Pruned")
@@ -624,21 +515,16 @@ class TestMove:
         engine.dispose()
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["move", *args])
 
-        # Assert
         assert result.exit_code == 1
         assert message in result.output
 
     def test_no_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["move", "2", "--above", "3"])
 
-        # Assert
         assert result.exit_code == 1
         assert "run `bonsai init` first" in result.output
 
@@ -655,19 +541,15 @@ class TestStatus:
     """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
 
     def test_happy_path(self, move_project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["status", "4", "doing"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == ""
         assert _status(move_project, 4) is models.Status.DOING
 
     def test_needs_confirm(self, move_project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
         refused = runner.invoke(cli.main, ["status", "3", "doing"])
@@ -678,10 +560,8 @@ class TestStatus:
         )
         assert _order(move_project) == [(0, 4), (1, 2), (2, 3), (3, 1)]
 
-        # Act
         result = runner.invoke(cli.main, ["status", "3", "doing", "--confirm", token])
 
-        # Assert
         assert result.exit_code == 0
         assert _order(move_project)[0] == (0, 3)
         assert _status(move_project, 3) is models.Status.DOING
@@ -698,24 +578,18 @@ class TestStatus:
     def test_refusals(
         self, move_project: pathlib.Path, args: list[str], message: str
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["status", *args])
 
-        # Assert
         assert result.exit_code == 1
         assert message in result.output
 
     def test_invalid_status(self, move_project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["status", "2", "finished"])
 
-        # Assert
         assert result.exit_code == 2
 
 
@@ -723,7 +597,6 @@ class TestPrune:
     """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
 
     def test_happy_path(self, move_project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
         token = core.Prune(2, (4,)).token
         refused = runner.invoke(cli.main, ["prune", "2"])
@@ -733,10 +606,8 @@ class TestPrune:
         )
         assert [branch_id for _, branch_id in _order(move_project)] == [4, 2, 3, 1]
 
-        # Act
         result = runner.invoke(cli.main, ["prune", "2", "--confirm", token])
 
-        # Assert
         assert result.exit_code == 0
         assert result.output == ""
         assert [branch_id for _, branch_id in _order(move_project)] == [3, 1]
@@ -751,98 +622,77 @@ class TestPrune:
     def test_refusals(
         self, move_project: pathlib.Path, args: list[str], message: str
     ) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["prune", *args])
 
-        # Assert
         assert result.exit_code == 1
         assert message in result.output
 
 
 class TestHookSessionStart:
     def test_output_is_only_json(self, project: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["hook", "session-start"])
 
-        # Assert
         assert result.exit_code == 0
         assert "additionalContext" in json.loads(result.stdout)["hookSpecificOutput"]
 
     def test_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        # Arrange
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["hook", "session-start"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.stdout == ""
 
 
 class TestPluginInstall:
     def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         monkeypatch.setattr(plugin, "install", lambda: None)
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["plugin", "install"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.stdout == (
             "Installed bonsai plugin. Restart Claude Code to load it.\n"
         )
 
     def test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         def fail() -> None:
             raise plugin.InstallError("claude failed")
 
         monkeypatch.setattr(plugin, "install", fail)
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["plugin", "install"])
 
-        # Assert
         assert result.exit_code == 1
         assert "claude failed" in result.output
 
 
 class TestUpgrade:
     def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         monkeypatch.setattr(upgrade, "upgrade", lambda: None)
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["upgrade"])
 
-        # Assert
         assert result.exit_code == 0
         assert result.stdout == (
             "Upgraded saikei. Restart Claude Code to load the new plugin.\n"
         )
 
     def test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Arrange
         def fail() -> None:
             raise upgrade.UpgradeError("uv failed")
 
         monkeypatch.setattr(upgrade, "upgrade", fail)
         runner = click.testing.CliRunner()
 
-        # Act
         result = runner.invoke(cli.main, ["upgrade"])
 
-        # Assert
         assert result.exit_code == 1
         assert "uv failed" in result.output
