@@ -1296,3 +1296,15 @@ class TestPruneButton:
         script = client.get("/static/page.js").get_data(as_text=True)
 
         assert "if (!id) closePanel();" in script
+
+
+class TestHoverHighlight:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # tree nodes and panel links: a rounded box lights up, no underline
+        rule = css.split(".ref:hover, .ref:focus-visible", 1)[1].split("}", 1)[0]
+        assert "background: var(--line)" in rule
+        assert "underline" not in css

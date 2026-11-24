@@ -69,8 +69,12 @@ h1 { font-size: 1.4rem; margin: 0; }
 .id { color: var(--muted); }
 .branch-panel .done .title-field, .ref.done { color: var(--muted); }
 .done .id { color: var(--faint); }
-.ref { font-size: 10px; color: var(--fg); text-decoration: none; }
-.ref:hover, .ref:focus-visible { text-decoration: underline; }
+/* Hover and keyboard focus light up a rounded box around square and title. */
+.ref {
+  font-size: 10px; color: var(--fg); text-decoration: none;
+  padding: 1px 3px; margin: 0 -3px; border-radius: 4px; outline: none;
+}
+.ref:hover, .ref:focus-visible { background: var(--line); }
 .square {
   display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
   vertical-align: -1px;
@@ -86,17 +90,17 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .edges { position: absolute; left: 0; top: 0; }
 .branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
 .branch-tree .branch {
-  position: absolute; padding: 1px 3px; border-radius: 4px;
+  position: absolute; margin: 0;
   background: linear-gradient(to right, transparent 15px, var(--panel) 0);
   white-space: nowrap; line-height: 13px; translate: calc(-4.5px - 3px) -50%;
 }
-.branch-tree .branch:focus { outline: none; }
 .branch-tree .branch[data-status="doing"] { font-weight: 500; }
 .branch-tree .branch.root {
   font-size: 12px; font-weight: 600; translate: calc(-6.5px - 3px) -50%;
   background: linear-gradient(to right, transparent 19px, var(--panel) 0);
 }
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
+.branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
 .branch-tree .branch.selected .square { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--fg); }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
