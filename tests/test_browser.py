@@ -110,15 +110,23 @@ def _wait_for_goal(database: pathlib.Path, branch_id: int, goal: str) -> None:
     assert _goal(database, branch_id) == goal
 
 
+def _wait_for_panel_settled(page: playwright.sync_api.Page) -> None:
+    """Wait until htmx has processed the new panel: its fields and live-reload listener.
+
+    htmx wires up swapped-in content in its settle step, after the content is visible.
+    """
+    expect(page.locator("#panel")).not_to_have_class(
+        re.compile(r"htmx-(swapping|settling)")
+    )
+
+
 def _open_panel(page: playwright.sync_api.Page, branch_id: int) -> None:
-    """Open a branch's panel and wait until htmx has wired up its fields."""
+    """Open a branch's panel and wait until htmx has wired it up."""
     page.locator(f'a.branch[data-branch-id="{branch_id}"]').click()
     expect(page.locator(".branch-panel")).to_have_attribute(
         "data-branch-id", str(branch_id)
     )
-    expect(page.locator("#panel")).not_to_have_class(
-        re.compile(r"htmx-(swapping|settling)")
-    )
+    _wait_for_panel_settled(page)
 
 
 def test_goal_saves_after_5s_idle(
@@ -392,6 +400,7 @@ def _open_compost(page: playwright.sync_api.Page) -> playwright.sync_api.Locator
     page.locator("#compost-button").click()
     compost = page.locator("#panel .compost-panel")
     expect(compost).to_be_visible()
+    _wait_for_panel_settled(page)
     return compost
 
 

@@ -40,6 +40,15 @@ def database(tmp_path: pathlib.Path) -> pathlib.Path:
     return make_project(tmp_path, (1, "A"), (1, "B"), (2, "C"))
 
 
+@pytest.fixture(scope="session")
+def base_url() -> None:
+    """No base URL: tests go to ``live_url``.
+
+    Replaces pytest-playwright 0.10's fallback, a session-scoped instance-method
+    fixture that pytest 10 removes (PytestRemovedIn10Warning).
+    """
+
+
 @pytest.fixture
 def fast_events(monkeypatch: pytest.MonkeyPatch) -> None:
     """Event streams notice database changes within 0.05s (default 0.5s)."""
