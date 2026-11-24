@@ -165,6 +165,11 @@ class DonePruneError(Exception):
         super().__init__(f"done branches cannot be pruned ({listed})")
 
 
+class NotInCompostError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(f"branch {branch_id} is not in the compost")
+
+
 class SameBranchMoveError(ValueError):
     def __init__(self) -> None:
         super().__init__("a branch cannot be moved relative to itself")
@@ -723,6 +728,47 @@ def reparent_branch(
         return reparent
 
 
+def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) -> None:
+    """Take a branch out of the compost (see ``compost``) and put it under ``parent_id``.
+
+    The branch may be a compost entry or a branch inside one; it takes its sub-branches along
+    (nested entries stay in the compost). It gets a new row directly above the parent's row,
+    with all its open sub-branches in rows directly above it (see ``_place``). Statuses stay
+    as they are: the compost holds only to-do branches.
+
+    Raises
+    ------
+    BranchNotFoundError, NotInCompostError, BranchPrunedError, BranchDoneError
+        Nothing is changed. A parent that is not visible counts as pruned.
+    """
+    with db.write_session(engine, f"restore #{branch_id} → #{parent_id}") as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        parent = session.get(models.Branch, parent_id)
+        if parent is None:
+            raise BranchNotFoundError(parent_id)
+        rows = _rows(session)
+        visible = {b.id for row in rows for b in row}
+        if branch_id in visible:
+            raise NotInCompostError(branch_id)
+        if parent_id not in visible:
+            raise BranchPrunedError(parent_id)
+        if parent.status is models.Status.DONE:
+            raise BranchDoneError(parent_id)
+
+        branch.pruned_at = None
+        branch.parent_id = parent_id
+        others = [
+            row
+            for row in ([b for b in r if b is not branch] for r in _rows(session))
+            if row
+        ]
+        parent_row = next(i for i, row in enumerate(others) if parent in row)
+        _place(others, branch, parent_row, tie=False, with_descendants=True)
+        session.commit()
+
+
 def undo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
     """Undo the newest change to the tree, whoever made it (see ``history.run``)."""
     with db.locked_session(engine) as session:
@@ -814,6 +860,42 @@ class BranchDetails:
     children: tuple[BranchRef, ...]
     """The branch's non-pruned children, highest priority first."""
     pruned: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class CompostNode:
+    branch: BranchRef
+    children: tuple[CompostNode, ...]
+    """Highest priority first, without pruned branches (they are entries of their own)."""
+
+
+def compost(engine: sqlalchemy.Engine) -> list[CompostNode]:
+    """Return the compost: every pruned branch with what it holds, newest prune first.
+
+    A branch pruned inside an already pruned one, or before its ancestor was pruned, is an
+    entry of its own.
+    """
+    with sqlalchemy.orm.Session(engine) as session:
+        branches = list(
+            session.scalars(sqlalchemy.select(models.Branch).order_by(*_by_priority()))
+        )
+    children: dict[int, list[models.Branch]] = {}
+    for b in branches:
+        if b.parent_id is not None and b.pruned_at is None:
+            children.setdefault(b.parent_id, []).append(b)
+
+    def node(b: models.Branch) -> CompostNode:
+        return CompostNode(
+            BranchRef(id=b.id, title=b.title, status=b.status),
+            tuple(node(child) for child in children.get(b.id, [])),
+        )
+
+    pruned = sorted(
+        (b for b in branches if b.pruned_at is not None),
+        key=lambda b: (b.pruned_at, b.id),
+        reverse=True,
+    )
+    return [node(b) for b in pruned]
 
 
 def _by_priority() -> tuple[
