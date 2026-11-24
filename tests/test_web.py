@@ -884,15 +884,63 @@ class TestBranchLabels:
         assert 'class="ref branch root done"' in tree
 
 
-class TestPrunePill:
+class TestStatusMenuScript:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        assert "#status-menu" in script
+        assert '"toggle"' in script
+        assert ":popover-open" in script
+        assert '[aria-checked="true"]' in script
+        assert "ArrowDown" in script and "ArrowUp" in script
+
+    def test_placed_before_showing(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # placed in beforetoggle, so the first frame is not drawn at the top-left
+        assert '"beforetoggle"' in script
+
+    def test_pressing_keeps_focus(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        # Safari/Firefox: mousedown must not blur into a catch-up reload that eats the click
+        assert ".branch-panel .status-trigger, #status-menu button" in script
+
+
+class TestStatusSquareSize:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # tree: 9px square on 10px labels; the panel square keeps that ratio to the title
+        assert "font-size: 10px" in css
+        assert ".title-field { flex: 1; min-width: 0; font-size: 1.1rem;" in css
+        rule = css.split(".branch-panel .status-trigger {", 1)[1].split("}", 1)[0]
+        assert "font-size: 1.1rem" in rule
+        square = css.split(".branch-panel .status-trigger .square {", 1)[1].split(
+            "}", 1
+        )[0]
+        assert "width: .9em; height: .9em;" in square
+
+
+class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/branches/2").get_data(as_text=True)
 
-        status_row = body.split('class="status-buttons"', 1)[1].split("</div>", 1)[0]
-        assert 'class="prune"' in status_row
-        assert "✂ prune" in status_row
+        footer = body.split('class="panel-footer"', 1)[1]
+        assert 'id="save-status"' in footer
+        assert 'class="prune"' in footer
+        assert "✂ prune" in footer
+        assert footer.index('id="save-status"') < footer.index('class="prune"')
 
 
 class TestCatchUpKeepsTyping:
@@ -1208,16 +1256,34 @@ class TestSetStatus:
         assert _status(database, 4) is models.Status.TODO
 
 
-class TestStatusButtons:
+class TestStatusMenu:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/branches/3").get_data(as_text=True)
 
-        assert body.count('hx-post="/branches/3/status"') == 3
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert 'popovertarget="status-menu"' in header
+        assert '<span class="square n-todo"></span>' in header
+        assert 'aria-label="Status: todo"' in header
+        menu = body.split('id="status-menu"', 1)[1].split("</div>", 1)[0]
+        assert menu.count('hx-post="/branches/3/status"') == 3
+        assert menu.count('role="menuitemradio"') == 3
+        assert menu.count('aria-checked="true"') == 1
         for status in ("todo", "doing", "done"):
-            assert f'"status": "{status}"' in body
-        assert body.count('aria-pressed="true"') == 1
+            assert f'"status": "{status}"' in menu
+        assert "status-buttons" not in body
+        assert "aria-pressed" not in body
+
+    def test_done(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/4").get_data(as_text=True)
+
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert '<span class="square n-done"></span>' in header
+        assert 'aria-label="Status: done"' in header
 
 
 class TestPrune:
