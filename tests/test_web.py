@@ -513,12 +513,6 @@ def _changes(stream: _Stream) -> int:
     return sum(chunk.count("event: tree-changed") for chunk in stream.chunks)
 
 
-@pytest.fixture
-def fast_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(web, "POLL_SECONDS", 0.05)
-    monkeypatch.setattr(web, "HEARTBEAT_SECONDS", 0.2)
-
-
 @pytest.mark.usefixtures("fast_events")
 class TestEvents:
     def test_happy_path(self, database: pathlib.Path) -> None:

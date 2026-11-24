@@ -41,7 +41,16 @@ def database(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-def live_url(database: pathlib.Path) -> collections.abc.Iterator[str]:
+def fast_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Event streams notice database changes within 0.05s (default 0.5s)."""
+    monkeypatch.setattr(web, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(web, "HEARTBEAT_SECONDS", 0.2)
+
+
+@pytest.fixture
+def live_url(
+    database: pathlib.Path, fast_events: None
+) -> collections.abc.Iterator[str]:
     """The web UI for ``database``, served on 127.0.0.1 from a background thread."""
     server = werkzeug.serving.make_server(
         "127.0.0.1", 0, web.create_app(database), threaded=True
