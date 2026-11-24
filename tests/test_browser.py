@@ -5,7 +5,7 @@ import time
 import playwright.sync_api
 from playwright.sync_api import expect
 
-from saikei import core
+from saikei import core, models
 
 
 def test_page_shows_tree_without_errors(
@@ -157,3 +157,103 @@ def test_pagehide_saves_focused_field(
     page.goto("about:blank")
 
     _wait_for_goal(database, 4, "bye")
+
+
+def _box(
+    page: playwright.sync_api.Page, selector: str
+) -> playwright.sync_api.FloatRect:
+    # A catch-up tree reload right after page load briefly detaches the branches.
+    locator = page.locator(selector)
+    expect(locator).to_be_visible()
+    box = locator.bounding_box()
+    assert box is not None
+    return box
+
+
+def _drag_to(
+    page: playwright.sync_api.Page, branch_id: int, x: float, y: float
+) -> None:
+    box = _box(page, f'a.branch[data-branch-id="{branch_id}"]')
+    page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, y, steps=10)
+    page.mouse.up()
+
+
+def _drag_onto(page: playwright.sync_api.Page, branch_id: int, target_id: int) -> None:
+    box = _box(page, f'a.branch[data-branch-id="{target_id}"]')
+    _drag_to(page, branch_id, box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+
+def _parent_of(database: pathlib.Path, branch_id: int) -> int | None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        parent = core.get_branch(engine, branch_id).parent
+        return None if parent is None else parent.id
+    finally:
+        engine.dispose()
+
+
+def test_drag_onto_node_reparents(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+
+    _drag_onto(page, 4, 3)
+
+    expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
+        "data-parent-id", "3"
+    )
+    assert _parent_of(database, 4) == 3
+
+
+def test_drag_onto_descendant_does_not_reparent(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+
+    _drag_onto(page, 2, 4)
+
+    expect(page.locator("#move-status")).not_to_be_empty()
+    assert _parent_of(database, 2) == 1
+
+
+def test_drag_next_to_node_still_ties(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    a_box = _box(page, 'a.branch[data-branch-id="2"]')
+    tree_box = _box(page, ".branch-tree")
+    row = page.locator('a.branch[data-branch-id="2"]').get_attribute("data-row")
+
+    _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2)
+
+    expect(page.locator('a.branch[data-branch-id="3"]')).to_have_attribute(
+        "data-row", row or ""
+    )
+    assert _parent_of(database, 3) == 1
+
+
+def test_doing_reparent_confirm_and_cancel(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    engine = core.open_project(database.parent.parent)
+    core.set_status(engine, 4, models.Status.DOING)
+    engine.dispose()
+    page.goto(live_url)
+    status = page.locator("#move-status")
+
+    _drag_onto(page, 4, 3)
+    expect(status.get_by_role("button", name="Cancel")).to_be_visible()
+    status.get_by_role("button", name="Cancel").click()
+
+    expect(status).to_be_empty()
+    assert _parent_of(database, 4) == 2
+
+    _drag_onto(page, 4, 3)
+    status.get_by_role("button", name="Confirm").click()
+
+    expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
+        "data-parent-id", "3"
+    )
+    assert _parent_of(database, 4) == 3

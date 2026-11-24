@@ -290,7 +290,9 @@
 
   // Drag a branch up or down to reprioritise it. Drop spots are rows (tie) and the gaps
   // between rows (new row); spots below the parent's row or in the done rows are not offered,
-  // so the nearest allowed spot is used. Live tree refreshes wait until the drag ends.
+  // so the nearest allowed spot is used. Dropping onto another branch (its square or label)
+  // reparents under it instead; the branch itself, its descendants, done branches and its
+  // current parent are not offered. Live tree refreshes wait until the drag ends.
   const DRAG_THRESHOLD = 4;
   let drag = null;
   let treeRefreshHeld = false;
@@ -345,6 +347,37 @@
     return spots;
   }
 
+  function reparentTargets(g) {
+    const branches = treeBranches();
+    // The branch and its descendants: add children of the set until nothing is added.
+    const subtree = new Set([g.getAttribute("data-branch-id")]);
+    for (let size = 0; size !== subtree.size;) {
+      size = subtree.size;
+      for (const branch of branches) {
+        if (subtree.has(branch.getAttribute("data-parent-id"))) subtree.add(branch.getAttribute("data-branch-id"));
+      }
+    }
+    return branches.filter(
+      (branch) => !subtree.has(branch.getAttribute("data-branch-id"))
+        && branch.getAttribute("data-branch-id") !== g.getAttribute("data-parent-id")
+        && branch.getAttribute("data-status") !== "done"
+    );
+  }
+
+  function targetAt(targets, clientX, clientY) {
+    return targets.find((branch) => {
+      const box = branch.getBoundingClientRect();
+      return clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+    }) || null;
+  }
+
+  function setReparentTarget(target) {
+    if (drag.target === target) return;
+    if (drag.target) drag.target.classList.remove("reparent-target");
+    drag.target = target;
+    if (target) target.classList.add("reparent-target");
+  }
+
   function showIndicator(tree, spot) {
     let indicator = tree.querySelector(".drop-indicator");
     if (!indicator) {
@@ -361,6 +394,7 @@
   function endDrag() {
     if (!drag) return;
     const { g, tree } = drag;
+    if (drag.target) drag.target.classList.remove("reparent-target");
     g.style.transform = "";
     g.classList.remove("dragging");
     const indicator = tree.querySelector(".drop-indicator");
@@ -377,20 +411,30 @@
     const g = event.target.closest && event.target.closest(".branch-tree .branch");
     if (!g || g.getAttribute("data-status") === "done" || !g.getAttribute("data-parent-id")) return;
     const tree = g.closest(".branch-tree");
-    drag = { g, tree, pointerId: event.pointerId, startY: event.clientY, started: false, spot: null };
+    drag = {
+      g, tree, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      started: false, spot: null, target: null,
+    };
   });
   document.addEventListener("pointermove", (event) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.started) {
-      if (Math.abs(event.clientY - drag.startY) < DRAG_THRESHOLD) return;
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
       drag.started = true;
       drag.spots = dropSpots(drag.g);
+      drag.targets = reparentTargets(drag.g);
       drag.originY = treeY(drag.tree, drag.startY);
       drag.g.setPointerCapture(event.pointerId);
       drag.g.classList.add("dragging");
     }
     const y = treeY(drag.tree, event.clientY);
-    drag.g.style.transform = `translateY(${y - drag.originY}px)`;
+    drag.g.style.transform = `translate(${event.clientX - drag.startX}px, ${y - drag.originY}px)`;
+    setReparentTarget(targetAt(drag.targets, event.clientX, event.clientY));
+    const indicator = drag.tree.querySelector(".drop-indicator");
+    if (drag.target) {
+      if (indicator) indicator.remove();
+      return;
+    }
     drag.spot = drag.spots.reduce(
       (best, spot) => (!best || Math.abs(spot.y - y) < Math.abs(best.y - y) ? spot : best),
       null
@@ -403,12 +447,18 @@
       suppressClick = true;
       // A touch drag ends without a click; the flag must not eat the next tap.
       setTimeout(() => { suppressClick = false; }, 0);
-      const { g, spot } = drag;
+      const { g, spot, target } = drag;
       // Releasing outside the tree cancels.
       const box = scroller.getBoundingClientRect();
       const inside = event.clientX >= box.left && event.clientX <= box.right
         && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (inside && spot && !spot.unchanged) {
+      if (inside && target) {
+        htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/parent`, {
+          values: { parent: target.getAttribute("data-branch-id") },
+          target: "#move-status",
+          swap: "innerHTML",
+        });
+      } else if (inside && spot && !spot.unchanged) {
         htmx.ajax("POST", `/branches/${g.getAttribute("data-branch-id")}/move`, {
           values: { placement: spot.placement, target: spot.target },
           target: "#move-status",

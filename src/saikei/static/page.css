@@ -146,6 +146,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .branch[data-status="todo"]:not([data-parent-id=""]),
 .branch-tree .branch[data-status="doing"]:not([data-parent-id=""]) { touch-action: none; }
 .branch-tree .branch.dragging { cursor: grabbing; opacity: .7; z-index: 2; }
+.branch-tree .branch.reparent-target { outline: 2px solid var(--doing); outline-offset: 2px; border-radius: 3px; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
 }
