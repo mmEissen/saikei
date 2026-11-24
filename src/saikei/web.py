@@ -8,8 +8,9 @@ import time
 import urllib.parse
 
 import flask
+import sqlalchemy
 
-from saikei import core, db, layout, models
+from saikei import core, db, history, layout, models
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -147,6 +148,27 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error(str(error))
         # An empty panel closes it.
         return flask.make_response("")
+
+    @app.post("/undo")
+    def undo() -> tuple[str, int]:
+        return stepped(core.undo, "Nothing to undo")
+
+    @app.post("/redo")
+    def redo() -> tuple[str, int]:
+        return stepped(core.redo, "Nothing to redo")
+
+    def stepped(
+        step: collections.abc.Callable[[sqlalchemy.Engine], history.Step],
+        nothing: str,
+    ) -> tuple[str, int]:
+        try:
+            summary = step(engine).summary
+        except history.NothingToUndoError, history.NothingToRedoError:
+            return flask.render_template("save_status.html", message=nothing), 200
+        except history.HistoryMismatchError as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        message = summary[0].upper() + summary[1:]
+        return flask.render_template("save_status.html", message=message), 200
 
     def status_line_error(message: str) -> flask.Response:
         """A 422 shown in the panel's status line, leaving the rest of the panel as is."""

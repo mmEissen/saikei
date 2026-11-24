@@ -45,3 +45,43 @@ def test_status_menu_click_survives_catch_up_reload(
     expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
         "data-status", "doing"
     )
+
+
+def test_cmd_z_undoes_and_redoes(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    engine = core.open_project(database.parent.parent)
+    core.edit_title(engine, 3, "B changed")
+    engine.dispose()
+    branch = page.locator('a.branch[data-branch-id="3"]')
+    expect(branch).to_contain_text("B changed")
+
+    page.locator("body").press("ControlOrMeta+z")
+
+    expect(branch).not_to_contain_text("B changed")
+    expect(page.locator("#history-status")).to_have_text("Undid: title #3 (agent)")
+
+    page.locator("body").press("ControlOrMeta+Shift+z")
+
+    expect(branch).to_contain_text("B changed")
+    expect(page.locator("#history-status")).to_have_text("Redid: title #3 (agent)")
+
+
+def test_cmd_z_in_field_is_text_undo(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    posts: list[str] = []
+    page.on(
+        "request",
+        lambda request: posts.append(request.url) if request.method == "POST" else None,
+    )
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="4"]').click()
+    field = page.locator(".branch-panel .goal-field")
+    field.click()
+
+    field.press("ControlOrMeta+z")
+
+    expect(page.locator("#history-status")).to_have_text("")
+    assert not any(url.endswith(("/undo", "/redo")) for url in posts)
