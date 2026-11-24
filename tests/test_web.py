@@ -1075,6 +1075,15 @@ class TestDragScript:
         assert "/move" in script
         assert "placement" in script
 
+    def test_uses_html_tree(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        script = client.get("/static/page.js").get_data(as_text=True)
+
+        assert ".branch-tree .branch" in script
+        for svg_only in ("g.branch", "getScreenCTM", "createElementNS"):
+            assert svg_only not in script
+
 
 class TestDragFeedback:
     def test_happy_path(self, database: pathlib.Path) -> None:
