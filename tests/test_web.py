@@ -1317,3 +1317,13 @@ class TestHoverHighlight:
         # draggable branches too show the hand, not the grab cursor
         assert "cursor: pointer" in css.split(".ref {", 1)[1].split("}", 1)[0]
         assert "cursor: grab;" not in css
+
+    def test_selected_outlines_box(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        # the open branch: a thin grey outline around square and title, not a ring on the square
+        rule = css.split(".branch-tree .branch.selected {", 1)[1].split("}", 1)[0]
+        assert "outline: 1px solid var(--muted)" in rule
+        assert ".selected .square" not in css
