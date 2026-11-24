@@ -246,6 +246,19 @@
     }
   });
 
+  // Closing or reloading the page fires no blur: send the focused field's text on the way
+  // out (keepalive outlives the page; HX-Request passes the server's request guard).
+  window.addEventListener("pagehide", () => {
+    const field = document.activeElement;
+    if (!field || !field.matches || !field.matches(".branch-panel .title-field, .branch-panel .goal-field")) return;
+    fetch(field.getAttribute("hx-post"), {
+      method: "POST",
+      keepalive: true,
+      headers: { "HX-Request": "true" },
+      body: new URLSearchParams({ [field.name]: field.value }),
+    });
+  });
+
   // Autosave feedback: "Saving…" while a field's request runs; the response fills in the rest.
   document.body.addEventListener("htmx:beforeRequest", (event) => {
     if (event.detail.elt.closest(".branch-panel input, .branch-panel textarea")) {

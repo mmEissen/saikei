@@ -4,7 +4,7 @@
   <div class="branch-panel" data-branch-id="2" hx-get="/branches/2" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
     <header>
       <button type="button" class="status-trigger" popovertarget="status-menu" aria-haspopup="menu" aria-label="Status: doing"><span class="square n-doing"></span></button>
-      <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">
+      <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:5s, blur changed, keydown[key=='Enter']" hx-target="#save-status">
       <span class="id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
@@ -28,7 +28,7 @@
     </dl>
     <section>
       <h3>Goal</h3>
-      <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:500ms, blur changed" hx-target="#save-status">Make *A* happen</textarea>
+      <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:5s, blur changed" hx-target="#save-status">Make *A* happen</textarea>
     </section>
     <div class="panel-footer">
       <p id="save-status" class="save-status" aria-live="polite"></p>

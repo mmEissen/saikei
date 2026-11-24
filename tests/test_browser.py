@@ -1,4 +1,6 @@
 import pathlib
+import re
+import time
 
 import playwright.sync_api
 from playwright.sync_api import expect
@@ -85,3 +87,73 @@ def test_cmd_z_in_field_is_text_undo(
 
     expect(page.locator("#history-status")).to_have_text("")
     assert not any(url.endswith(("/undo", "/redo")) for url in posts)
+
+
+def _goal(database: pathlib.Path, branch_id: int) -> str:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_branch(engine, branch_id).goal
+    finally:
+        engine.dispose()
+
+
+def _wait_for_goal(database: pathlib.Path, branch_id: int, goal: str) -> None:
+    deadline = time.monotonic() + 5
+    while _goal(database, branch_id) != goal and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _goal(database, branch_id) == goal
+
+
+def _open_panel(page: playwright.sync_api.Page, branch_id: int) -> None:
+    """Open a branch's panel and wait until htmx has wired up its fields."""
+    page.locator(f'a.branch[data-branch-id="{branch_id}"]').click()
+    expect(page.locator(".branch-panel")).to_have_attribute(
+        "data-branch-id", str(branch_id)
+    )
+    expect(page.locator("#panel")).not_to_have_class(
+        re.compile(r"htmx-(swapping|settling)")
+    )
+
+
+def test_goal_saves_after_5s_idle(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.clock.install()
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .goal-field").press_sequentially("why")
+
+    page.clock.run_for(4000)
+    page.wait_for_timeout(300)
+    assert _goal(database, 4) == ""
+
+    page.clock.run_for(1500)
+    _wait_for_goal(database, 4, "why")
+
+
+def test_title_saves_on_enter(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    field = page.locator(".branch-panel .title-field")
+    field.fill("C2")
+
+    field.press("Enter")
+
+    expect(page.locator("#save-status")).to_have_text("Saved")
+    engine = core.open_project(database.parent.parent)
+    assert core.get_branch(engine, 4).title == "C2"
+    engine.dispose()
+
+
+def test_pagehide_saves_focused_field(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .goal-field").press_sequentially("bye")
+
+    page.goto("about:blank")
+
+    _wait_for_goal(database, 4, "bye")

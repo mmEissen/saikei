@@ -226,7 +226,11 @@ class TestBranchPanel:
         assert 'name="goal"' in body
         assert 'hx-post="/branches/2/title"' in body
         assert 'hx-post="/branches/2/goal"' in body
-        assert body.count('hx-trigger="input changed delay:500ms, blur changed"') == 2
+        assert (
+            "hx-trigger=\"input changed delay:5s, blur changed, keydown[key=='Enter']\""
+            in body
+        )
+        assert body.count('hx-trigger="input changed delay:5s, blur changed"') == 1
         assert body.count('hx-target="#save-status"') == 2
         assert 'id="save-status"' in body
 
