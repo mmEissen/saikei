@@ -72,6 +72,9 @@ class Change(Base):
     """
 
     __tablename__ = "change"
+    # Confirmation tokens name an entry by id: an id handed out again would let a stale
+    # token confirm a different change.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
     label: sqlalchemy.orm.Mapped[str]

@@ -47,6 +47,7 @@ def upgrade() -> None:
         sa.Column("undone", sa.Boolean(), nullable=False),
         sa.Column("rows", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        sqlite_autoincrement=True,
     )
     # Never hand out a branch id again after undo deletes its branch.
     _rebuild_branch(autoincrement=True)

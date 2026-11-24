@@ -274,6 +274,20 @@ class TestUndoRedo:
             core.undo(engine, confirmed=raised.value.step.token)
         assert _rows(engine)[1]["goal"] == "why"
 
+    def test_token_not_valid_for_later_entry_with_same_position(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        user = _user_engine(engine)
+        core.edit_title(user, 2, "A2")
+        with pytest.raises(history.StepConfirmationNeededError) as raised:
+            core.undo(engine)
+        core.undo(user)
+        core.edit_goal(user, 1, "keep me")  # replaces the undone entry
+
+        with pytest.raises(history.StepConfirmationNeededError):
+            core.undo(engine, confirmed=raised.value.step.token)
+        assert _rows(engine)[0]["goal"] == "keep me"
+
     def test_agent_redo_of_user_entry_needs_token(
         self, engine: sqlalchemy.Engine
     ) -> None:
