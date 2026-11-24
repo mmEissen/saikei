@@ -92,16 +92,6 @@ class TestLayoutTree:
 
         _assert_layout_rules(tree, INTERLEAVE)
 
-    def test_edges_know_their_parent(self) -> None:
-        tree = layout.layout_tree(INTERLEAVE)
-
-        parent = {n.id: n.parent_id for n in INTERLEAVE}
-        for edge in tree.edges:
-            if edge.child_id is not None:
-                assert edge.parent_id == parent[edge.child_id]
-        stems = sorted(e.parent_id for e in tree.edges if e.child_id is None)
-        assert stems == [1, 2, 3]
-
     def test_tie_across_parents_spaced(self) -> None:
         # two parents with one child each, the children tied
         nodes = _nodes((1, None, 0), (2, 1, -2), (3, 1, -1), (4, 2, -3), (5, 3, -3))

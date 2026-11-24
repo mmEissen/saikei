@@ -23,14 +23,12 @@
 .branch-tree g.branch:focus { outline: none; }
 .branch-tree g.branch:focus-visible text { text-decoration: underline; }
 .branch-tree g.selected rect { stroke: var(--fg); stroke-width: 2.5; }
-.branch-tree .edge.family { stroke: var(--fg); stroke-width: 2; }
-.branch-tree g.branch.family text { text-decoration: underline; }
 </style>
 <g class="edges">
-<path class="edge" data-parent-id="1" data-child-id="" d="M20 51 V38"/>
-<path class="edge" data-parent-id="1" data-child-id="4" d="M20 46.5 Q20 42.5 24 42.5 H29.5"/>
-<path class="edge" data-parent-id="1" data-child-id="3" d="M20 38 Q20 35 23 35 H77.5 Q80.5 35 80.5 32 V30.5 Q80.5 27.5 83.5 27.5 H85.5"/>
-<path class="edge" data-parent-id="1" data-child-id="2" d="M24.5 35 V30.5 Q24.5 27.5 27.5 27.5 H29.5"/>
+<path class="edge" d="M20 51 V38"/>
+<path class="edge" d="M20 46.5 Q20 42.5 24 42.5 H29.5"/>
+<path class="edge" d="M20 38 Q20 35 23 35 H77.5 Q80.5 35 80.5 32 V30.5 Q80.5 27.5 83.5 27.5 H85.5"/>
+<path class="edge" d="M24.5 35 V30.5 Q24.5 27.5 27.5 27.5 H29.5"/>
 </g>
 <g class="branches">
 <g class="branch" data-branch-id="2" data-row="0" data-parent-id="1" data-status="todo" hx-get="/branches/2" hx-target="#panel" tabindex="0" role="button" aria-label="A #2">

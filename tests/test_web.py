@@ -1047,34 +1047,6 @@ class TestTreeRowData:
         )
 
 
-class TestTreeEdgeData:
-    def test_happy_path(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        body = client.get("/tree").get_data(as_text=True)
-
-        edges = re.findall(
-            r'<path class="edge" data-parent-id="(\d+)" data-child-id="(\d*)"', body
-        )
-        assert sorted(edges) == [
-            ("1", ""),
-            ("1", "2"),
-            ("1", "3"),
-            ("2", ""),
-            ("2", "4"),
-        ]
-
-
-class TestHoverScript:
-    def test_happy_path(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        script = client.get("/static/page.js").get_data(as_text=True)
-
-        for needle in ("pointerover", "pointerout", "family", "data-parent-id"):
-            assert needle in script
-
-
 class TestDragScript:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()

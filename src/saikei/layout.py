@@ -53,8 +53,6 @@ class PlacedBranch:
 
 @dataclasses.dataclass(frozen=True)
 class Edge:
-    parent_id: int
-    """The branch this path leaves."""
     child_id: int | None
     """The branch this path enters, or None for a stem."""
     d: str
@@ -264,13 +262,7 @@ def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
 
     parent_size = ROOT_NODE if parent.is_root else NODE
     stem_top = min(end(child) for child in children)
-    edges = [
-        Edge(
-            parent.id,
-            None,
-            f"M{_n(tx)} {_n(parent.y - parent_size / 2)} V{_n(stem_top)}",
-        )
-    ]
+    edges = [Edge(None, f"M{_n(tx)} {_n(parent.y - parent_size / 2)} V{_n(stem_top)}")]
 
     for child in children:
         if child.row in tied_rows:
@@ -278,7 +270,6 @@ def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
         y = child.y
         edges.append(
             Edge(
-                parent.id,
                 child.id,
                 f"M{_n(tx)} {_n(y + RADIUS)} Q{_n(tx)} {_n(y)} {_n(tx + RADIUS)} {_n(y)}"
                 f" H{_n(child.x - NODE / 2)}",
@@ -298,7 +289,6 @@ def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
             start = f"M{_n(tx)} {_n(y_gap)}"
         edges.append(
             Edge(
-                parent.id,
                 last.id,
                 f"{start} H{_n(lx - 3)} Q{_n(lx)} {_n(y_gap)} {_n(lx)} {_n(y_gap - 3)} {_tie_kink(last, y)}",
             )
@@ -306,7 +296,6 @@ def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
         for child in group[:-1]:
             edges.append(
                 Edge(
-                    parent.id,
                     child.id,
                     f"M{_n(_tie_rise_x(child))} {_n(y_gap)} {_tie_kink(child, y)}",
                 )
