@@ -10,7 +10,7 @@ In order, higher takes precedence over lower.
 
 ## Commands
 - Install: `uv sync`, then once `uv run playwright install chromium` (browser for `tests/test_browser.py`)
-- Test: `uv run pytest`
+- Test: `uv run pytest` (parallel via pytest-xdist; add `-n0` to run serially, e.g. for `--pdb`)
 - Lint/format: `uv run ruff format && uv run ruff check`
 - Type check: `uv run pyright`
 - Build: `uv build`
