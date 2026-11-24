@@ -1,4 +1,5 @@
 import datetime
+import json
 import logging
 import pathlib
 
@@ -759,3 +760,27 @@ class TestPrune:
         # Assert
         assert result.exit_code == 1
         assert message in result.output
+
+
+class TestHookSessionStart:
+    def test_output_is_only_json(self, project: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["hook", "session-start"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert "additionalContext" in json.loads(result.stdout)["hookSpecificOutput"]
+
+    def test_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        # Arrange
+        runner = click.testing.CliRunner()
+
+        # Act
+        result = runner.invoke(cli.main, ["hook", "session-start"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert result.stdout == ""

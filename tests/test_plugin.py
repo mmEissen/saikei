@@ -1,7 +1,9 @@
 import json
+import pathlib
 import re
 
 import click
+import pytest
 
 import saikei
 from saikei import cli, plugin
@@ -77,3 +79,48 @@ class TestPackageData:
             group = cli.main.commands[command]
             if isinstance(group, click.Group):
                 assert sub in group.commands, f"{command} {sub}"
+
+
+def _make_project(root: pathlib.Path) -> pathlib.Path:
+    database = root / ".bonsai" / "bonsai.db"
+    database.parent.mkdir(parents=True)
+    database.touch()
+    return database
+
+
+class TestSessionStartOutput:
+    @pytest.mark.parametrize(
+        "cwd", [pytest.param(".", id="project"), pytest.param("a/b", id="subfolder")]
+    )
+    def test_in_project(self, tmp_path: pathlib.Path, cwd: str) -> None:
+        # Arrange
+        _make_project(tmp_path)
+        (tmp_path / cwd).mkdir(parents=True, exist_ok=True)
+
+        # Act
+        output = plugin.session_start_output(tmp_path / cwd)
+
+        # Assert
+        assert output is not None
+        hook = json.loads(output)["hookSpecificOutput"]
+        assert hook["hookEventName"] == "SessionStart"
+        assert "bonsai list" in hook["additionalContext"]
+        assert not hook["additionalContext"].startswith("---")
+
+    def test_no_project(self, tmp_path: pathlib.Path) -> None:
+        # Act
+        output = plugin.session_start_output(tmp_path)
+
+        # Assert
+        assert output is None
+
+    def test_does_not_touch_database(self, tmp_path: pathlib.Path) -> None:
+        # Arrange: an empty file is not a valid database, opening it would migrate it
+        database = _make_project(tmp_path)
+
+        # Act
+        output = plugin.session_start_output(tmp_path)
+
+        # Assert
+        assert output is not None
+        assert database.stat().st_size == 0
