@@ -1287,6 +1287,7 @@ class TestPrune:
         assert token == core.Prune(4, (5, 6)).token
         assert len(token) == 8
         assert token != core.Prune(4, (5,)).token
+        assert token != core.Prune(4, (5, 6), (5,)).token
 
     @pytest.mark.parametrize(
         ("prune", "expected"),
@@ -1296,6 +1297,11 @@ class TestPrune:
                 core.Prune(4, (5, 6)),
                 "prunes #4 and sub-branches #5, #6",
                 id="subtree",
+            ),
+            pytest.param(
+                core.Prune(4, (5, 6), (4, 6)),
+                "prunes #4 and sub-branches #5, #6; #4, #6 back to todo",
+                id="demotes",
             ),
         ],
     )
@@ -1334,26 +1340,75 @@ class TestPruneBranch:
             core.prune_branch(project_engine, ids["X"], confirmed=token)
         assert "X" in {node.title for node in core.tree_nodes(project_engine)}
 
-    def test_done_branch(self, project_engine: sqlalchemy.Engine) -> None:
+    def test_refuses_done_branch(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
         _update(project_engine, "c1", status=DONE)
 
-        core.prune_branch(
-            project_engine, ids["c1"], confirmed=core.Prune(ids["c1"], ()).token
+        with pytest.raises(
+            core.DonePruneError,
+            match=rf"done branches cannot be pruned \(#{ids['c1']}\)",
+        ):
+            core.prune_branch(
+                project_engine, ids["c1"], confirmed=core.Prune(ids["c1"], ()).token
+            )
+
+        assert _rows(project_engine) == _ROWS
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_refuses_done_descendant(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "c1", status=DONE)
+        _update(project_engine, "c2", status=DONE)
+        done = ", ".join(f"#{i}" for i in sorted((ids["c1"], ids["c2"])))
+
+        with pytest.raises(core.DonePruneError) as error:
+            core.prune_branch(project_engine, ids["B"])
+
+        assert str(error.value) == f"done branches cannot be pruned ({done})"
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_demotes_doing_subtree(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        for title in ("x1", "X", "Root"):
+            _update(project_engine, title, status=DOING)
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(project_engine, ids["X"])
+        assert error.value.prune == core.Prune(
+            ids["X"], (ids["x1"],), tuple(sorted((ids["X"], ids["x1"])))
         )
 
-        assert "c1" not in {node.title for node in core.tree_nodes(project_engine)}
+        core.prune_branch(project_engine, ids["X"], confirmed=error.value.prune.token)
 
-    def test_keeps_statuses_and_ranks(self, project_engine: sqlalchemy.Engine) -> None:
+        statuses = _statuses(project_engine)
+        assert statuses["X"] == statuses["x1"] == TODO
+        assert statuses["Root"] == DOING
+
+    def test_stale_token_after_status_change(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        token = core.Prune(ids["X"], (ids["x1"],)).token
+        for title in ("x1", "X", "Root"):
+            _update(project_engine, title, status=DOING)
+
+        with pytest.raises(core.PruneConfirmationNeededError):
+            core.prune_branch(project_engine, ids["X"], confirmed=token)
+        assert not any(goal.pruned_at for goal in _goals(project_engine))
+
+    def test_keeps_ranks_and_ancestor_statuses(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
         ids = _plant(project_engine, _ROWS)
         _update(project_engine, "x1", status=DOING)
         _update(project_engine, "X", status=DOING)
         _update(project_engine, "Root", status=DOING)
-        statuses = _statuses(project_engine)
+        statuses = _statuses(project_engine) | {"x1": TODO}
         ranks = _all_ranks(project_engine)
 
         core.prune_branch(
-            project_engine, ids["x1"], confirmed=core.Prune(ids["x1"], ()).token
+            project_engine,
+            ids["x1"],
+            confirmed=core.Prune(ids["x1"], (), (ids["x1"],)).token,
         )
 
         assert _statuses(project_engine) == statuses
@@ -1616,3 +1671,182 @@ class TestReparentBranch:
 
         assert _parent(project_engine, "C") == "A"
         assert _all_ranks(project_engine) == before
+
+
+def _prune(engine: sqlalchemy.Engine, title: str, minute: int) -> None:
+    """Prune ``title`` (any statuses below it must be to-do) at 2026-01-01 00:``minute``."""
+    branch_id = next(goal.id for goal in _goals(engine) if goal.title == title)
+    with pytest.raises(core.PruneConfirmationNeededError) as error:
+        core.prune_branch(engine, branch_id)
+    core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+    _update(engine, title, pruned_at=datetime.datetime(2026, 1, 1, 0, minute))
+
+
+def _entries(engine: sqlalchemy.Engine) -> list[tuple[str, list[object]]]:
+    """The compost as (title, children) pairs, recursively."""
+
+    def node(entry: core.CompostNode) -> tuple[str, list[object]]:
+        return entry.branch.title, [node(child) for child in entry.children]
+
+    return [node(entry) for entry in core.compost(engine)]
+
+
+class TestCompost:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_empty(self, project_engine: sqlalchemy.Engine) -> None:
+        _plant(project_engine, _ROWS)
+
+        assert core.compost(project_engine) == []
+
+    def test_newest_first_with_sub_branches(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        _plant(project_engine, _ROWS)
+        _prune(project_engine, "X", 1)
+        _prune(project_engine, "B", 2)
+
+        assert _entries(project_engine) == [
+            ("B", [("c2", []), ("c1", [])]),
+            ("X", [("x1", [])]),
+        ]
+
+    def test_same_time_newest_id_first(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "X", 1)
+        _prune(project_engine, "B", 1)
+
+        listed = [entry.branch.id for entry in core.compost(project_engine)]
+
+        assert listed == sorted((ids["B"], ids["X"]), reverse=True)
+
+    def test_nested_prune_is_own_entry(self, project_engine: sqlalchemy.Engine) -> None:
+        _plant(project_engine, _ROWS)
+        _prune(project_engine, "c1", 1)
+        _prune(project_engine, "B", 2)
+
+        assert _entries(project_engine) == [("B", [("c2", [])]), ("c1", [])]
+
+
+class TestRestoreBranch:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+
+        core.restore_branch(project_engine, ids["B"], ids["X"])
+
+        assert _rows(project_engine) == [
+            ["x1"],
+            ["c2"],
+            ["c1"],
+            ["B"],
+            ["X"],
+            ["Root"],
+        ]
+        parents = {goal.title: goal.parent_id for goal in _goals(project_engine)}
+        assert parents["B"] == ids["X"]
+        assert core.compost(project_engine) == []
+
+    def test_restores_sub_branch(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+
+        core.restore_branch(project_engine, ids["c1"], ids["X"])
+
+        assert _rows(project_engine) == [["x1"], ["c1"], ["X"], ["Root"]]
+        assert _entries(project_engine) == [("B", [("c2", [])])]
+
+    def test_nested_inner_stays(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "c1", 1)
+        _prune(project_engine, "B", 2)
+
+        core.restore_branch(project_engine, ids["B"], ids["X"])
+
+        assert _entries(project_engine) == [("c1", [])]
+        assert "c2" in {node.title for node in core.tree_nodes(project_engine)}
+
+    def test_keeps_statuses(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+        for title in ("x1", "X", "Root"):
+            _update(project_engine, title, status=DOING)
+        statuses = _statuses(project_engine)
+
+        core.restore_branch(project_engine, ids["B"], ids["X"])
+
+        assert _statuses(project_engine) == statuses
+
+    def test_undo(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+        core.restore_branch(project_engine, ids["B"], ids["X"])
+
+        step = core.undo(project_engine)
+
+        assert step.label == f"restore #{ids['B']} → #{ids['X']}"
+        assert _entries(project_engine) == [("B", [("c2", []), ("c1", [])])]
+
+    @pytest.mark.parametrize(
+        ("branch", "parent", "error"),
+        [
+            pytest.param("missing", "X", core.BranchNotFoundError, id="missing"),
+            pytest.param("B", "missing", core.BranchNotFoundError, id="missing-parent"),
+            pytest.param("x1", "Root", core.NotInCompostError, id="in-tree"),
+            pytest.param("B", "c2", core.BranchPrunedError, id="hidden-parent"),
+            pytest.param("B", "x1", core.BranchDoneError, id="done-parent"),
+        ],
+    )
+    def test_refusals(
+        self,
+        project_engine: sqlalchemy.Engine,
+        branch: str,
+        parent: str,
+        error: type[Exception],
+    ) -> None:
+        ids = _plant(project_engine, _ROWS) | {"missing": 99}
+        _prune(project_engine, "B", 1)
+        _update(project_engine, "x1", status=DONE)
+        before = _all_ranks(project_engine), _entries(project_engine)
+
+        with pytest.raises(error):
+            core.restore_branch(project_engine, ids[branch], ids[parent])
+
+        assert (_all_ranks(project_engine), _entries(project_engine)) == before
+
+    def test_not_in_compost_message(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+
+        with pytest.raises(core.NotInCompostError) as error:
+            core.restore_branch(project_engine, ids["x1"], ids["Root"])
+
+        assert str(error.value) == f"branch {ids['x1']} is not in the compost"
+
+
+class TestCompostLayoutNodes:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _prune(project_engine, "B", 1)
+        [entry] = core.compost(project_engine)
+
+        nodes = core.compost_layout_nodes(entry)
+
+        assert [(n.title, n.parent_id, n.rank) for n in nodes] == [
+            ("B", ids["Root"], 3),
+            ("c2", ids["B"], 0),
+            ("c1", ids["B"], 2),
+        ]
+
+    def test_leaves_out_nested_entry(self, project_engine: sqlalchemy.Engine) -> None:
+        _plant(project_engine, _ROWS)
+        _prune(project_engine, "c1", 1)
+        _prune(project_engine, "B", 2)
+        entry = core.compost(project_engine)[0]
+
+        nodes = core.compost_layout_nodes(entry)
+
+        assert [n.title for n in nodes] == ["B", "c2"]

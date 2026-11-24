@@ -225,7 +225,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             title=node.title,
             label=_label(node),
             status=node.status,
-            is_root=node.parent_id not in by_id,
+            is_root=node.parent_id is None,
         )
         for node in nodes
     )

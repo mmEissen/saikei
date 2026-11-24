@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0004"
+        assert _current_revision(engine) == _head(engine) == "0005"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -322,3 +322,83 @@ class TestLockedSession:
         other.execute("BEGIN IMMEDIATE")
         other.rollback()
         other.close()
+
+
+class TestCompostMigration:
+    """0005: the compost holds only to-do branches."""
+
+    @staticmethod
+    def _at_0004(path: pathlib.Path) -> sqlalchemy.Engine:
+        engine = sqlalchemy.create_engine(f"sqlite:///{path}")
+        alembic.command.upgrade(db.alembic_config(engine), "0004")
+        return engine
+
+    @staticmethod
+    def _seed(engine: sqlalchemy.Engine, pruned_status: str) -> None:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (id, parent_id, title, goal, status, rank, pruned_at,"
+                " created_at, updated_at) VALUES"
+                " (1, NULL, 'Root', '', 'doing', 3, NULL, '2026-01-01', '2026-01-01'),"
+                " (2, 1, 'A', '', ?, 2, '2026-01-02', '2026-01-01', '2026-01-01'),"
+                " (3, 2, 'C', '', 'doing', 1, NULL, '2026-01-01', '2026-01-01'),"
+                " (4, 1, 'B', '', 'done', 0, NULL, '2026-01-01', '2026-01-01')",
+                (pruned_status,),
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'user', '2026-01-01', 0, '[]')"
+            )
+
+    @staticmethod
+    def _state(engine: sqlalchemy.Engine) -> tuple[dict[str, str], int]:
+        with engine.connect() as connection:
+            statuses = dict(
+                connection.exec_driver_sql("SELECT title, status FROM branch").all()
+            )
+            changes = connection.exec_driver_sql("SELECT count(*) FROM change").scalar()
+        return statuses, int(changes or 0)
+
+    def test_sets_compost_to_todo(self, tmp_path: pathlib.Path) -> None:
+        engine = self._at_0004(tmp_path / "bonsai.db")
+        self._seed(engine, "done")
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        statuses, changes = self._state(engine)
+        assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
+        assert changes == 0
+
+    def test_keeps_history_when_nothing_changes(self, tmp_path: pathlib.Path) -> None:
+        engine = self._at_0004(tmp_path / "bonsai.db")
+        self._seed(engine, "todo")
+        with engine.begin() as connection:
+            connection.exec_driver_sql("UPDATE branch SET status='todo' WHERE id=3")
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        statuses, changes = self._state(engine)
+        assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
+        assert changes == 1
+
+    def test_drops_redo_entries(self, tmp_path: pathlib.Path) -> None:
+        # An undone 0.2 prune of a subtree with a done branch must not be redoable: it
+        # would put a done branch into the compost.
+        engine = self._at_0004(tmp_path / "bonsai.db")
+        self._seed(engine, "todo")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE branch SET pruned_at=NULL, status='todo'"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('prune #2', 'user', '2026-01-02', 1, '[]')"
+            )
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        with engine.connect() as connection:
+            labels = (
+                connection.exec_driver_sql("SELECT label FROM change").scalars().all()
+            )
+        assert labels == ["x"]

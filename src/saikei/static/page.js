@@ -3,7 +3,8 @@
 // - the tree: HTML branch links over an SVG layer with the edges;
 // - the details panel: open from the URL hash (#branch-<id>), outline the open branch in the
 //   tree, close with Escape or the × button, and close when its branch disappears;
-// - "+ Add child" opens the new sub-branch field.
+// - "+ Add child" opens the new sub-branch field;
+// - the compost panel (#compost): drag a pruned branch onto the tree to restore it.
 (function () {
   const scroller = document.getElementById("tree-scroll");
   const panel = document.getElementById("panel");
@@ -13,6 +14,10 @@
   function openBranchId() {
     const content = panel.firstElementChild;
     return content ? content.getAttribute("data-branch-id") : null;
+  }
+
+  function compostOpen() {
+    return Boolean(panel.querySelector(':scope > [data-panel="compost"]'));
   }
 
   function markSelected() {
@@ -52,7 +57,8 @@
     } else if (target.id === "panel") {
       // An empty panel (after a prune) is a closed one.
       const id = openBranchId();
-      if (!id) closePanel();
+      if (compostOpen()) history.replaceState(null, "", "#compost");
+      else if (!id) closePanel();
       else history.replaceState(null, "", `#branch-${id}`);
       markSelected();
       // The server marks where to continue: a field after creating a sub-branch (cursor at
@@ -154,7 +160,7 @@
       }
       // An open status menu closes itself on Escape; the panel stays.
       if (panel.querySelector("#status-menu:popover-open")) return;
-      if (openBranchId()) {
+      if (openBranchId() || compostOpen()) {
         closePanel();
         return;
       }
@@ -183,6 +189,15 @@
     if (event.detail.target.id !== "history-status") return;
     clearTimeout(historyStatusTimer);
     historyStatusTimer = setTimeout(() => event.detail.target.replaceChildren(), 4000);
+  });
+  // Move and restore results clear the same way; a reparent confirm waits for an answer.
+  let moveStatusTimer = null;
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    const status = event.detail.target;
+    if (status.id !== "move-status") return;
+    clearTimeout(moveStatusTimer);
+    if (status.querySelector(".confirm")) return;
+    moveStatusTimer = setTimeout(() => status.replaceChildren(), 4000);
   });
 
   // Status menu: opens under the header's square with the current status focused;
@@ -414,6 +429,10 @@
     const indicator = tree.querySelector(".drop-indicator");
     if (indicator) indicator.remove();
     drag = null;
+    releaseTreeRefresh();
+  }
+
+  function releaseTreeRefresh() {
     if (treeRefreshHeld) {
       treeRefreshHeld = false;
       htmx.ajax("GET", "/tree", { target: "#tree", swap: "innerHTML" });
@@ -516,12 +535,84 @@
     }
   }, true);
   document.body.addEventListener("htmx:beforeRequest", (event) => {
-    if (drag && drag.started && event.detail.elt.id === "tree") {
+    const dragging = (drag && drag.started) || (compostDrag && compostDrag.started);
+    if (dragging && event.detail.elt.id === "tree") {
       event.preventDefault();
       treeRefreshHeld = true;
     }
   });
 
+  // Drag a branch out of the compost onto a tree branch to restore it under that branch
+  // (with its sub-branches). Done branches are not offered. Releasing elsewhere or Escape
+  // cancels. A copy of the label follows the pointer; live tree refreshes wait.
+  let compostDrag = null;
+
+  function endCompostDrag() {
+    if (!compostDrag) return;
+    if (compostDrag.ghost) compostDrag.ghost.remove();
+    if (compostDrag.target) compostDrag.target.classList.remove("reparent-target");
+    compostDrag = null;
+    releaseTreeRefresh();
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || drag || compostDrag) return;
+    const label = event.target.closest && event.target.closest(".compost-panel .compost-branch");
+    if (!label) return;
+    event.preventDefault();
+    compostDrag = {
+      label, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      started: false, target: null,
+    };
+  });
+  document.addEventListener("pointermove", (event) => {
+    if (!compostDrag || event.pointerId !== compostDrag.pointerId) return;
+    if (!compostDrag.started) {
+      if (Math.hypot(event.clientX - compostDrag.startX, event.clientY - compostDrag.startY) < DRAG_THRESHOLD) return;
+      compostDrag.started = true;
+      compostDrag.ghost = compostDrag.label.cloneNode(true);
+      compostDrag.ghost.classList.add("compost-ghost");
+      compostDrag.ghost.removeAttribute("href");
+      document.body.append(compostDrag.ghost);
+    }
+    compostDrag.ghost.style.left = `${event.clientX + 8}px`;
+    compostDrag.ghost.style.top = `${event.clientY + 8}px`;
+    const targets = treeBranches().filter((branch) => branch.getAttribute("data-status") !== "done");
+    // Only a branch the pointer really is over: at narrow widths the panel covers the tree.
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const over = hit && hit.closest(".branch-tree .branch");
+    const target = over && targets.includes(over) ? over : null;
+    if (target !== compostDrag.target) {
+      if (compostDrag.target) compostDrag.target.classList.remove("reparent-target");
+      compostDrag.target = target;
+      if (target) target.classList.add("reparent-target");
+    }
+  });
+  document.addEventListener("pointerup", (event) => {
+    if (!compostDrag || event.pointerId !== compostDrag.pointerId) return;
+    const { label, started, target } = compostDrag;
+    if (started && target) {
+      htmx.ajax("POST", `/compost/${label.getAttribute("data-branch-id")}/restore`, {
+        values: { parent: target.getAttribute("data-branch-id") },
+        target: "#move-status",
+        swap: "innerHTML",
+      });
+    }
+    endCompostDrag();
+  });
+  document.addEventListener("pointercancel", endCompostDrag);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && compostDrag) {
+      event.stopImmediatePropagation();
+      endCompostDrag();
+    }
+  }, true);
+  // Compost labels are drag handles, not links.
+  document.addEventListener("click", (event) => {
+    if (event.target.closest && event.target.closest(".compost-panel .compost-branch")) event.preventDefault();
+  });
+
   const match = /^#branch-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });
+  else if (location.hash === "#compost") htmx.ajax("GET", "/compost", { target: "#panel", swap: "innerHTML" });
 })();

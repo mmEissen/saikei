@@ -21,11 +21,7 @@ body {
 header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 h1 { font-size: 1.4rem; margin: 0; }
 .version { font-size: .8rem; color: var(--muted); }
-.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: var(--muted); }
-.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
-.legend .done { background: var(--done); }
-.legend .doing { background: var(--doing); }
-.legend .todo { background: var(--todo); }
+.status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: .8rem; color: var(--muted); }
 .canvas {
   overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel);
@@ -100,10 +96,10 @@ h1 { font-size: 1.4rem; margin: 0; }
 /* The tree: branches are boxes placed with their square's centre on the layout's point,
    over an SVG layer with the edges. The background starts where the title does: it hides
    edges running under a label, but not the ends of edges meeting the square. */
-.branch-tree { position: relative; user-select: none; -webkit-user-select: none; }
-.branch-tree .edges { position: absolute; left: 0; top: 0; }
-.branch-tree .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
-.branch-tree .branch {
+.branch-tree, .compost-tree { position: relative; user-select: none; -webkit-user-select: none; }
+:is(.branch-tree, .compost-tree) .edges { position: absolute; left: 0; top: 0; }
+:is(.branch-tree, .compost-tree) .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+.branch-tree .branch, .compost-tree .compost-branch {
   position: absolute; margin: 0;
   background: linear-gradient(to right, transparent 15px, var(--panel) 0);
   white-space: nowrap; line-height: 13px; translate: calc(-4.5px - 3px) -50%;
@@ -115,6 +111,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
 .branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
+.compost-tree .compost-branch:hover, .compost-tree .compost-branch:focus-visible { background: var(--line); }
 .branch-tree .branch.selected { outline: 1px solid var(--muted); z-index: 1; }
 .goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .new-child-field {
@@ -150,3 +147,21 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .drop-indicator {
   position: absolute; left: 0; right: 0; background: var(--doing); opacity: .2; pointer-events: none;
 }
+
+/* Compost: pruned branches in the side panel, dragged back onto the tree. */
+.status-bar .compost-button {
+  font: inherit; color: inherit; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: none; cursor: pointer;
+}
+.status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
+.compost-panel header { justify-content: space-between; margin-bottom: 8px; }
+.compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
+/* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
+   (layout.PAD, 20px) is pulled in: sideways by #panel's 16px padding, so the tree lines up
+   with the panel's edge, and 12px above and below, so entries sit close (more would clip
+   the labels: the sideways scroll clips vertically too). */
+.compost-panel .compost-entry { overflow-x: auto; margin: 0 -16px; }
+.compost-panel .compost-entry > .compost-tree { margin: -12px 0; }
+.compost-panel .compost-entry + .compost-entry { border-top: 1px solid var(--line); }
+.compost-branch { touch-action: none; user-select: none; -webkit-user-select: none; }
+.compost-ghost { position: fixed; z-index: 20; pointer-events: none; opacity: .8; background: var(--panel); }

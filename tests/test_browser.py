@@ -367,3 +367,168 @@ def test_shift_drag_slides_children(
 
     page.keyboard.press("Escape")
     page.mouse.up()
+
+
+def _prune(database: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        prune = core.Prune(branch_id, ())
+        try:
+            core.prune_branch(engine, branch_id)
+        except core.PruneConfirmationNeededError as error:
+            prune = error.prune
+        core.prune_branch(engine, branch_id, confirmed=prune.token)
+    finally:
+        engine.dispose()
+
+
+def _open_compost(page: playwright.sync_api.Page) -> playwright.sync_api.Locator:
+    page.locator("#compost-button").click()
+    compost = page.locator("#panel .compost-panel")
+    expect(compost).to_be_visible()
+    return compost
+
+
+def _drag_from_compost(
+    page: playwright.sync_api.Page, branch_id: int, x: float, y: float
+) -> None:
+    box = _box(page, f'.compost-branch[data-branch-id="{branch_id}"]')
+    page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, y, steps=10)
+    page.mouse.up()
+
+
+def _centre(page: playwright.sync_api.Page, branch_id: int) -> tuple[float, float]:
+    box = _box(page, f'a.branch[data-branch-id="{branch_id}"]')
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_compost_opens_and_closes(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    page.goto(f"{live_url}/#compost")
+    compost = page.locator("#panel .compost-panel")
+    expect(compost).to_be_visible()
+    compost.locator("[data-close-panel]").click()
+    expect(page.locator("#panel")).to_be_empty()
+
+    _open_compost(page)
+    expect(page).to_have_url(re.compile("#compost$"))
+    page.keyboard.press("Escape")
+    expect(page.locator("#panel")).to_be_empty()
+
+
+def test_compost_follows_tree_changes(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    page.goto(live_url)
+    compost = _open_compost(page)
+
+    _prune(database, 3)
+
+    expect(compost.locator('.compost-branch[data-branch-id="3"]')).to_be_visible()
+    expect(page.locator("#panel .compost-panel")).to_be_visible()
+
+
+def test_drag_from_compost_restores(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    page.goto(live_url)
+    compost = _open_compost(page)
+
+    _drag_from_compost(page, 2, *_centre(page, 3))
+
+    expect(page.locator("#move-status")).to_have_text("Restored")
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_attribute(
+        "data-parent-id", "3"
+    )
+    expect(page.locator('a.branch[data-branch-id="4"]')).to_be_visible()
+    expect(compost.locator(".compost-branch")).to_have_count(0)
+
+
+def test_drag_sub_branch_from_compost(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    page.goto(live_url)
+    compost = _open_compost(page)
+
+    _drag_from_compost(page, 4, *_centre(page, 3))
+
+    expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
+        "data-parent-id", "3"
+    )
+    expect(compost.locator('.compost-branch[data-branch-id="2"]')).to_be_visible()
+    expect(compost.locator('.compost-branch[data-branch-id="4"]')).to_have_count(0)
+
+
+def test_compost_drag_cancels(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    page.goto(live_url)
+    _open_compost(page)
+    header = _box(page, "body > header")
+
+    # Released outside the tree.
+    _drag_from_compost(page, 2, header["x"] + 4, header["y"] + 4)
+    # Escape mid-drag, then released over a branch.
+    box = _box(page, '.compost-branch[data-branch-id="2"]')
+    page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(*_centre(page, 3), steps=10)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+
+    page.wait_for_timeout(300)
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
+    expect(page.locator("#panel .compost-panel")).to_be_visible()
+    assert _parent_of(database, 2) == 1
+
+
+def test_move_status_clears(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+
+    _drag_onto(page, 4, 3)
+
+    expect(page.locator("#move-status")).not_to_be_empty()
+    expect(page.locator("#move-status")).to_be_empty(timeout=6000)
+
+
+def test_compost_drag_inside_overlay_panel_cancels(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    # At narrow widths the panel covers the tree: branches hidden under it are no targets.
+    _prune(database, 2)
+    page.set_viewport_size({"width": 380, "height": 700})
+    page.goto(f"{live_url}/#compost")
+    expect(page.locator("#panel .compost-panel")).to_be_visible()
+    hidden = _box(page, 'a.branch[data-branch-id="3"]')
+    panel = _box(page, "#panel")
+    assert panel["x"] <= hidden["x"] + 4 <= panel["x"] + panel["width"]
+
+    _drag_from_compost(page, 2, hidden["x"] + 4, hidden["y"] + hidden["height"] / 2)
+
+    page.wait_for_timeout(300)
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
+    assert _parent_of(database, 2) == 1
+
+
+def test_compost_entries_sit_close(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _prune(database, 2)
+    _prune(database, 3)
+    page.goto(f"{live_url}/#compost")
+
+    newer = _box(page, '.compost-branch[data-branch-id="3"]')
+    older = _box(page, '.compost-branch[data-branch-id="4"]')
+
+    # B (one branch) on top, then A's tree with C above A: B's label to C's is one gap.
+    assert 0 < older["y"] - newer["y"] <= 34

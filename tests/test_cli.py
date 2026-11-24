@@ -685,11 +685,15 @@ class TestPrune:
         [
             pytest.param(["99"], "branch 99 does not exist", id="missing"),
             pytest.param(["1"], "the trunk cannot be pruned", id="trunk"),
+            pytest.param(["2"], "done branches cannot be pruned (#4)", id="done"),
         ],
     )
     def test_refusals(
         self, move_project: pathlib.Path, args: list[str], message: str
     ) -> None:
+        engine = core.open_project(move_project)
+        core.set_status(engine, 4, models.Status.DONE)
+        engine.dispose()
         runner = click.testing.CliRunner()
 
         result = runner.invoke(cli.main, ["prune", *args])
@@ -867,3 +871,63 @@ class TestUpgrade:
 
         assert result.exit_code == 1
         assert "uv failed" in result.output
+
+
+def _prune(project: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(project)
+    try:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(engine, branch_id)
+        core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+    finally:
+        engine.dispose()
+
+
+class TestCompost:
+    """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_empty(self, move_project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["compost"])
+
+        assert result.exit_code == 0
+        assert result.output == "Compost is empty.\n"
+
+    def test_newest_first_with_sub_branches(self, move_project: pathlib.Path) -> None:
+        _prune(move_project, 2)
+        _prune(move_project, 3)
+
+        result = click.testing.CliRunner().invoke(cli.main, ["compost"])
+
+        assert result.exit_code == 0
+        assert result.output == "ID  TITLE\n 3  B\n 2  A\n 4    C\n"
+
+
+class TestRestore:
+    """``move_project`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_happy_path(self, move_project: pathlib.Path) -> None:
+        _prune(move_project, 2)
+
+        result = click.testing.CliRunner().invoke(cli.main, ["restore", "2", "3"])
+
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert [branch_id for _, branch_id in _order(move_project)] == [4, 2, 3, 1]
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            pytest.param(["99", "1"], "branch 99 does not exist", id="missing"),
+            pytest.param(["3", "1"], "branch 3 is not in the compost", id="in-tree"),
+            pytest.param(["2", "4"], "branch 4 is pruned", id="hidden-parent"),
+        ],
+    )
+    def test_refusals(
+        self, move_project: pathlib.Path, args: list[str], message: str
+    ) -> None:
+        _prune(move_project, 2)
+
+        result = click.testing.CliRunner().invoke(cli.main, ["restore", *args])
+
+        assert result.exit_code == 1
+        assert message in result.output

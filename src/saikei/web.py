@@ -40,6 +40,33 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     def tree() -> str:
         return flask.render_template("tree.html", **render_context())
 
+    @app.get("/compost")
+    def compost() -> str:
+        trees = [
+            layout.layout_tree(core.compost_layout_nodes(entry))
+            for entry in core.compost(engine)
+        ]
+        return flask.render_template("compost.html", trees=trees)
+
+    @app.post("/compost/<int:branch_id>/restore")
+    def restore(branch_id: int) -> tuple[str, int]:
+        try:
+            parent_id = int(flask.request.form.get("parent", ""))
+        except ValueError:
+            return flask.render_template(
+                "save_status.html", error="invalid parent"
+            ), 422
+        try:
+            core.restore_branch(engine, branch_id, parent_id)
+        except (
+            core.BranchNotFoundError,
+            core.NotInCompostError,
+            core.BranchPrunedError,
+            core.BranchDoneError,
+        ) as error:
+            return flask.render_template("save_status.html", error=str(error)), 422
+        return flask.render_template("save_status.html", message="Restored"), 200
+
     @app.get("/branches/<int:branch_id>")
     def branch(branch_id: int) -> str:
         require_shown_branch(branch_id)
@@ -187,6 +214,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             core.BranchNotFoundError,
             core.BranchPrunedError,
             core.TrunkPruneError,
+            core.DonePruneError,
         ) as error:
             return status_line_error(str(error))
         # An empty panel closes it.

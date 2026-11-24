@@ -159,6 +159,17 @@ class TrunkPruneError(Exception):
         super().__init__("the trunk cannot be pruned")
 
 
+class DonePruneError(Exception):
+    def __init__(self, done_ids: list[int]) -> None:
+        listed = ", ".join(f"#{branch_id}" for branch_id in done_ids)
+        super().__init__(f"done branches cannot be pruned ({listed})")
+
+
+class NotInCompostError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(f"branch {branch_id} is not in the compost")
+
+
 class SameBranchMoveError(ValueError):
     def __init__(self) -> None:
         super().__init__("a branch cannot be moved relative to itself")
@@ -519,19 +530,26 @@ class Prune:
     branch_id: int
     descendants: tuple[int, ...]
     """Visible branches below it, pruned along with it, ascending ids."""
+    demoted: tuple[int, ...] = ()
+    """Pruned branches going from doing to to-do, ascending ids."""
 
     @property
     def token(self) -> str:
         """Short fingerprint: equal prunes have equal tokens."""
-        fields = (self.branch_id, self.descendants)
+        fields = (self.branch_id, self.descendants, self.demoted)
         return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
 
     @property
     def summary(self) -> str:
-        if not self.descendants:
-            return f"prunes #{self.branch_id}"
-        listed = ", ".join(f"#{branch_id}" for branch_id in self.descendants)
-        return f"prunes #{self.branch_id} and sub-branches {listed}"
+        def listed(ids: tuple[int, ...]) -> str:
+            return ", ".join(f"#{branch_id}" for branch_id in ids)
+
+        summary = f"prunes #{self.branch_id}"
+        if self.descendants:
+            summary += f" and sub-branches {listed(self.descendants)}"
+        if self.demoted:
+            summary += f"; {listed(self.demoted)} back to todo"
+        return summary
 
 
 class PruneConfirmationNeededError(Exception):
@@ -545,18 +563,19 @@ class PruneConfirmationNeededError(Exception):
 def prune_branch(
     engine: sqlalchemy.Engine, branch_id: int, *, confirmed: str | None = None
 ) -> Prune:
-    """Prune a branch: it and everything below it leave the tree for good.
+    """Prune a branch: it and everything below it leave the tree for the compost.
 
     Only the branch itself is marked; its descendants are hidden by the pruned ancestor (see
-    ``tree_nodes``). Statuses and ranks stay as they are. Every prune needs ``confirmed`` to
-    be its ``token``, which covers the sub-branches too, so a token goes stale when the
-    subtree changes.
+    ``tree_nodes``). The compost holds only to-do branches: a subtree with a done branch is
+    refused, doing branches in it become to-do. Ranks stay as they are. Every prune needs
+    ``confirmed`` to be its ``token``, which covers the sub-branches and their statuses, so
+    a token goes stale when the subtree changes.
 
     Raises
     ------
     PruneConfirmationNeededError
         ``confirmed`` is not the prune's ``token``.
-    BranchNotFoundError, BranchPrunedError, TrunkPruneError
+    BranchNotFoundError, BranchPrunedError, TrunkPruneError, DonePruneError
         Nothing is changed. Not visible counts as pruned.
     """
     with db.write_session(engine, f"prune #{branch_id}") as session:
@@ -568,9 +587,17 @@ def prune_branch(
             raise BranchPrunedError(branch_id)
         if branch.parent_id is None:
             raise TrunkPruneError()
-        prune = Prune(branch_id, tuple(sorted(_descendant_ids(branch_id, rows))))
+        descendants = _descendant_ids(branch_id, rows)
+        subtree = [b for row in rows for b in row if b.id in descendants or b is branch]
+        done = sorted(b.id for b in subtree if b.status is models.Status.DONE)
+        if done:
+            raise DonePruneError(done)
+        demoted = sorted(b.id for b in subtree if b.status is models.Status.DOING)
+        prune = Prune(branch_id, tuple(sorted(descendants)), tuple(demoted))
         if confirmed != prune.token:
             raise PruneConfirmationNeededError(prune)
+        for b in subtree:
+            b.status = models.Status.TODO
         branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         session.commit()
         return prune
@@ -701,6 +728,47 @@ def reparent_branch(
         return reparent
 
 
+def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) -> None:
+    """Take a branch out of the compost (see ``compost``) and put it under ``parent_id``.
+
+    The branch may be a compost entry or a branch inside one; it takes its sub-branches along
+    (nested entries stay in the compost). It gets a new row directly above the parent's row,
+    with all its open sub-branches in rows directly above it (see ``_place``). Statuses stay
+    as they are: the compost holds only to-do branches.
+
+    Raises
+    ------
+    BranchNotFoundError, NotInCompostError, BranchPrunedError, BranchDoneError
+        Nothing is changed. A parent that is not visible counts as pruned.
+    """
+    with db.write_session(engine, f"restore #{branch_id} → #{parent_id}") as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        parent = session.get(models.Branch, parent_id)
+        if parent is None:
+            raise BranchNotFoundError(parent_id)
+        rows = _rows(session)
+        visible = {b.id for row in rows for b in row}
+        if branch_id in visible:
+            raise NotInCompostError(branch_id)
+        if parent_id not in visible:
+            raise BranchPrunedError(parent_id)
+        if parent.status is models.Status.DONE:
+            raise BranchDoneError(parent_id)
+
+        branch.pruned_at = None
+        branch.parent_id = parent_id
+        others = [
+            row
+            for row in ([b for b in r if b is not branch] for r in _rows(session))
+            if row
+        ]
+        parent_row = next(i for i, row in enumerate(others) if parent in row)
+        _place(others, branch, parent_row, tie=False, with_descendants=True)
+        session.commit()
+
+
 def undo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
     """Undo the newest change to the tree, whoever made it (see ``history.run``)."""
     with db.locked_session(engine) as session:
@@ -792,6 +860,71 @@ class BranchDetails:
     children: tuple[BranchRef, ...]
     """The branch's non-pruned children, highest priority first."""
     pruned: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class CompostNode:
+    branch: BranchRef
+    parent_id: int | None
+    rank: int
+    """As it was when pruned: the order within an entry still holds."""
+    children: tuple[CompostNode, ...]
+    """Highest priority first, without pruned branches (they are entries of their own)."""
+
+
+def compost(engine: sqlalchemy.Engine) -> list[CompostNode]:
+    """Return the compost: every pruned branch with what it holds, newest prune first.
+
+    A branch pruned inside an already pruned one, or before its ancestor was pruned, is an
+    entry of its own.
+    """
+    with sqlalchemy.orm.Session(engine) as session:
+        branches = list(
+            session.scalars(sqlalchemy.select(models.Branch).order_by(*_by_priority()))
+        )
+    children: dict[int, list[models.Branch]] = {}
+    for b in branches:
+        if b.parent_id is not None and b.pruned_at is None:
+            children.setdefault(b.parent_id, []).append(b)
+
+    def node(b: models.Branch) -> CompostNode:
+        return CompostNode(
+            BranchRef(id=b.id, title=b.title, status=b.status),
+            b.parent_id,
+            b.rank,
+            tuple(node(child) for child in children.get(b.id, [])),
+        )
+
+    pruned = sorted(
+        (b for b in branches if b.pruned_at is not None),
+        key=lambda b: (b.pruned_at, b.id),
+        reverse=True,
+    )
+    return [node(b) for b in pruned]
+
+
+def compost_layout_nodes(entry: CompostNode) -> list[layout.Node]:
+    """The branches of one compost entry, for ``layout.layout_tree``, entry first.
+
+    The entry keeps its old parent id, so the layout places it as a root but does not draw it
+    as the trunk.
+    """
+    nodes: list[layout.Node] = []
+    pending = [entry]
+    while pending:
+        current = pending.pop(0)
+        ref = current.branch
+        nodes.append(
+            layout.Node(
+                id=ref.id,
+                parent_id=current.parent_id,
+                title=ref.title,
+                status=ref.status,
+                rank=current.rank,
+            )
+        )
+        pending.extend(current.children)
+    return nodes
 
 
 def _by_priority() -> tuple[

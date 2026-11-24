@@ -428,12 +428,24 @@ class TestIndex:
         assert 'hx-get="/tree"' in body
         assert 'hx-trigger="sse:tree-changed"' in body
 
-    def test_legend_below_tree(self, database: pathlib.Path) -> None:
+    def test_status_bar_below_tree(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         body = client.get("/").get_data(as_text=True)
 
-        assert body.index('class="layout"') < body.index('class="legend"')
+        assert body.index('class="layout"') < body.index('class="status-bar"')
+
+    def test_no_legend_compost_button_first(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/").get_data(as_text=True)
+
+        bar = body.split('class="status-bar"', 1)[1].split("</div>", 1)[0]
+        assert "legend" not in body
+        assert "To do" not in body
+        assert bar.lstrip(">\n ").startswith(
+            '<button type="button" id="compost-button"'
+        )
 
     def test_no_priority_explanation(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -1409,6 +1421,17 @@ class TestPrune:
         assert client.get("/branches/2").status_code == 404
         assert client.get("/branches/4").status_code == 404
 
+    def test_refuses_done_descendant(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/2/prune", headers=HTMX)
+
+        assert response.status_code == 422
+        assert response.headers["HX-Retarget"] == "#save-status"
+        assert "done branches cannot be pruned (#4)" in response.get_data(as_text=True)
+        assert client.get("/branches/2").status_code == 200
+
     def test_stale_token(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -1610,3 +1633,119 @@ class TestUndoRedo:
         client = web.create_app(database).test_client()
 
         assert 'id="history-status"' in client.get("/").text
+
+
+def _prune_branch(database: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(engine, branch_id)
+        core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+    finally:
+        engine.dispose()
+
+
+class TestCompost:
+    """``database`` rows, top first: C (4, child of A), A (2), B (3), Root (1)."""
+
+    def test_empty(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.get("/compost")
+
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert 'data-panel="compost"' in body
+        assert "Nothing pruned" in body
+
+    def test_lists_entries(
+        self, database: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
+    ) -> None:
+        _prune_branch(database, 2)
+        _prune_branch(database, 3)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/compost").get_data(as_text=True)
+
+        trees = body.split('<div class="compost-tree"')[1:]
+        ids = [
+            sorted(
+                re.findall(
+                    r'class="ref compost-branch[^"]*"[^>]*data-branch-id="(\d+)"', t
+                )
+            )
+            for t in trees
+        ]
+        assert ids == [["3"], ["2", "4"]]
+        assert trees[1].count('<path class="edge"') >= 1
+        assert "<path" not in trees[0]
+        assert "branch-tree" not in body
+        assert 'class="ref branch' not in body
+        assert 'hx-get="/branches' not in body
+        assert "Drag a branch" not in body
+        assert body == html_snapshot
+
+    def test_button_has_no_count(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 3)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/").get_data(as_text=True)
+        tree = client.get("/tree").get_data(as_text=True)
+
+        assert re.search(r'id="compost-button"[^>]*>Compost</button>', page)
+        assert "compost-count" not in page + tree
+
+    def test_restore(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/4/restore", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 200
+        assert "Restored" in response.get_data(as_text=True)
+        assert _parent_id(database, 4) == 3
+        assert client.get("/branches/4").status_code == 200
+
+    @pytest.mark.parametrize(
+        ("branch_id", "data", "message"),
+        [
+            pytest.param(
+                3, {"parent": "1"}, "branch 3 is not in the compost", id="in-tree"
+            ),
+            pytest.param(2, {"parent": "4"}, "branch 4 is pruned", id="hidden-parent"),
+            pytest.param(2, {"parent": "x"}, "invalid parent", id="bad-parent"),
+            pytest.param(2, {}, "invalid parent", id="no-parent"),
+        ],
+    )
+    def test_restore_refusals(
+        self,
+        database: pathlib.Path,
+        branch_id: int,
+        data: dict[str, str],
+        message: str,
+    ) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post(f"/compost/{branch_id}/restore", data=data, headers=HTMX)
+
+        assert response.status_code == 422
+        assert message in response.get_data(as_text=True)
+
+    def test_restore_done_parent(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/2/restore", data={"parent": "3"}, headers=HTMX)
+
+        assert response.status_code == 422
+        assert "branch 3 is done" in response.get_data(as_text=True)
+
+    def test_restore_needs_htmx(self, database: pathlib.Path) -> None:
+        _prune_branch(database, 2)
+        client = web.create_app(database).test_client()
+
+        response = client.post("/compost/2/restore", data={"parent": "3"})
+
+        assert response.status_code == 403

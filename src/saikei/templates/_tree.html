@@ -1,0 +1,21 @@
+{#- A laid-out tree: HTML branch labels over an SVG layer with the edges. The main tree's
+    labels open the details panel and are dragged within the tree; a compost tree's labels
+    (``compost``) are only dragged out onto the main tree, so they never use its classes. -#}
+{%- from "_label.html" import label -%}
+{%- macro n(value) %}{{ '%g' % value }}{% endmacro -%}
+{%- macro branch_tree(tree, compost=false) -%}
+<div class="{{ 'compost-tree' if compost else 'branch-tree' }}" style="width:{{ n(tree.width) }}px;height:{{ n(tree.height) }}px" role="group" aria-label="{{ 'Compost tree' if compost else 'Branch tree' }}">
+<svg xmlns="http://www.w3.org/2000/svg" class="edges" width="{{ n(tree.width) }}" height="{{ n(tree.height) }}" viewBox="0 0 {{ n(tree.width) }} {{ n(tree.height) }}" aria-hidden="true">
+{%- for edge in tree.edges %}
+<path class="edge" d="{{ edge.d }}"/>
+{%- endfor %}
+</svg>
+{%- for branch in tree.branches %}
+{%- if compost %}
+<a class="ref compost-branch" href="#compost" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-status="{{ branch.status.value }}" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
+{%- else %}
+<a class="ref branch{{ ' root' if branch.is_root }}{{ ' done' if branch.status.value == 'done' }}" href="#branch-{{ branch.id }}" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
+{%- endif %}
+{%- endfor %}
+</div>
+{%- endmacro -%}
