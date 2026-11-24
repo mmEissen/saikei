@@ -1,12 +1,13 @@
 """Command line entrypoint, used by the agent."""
 
+import collections.abc
 import logging
 import pathlib
 
 import click
 import sqlalchemy
 
-from saikei import core, db, models, plugin, upgrade, web
+from saikei import core, db, history, models, plugin, upgrade, web
 
 _logger = logging.getLogger(__name__)
 
@@ -196,6 +197,52 @@ def prune(branch_id: int, confirm: str | None) -> None:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
+
+
+@main.command()
+@click.option(
+    "--confirm", metavar="TOKEN", help="Apply an undo shown by an earlier run."
+)
+def undo(confirm: str | None) -> None:
+    """Undo the newest change to the tree, whoever made it.
+
+    Taking back a change the user made in the web UI changes nothing on the first run: it
+    prints the change and a token. Run again with --confirm TOKEN to undo exactly that.
+    """
+    _step(core.undo, confirm)
+
+
+@main.command()
+@click.option(
+    "--confirm", metavar="TOKEN", help="Apply a redo shown by an earlier run."
+)
+def redo(confirm: str | None) -> None:
+    """Redo the oldest undone change.
+
+    Redoing a change the user made in the web UI needs --confirm TOKEN, like undo.
+    """
+    _step(core.redo, confirm)
+
+
+def _step(
+    run: collections.abc.Callable[..., history.Step], confirm: str | None
+) -> None:
+    engine = _open_project()
+    try:
+        step = run(engine, confirmed=confirm)
+    except history.StepConfirmationNeededError as error:
+        raise click.ClickException(
+            f"{error}. Run again with --confirm {error.step.token}"
+        ) from error
+    except (
+        history.NothingToUndoError,
+        history.NothingToRedoError,
+        history.HistoryMismatchError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    click.echo(step.summary)
 
 
 @main.command(name="list")

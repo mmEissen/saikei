@@ -227,7 +227,7 @@ class StepConfirmationNeededError(Exception):
     """The agent is taking back the user's change and has not confirmed with its token."""
 
     def __init__(self, step: Step) -> None:
-        super().__init__(step.summary)
+        super().__init__(f"{step.direction.value} {step.label} ({step.actor.value})")
         self.step = step
 
 

@@ -258,7 +258,7 @@ class TestUndoRedo:
         with pytest.raises(history.StepConfirmationNeededError) as raised:
             core.undo(engine)
         assert _rows(engine)[1]["title"] == "A2"
-        assert str(raised.value) == "undid: title #2 (user)"
+        assert str(raised.value) == "undo title #2 (user)"
 
         core.undo(engine, confirmed=raised.value.step.token)
         assert _rows(engine)[1]["title"] == "A"

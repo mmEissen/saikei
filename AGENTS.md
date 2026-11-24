@@ -14,7 +14,7 @@ In order, higher takes precedence over lower.
 - Lint/format: `uv run ruff format && uv run ruff check`
 - Type check: `uv run pyright`
 - Build: `uv build`
-- New migration (after changing `src/saikei/models.py`; set the next `rev_id` and a short message, then review and clean up the generated file in `src/saikei/migrations/versions/`):
+- New migration (after changing `src/saikei/models.py`; set the next `rev_id` and a short message, then review and clean up the generated file in `src/saikei/migrations/versions/`; a migration that changes rows must also delete every row of `change`, the undo history):
   ```sh
   uv run python -c 'import pathlib, tempfile, alembic.command, sqlalchemy; from saikei import db
   with tempfile.TemporaryDirectory() as d:
