@@ -1,0 +1,12 @@
+{%- from "_label.html" import label -%}
+{%- macro n(value) %}{{ '%g' % value }}{% endmacro -%}
+<div class="branch-tree" style="width:{{ n(tree.width) }}px;height:{{ n(tree.height) }}px" role="group" aria-label="Branch tree">
+<svg xmlns="http://www.w3.org/2000/svg" class="edges" width="{{ n(tree.width) }}" height="{{ n(tree.height) }}" viewBox="0 0 {{ n(tree.width) }} {{ n(tree.height) }}" aria-hidden="true">
+{%- for edge in tree.edges %}
+<path class="edge" d="{{ edge.d }}"/>
+{%- endfor %}
+</svg>
+{%- for branch in tree.branches %}
+<a class="ref branch{{ ' root' if branch.is_root }}{{ ' done' if branch.status.value == 'done' }}" href="#branch-{{ branch.id }}" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
+{%- endfor %}
+</div>

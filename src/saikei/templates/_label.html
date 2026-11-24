@@ -1,0 +1,4 @@
+{#- A branch label as in the tree and the panel: status square, title, grey id. -#}
+{%- macro label(ref) -%}
+<span class="square n-{{ ref.status.value }}"></span>{{ ref.title }} <span class="id">#{{ ref.id }}</span>
+{%- endmacro -%}

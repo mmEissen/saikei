@@ -1,5 +1,6 @@
+{%- from "_label.html" import label -%}
 {%- macro branch_link(ref) -%}
-<a class="ref{% if ref.status.value == 'done' %} done{% endif %}" href="#branch-{{ ref.id }}" hx-get="/branches/{{ ref.id }}" hx-target="#panel"><span class="square n-{{ ref.status.value }}"></span>{{ ref.title }} <span class="id">#{{ ref.id }}</span></a>
+<a class="ref{% if ref.status.value == 'done' %} done{% endif %}" href="#branch-{{ ref.id }}" hx-get="/branches/{{ ref.id }}" hx-target="#panel">{{ label(ref) }}</a>
 {%- endmacro -%}
 {%- macro confirm_box(label, summary, url, vals) -%}
   <div class="confirm" role="alertdialog" aria-label="{{ label }}">
