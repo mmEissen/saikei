@@ -28,7 +28,6 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--browser chromium --browser webkit --browser firefox"
 norecursedirs = [".*", "build", "dist", "scratch"]
 
 [dependency-groups]
