@@ -295,68 +295,6 @@ def _place(
             b.rank = index
 
 
-class Direction(enum.StrEnum):
-    UP = "up"
-    """A new row directly above the next row up."""
-    DOWN = "down"
-    """A new row directly below the next row down."""
-    TIE_UP = "tie-up"
-    """Into the next row up."""
-
-
-def step_branch(
-    engine: sqlalchemy.Engine, branch_id: int, direction: Direction
-) -> MoveResult:
-    """Move a branch one row, relative to the neighbouring row; see ``move_branch``.
-
-    The done rows count as the top: stepping up into them, or past the top or bottom row,
-    changes nothing and says so.
-
-    Raises
-    ------
-    BranchNotFoundError, BranchPrunedError, TrunkMoveError, DoneBranchMoveError
-        Nothing is changed.
-    """
-    with sqlalchemy.orm.Session(engine) as session:
-        branch = session.get(models.Branch, branch_id)
-        if branch is None:
-            raise BranchNotFoundError(branch_id)
-        rows = _rows(session)
-        own_row = next((index for index, row in enumerate(rows) if branch in row), None)
-        if own_row is None:
-            raise BranchPrunedError(branch_id)
-        if branch.parent_id is None:
-            raise TrunkMoveError
-        if branch.status is models.Status.DONE:
-            raise DoneBranchMoveError(branch_id)
-        # Rows holding only the branch's own descendants are skipped: stepping past them
-        # would lift them straight back above the branch and change nothing.
-        descendants = _descendant_ids(branch_id, rows)
-        step = 1 if direction is Direction.DOWN else -1
-        neighbour_row = own_row + step
-        target_id: int | None = None
-        while 0 <= neighbour_row < len(rows):
-            row = rows[neighbour_row]
-            if any(b.status is models.Status.DONE for b in row):
-                break
-            others = [b for b in row if b.id not in descendants]
-            if others:
-                target_id = others[0].id
-                break
-            neighbour_row += step
-        if target_id is None:
-            edge = "bottom" if direction is Direction.DOWN else "top"
-            return MoveResult(f"already at the {edge}")
-    placement = {
-        Direction.UP: Placement.ABOVE,
-        Direction.DOWN: Placement.BELOW,
-        Direction.TIE_UP: Placement.TIE,
-    }[direction]
-    # A separate transaction: move_branch re-checks everything, so a change in between at
-    # worst moves relative to a slightly older neighbour.
-    return move_branch(engine, branch_id, placement, target_id)
-
-
 class OpenChildrenError(Exception):
     def __init__(self, branch_id: int, child_ids: list[int]) -> None:
         listed = ", ".join(f"#{child_id}" for child_id in child_ids)

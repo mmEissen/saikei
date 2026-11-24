@@ -78,11 +78,17 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9rem; line-height: 1.5;
 }
-.move-buttons { display: flex; gap: 6px; margin: 4px 0 8px; }
-.move-buttons button { font: inherit; font-size: .8rem; padding: 2px 8px; border: 1px solid var(--muted); border-radius: 4px; background: none; color: inherit; cursor: pointer; }
 .save-status { min-height: 1.2em; margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: #d1435b; }
-.new-child-field { display: block; width: calc(100% + 10px); margin-top: 8px; font-size: .9rem; }
+.new-child-field { display: block; width: calc(100% + 10px); font-size: .9rem; }
+.branch-panel .add-child {
+  font: inherit; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
+}
+.branch-panel .add-child:hover, .branch-panel .add-child:focus-visible { color: var(--fg); }
+.branch-panel .key-hints { margin: 2px 0 0; font-size: .75rem; color: var(--muted); }
+.branch-panel kbd {
+  font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;
+}
 
 .branch-tree g.branch[data-status="todo"][data-parent-id]:not([data-parent-id=""]),
 .branch-tree g.branch[data-status="doing"][data-parent-id]:not([data-parent-id=""]) { cursor: grab; touch-action: none; }

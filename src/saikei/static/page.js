@@ -1,7 +1,8 @@
 // Page behaviour around the htmx swaps:
 // - keep the tree view anchored to the bottom (where the root and current work are);
 // - the details panel: open from the URL hash (#branch-<id>), outline the open branch in the
-//   tree, close with Escape or the × button, and close when its branch disappears.
+//   tree, close with Escape or the × button, and close when its branch disappears;
+// - "+ Add child" opens the new sub-branch field.
 (function () {
   const scroller = document.getElementById("tree-scroll");
   const panel = document.getElementById("panel");
@@ -154,6 +155,30 @@
       event.preventDefault();
       branch.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
+  });
+
+  // "+ Add child" opens the new sub-branch field; leaving it empty (Escape blurs) closes it
+  // again. A typed title keeps it open, so the text is not lost.
+  // Pressing the button must not move focus: Safari and Firefox would move it to the body,
+  // and the catch-up reload on leaving the panel would replace the just-opened field.
+  document.addEventListener("mousedown", (event) => {
+    if (event.target.closest && event.target.closest(".branch-panel .add-child")) event.preventDefault();
+  });
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest && event.target.closest(".branch-panel .add-child");
+    if (!button) return;
+    const adder = button.nextElementSibling;
+    button.hidden = true;
+    adder.hidden = false;
+    adder.querySelector(".new-child-field").focus();
+  });
+  document.addEventListener("focusout", (event) => {
+    const field = event.target;
+    if (!field.matches || !field.matches(".new-child-field") || field.value.trim()) return;
+    if (!panel.contains(field)) return;
+    const adder = field.closest(".new-child");
+    adder.hidden = true;
+    adder.previousElementSibling.hidden = false;
   });
 
   // New sub-branch field: Enter opens the new branch, Shift+Enter stays to add another.

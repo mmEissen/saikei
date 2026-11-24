@@ -30,19 +30,24 @@
     <dt>Parent</dt>
     <dd>{% if branch.parent_id is not none %}{{ branch_link(branch.parent_id, branch.parent_title) }}{% else %}–{% endif %}</dd>
     <dt>Children</dt>
-    <dd>{% for child in branch.children %}{{ branch_link(child.id, child.title) }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</dd>
+    <dd class="children">
+      {%- for child in branch.children %}
+      <div>{{ branch_link(child.id, child.title) }}</div>
+      {%- endfor %}
+      {%- if branch.status.value != 'done' %}
+      {%- set adding = focus == 'new-child' %}
+      <button type="button" class="add-child"{% if adding %} hidden{% endif %}>+ Add child</button>
+      <div class="new-child"{% if not adding %} hidden{% endif %}>
+        <input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if adding %} data-autofocus{% endif %}>
+        <p class="key-hints" id="new-child-hints"><kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another</p>
+      </div>
+      {%- elif not branch.children %}–
+      {%- endif %}
+    </dd>
   </dl>
-  {%- if branch.parent_id is not none and branch.status.value != 'done' %}
-  <div class="move-buttons" role="group" aria-label="Priority">
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "up"}' hx-target="#save-status">Up</button>
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "down"}' hx-target="#save-status">Down</button>
-    <button type="button" hx-post="/branches/{{ branch.id }}/step" hx-vals='{"direction": "tie-up"}' hx-target="#save-status">Tie with row above</button>
-  </div>
-  {%- endif %}
   {%- if branch.parent_id is not none %}
   <button type="button" class="prune" hx-post="/branches/{{ branch.id }}/prune" hx-target="#panel">Prune</button>
   {%- endif %}
-  <input class="new-child-field" name="title" placeholder="New sub-branch… (Enter: open it, Shift+Enter: add another)" aria-label="New sub-branch" autocomplete="off" hx-post="/branches/{{ branch.id }}/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"{% if focus == 'new-child' %} data-autofocus{% endif %}>
   <section>
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>

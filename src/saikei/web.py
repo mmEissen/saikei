@@ -93,15 +93,6 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return flask.render_template("save_status.html", error="invalid move"), 422
         return moved(lambda: core.move_branch(engine, branch_id, parsed, target_id))
 
-    @app.post("/branches/<int:branch_id>/step")
-    def step(branch_id: int) -> tuple[str, int]:
-        direction = require_shown_branch_and_field(branch_id, "direction")
-        try:
-            parsed = core.Direction(direction)
-        except ValueError:
-            return flask.render_template("save_status.html", error="invalid move"), 422
-        return moved(lambda: core.step_branch(engine, branch_id, parsed))
-
     @app.post("/branches/<int:branch_id>/status")
     def set_status(branch_id: int) -> flask.Response:
         value = require_shown_branch_and_field(branch_id, "status")
