@@ -1514,3 +1514,127 @@ class TestSetStatus:
             core.set_status(project_engine, 999, DONE)
         with pytest.raises(core.BranchPrunedError):
             core.set_status(project_engine, ids["x1"], DONE)
+
+
+class TestPrune:
+    def test_token_is_stable(self) -> None:
+        # Arrange
+        prune = core.Prune(4, (5, 6))
+
+        # Act
+        token = prune.token
+
+        # Assert
+        assert token == core.Prune(4, (5, 6)).token
+        assert len(token) == 8
+        assert token != core.Prune(4, (5,)).token
+
+    @pytest.mark.parametrize(
+        ("prune", "expected"),
+        [
+            pytest.param(core.Prune(4, ()), "prunes #4", id="leaf"),
+            pytest.param(
+                core.Prune(4, (5, 6)),
+                "prunes #4 and sub-branches #5, #6",
+                id="subtree",
+            ),
+        ],
+    )
+    def test_summary(self, prune: core.Prune, expected: str) -> None:
+        # Arrange / Act / Assert
+        assert prune.summary == expected
+
+
+class TestPruneBranch:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(project_engine, ids["B"])
+        expected = core.Prune(ids["B"], tuple(sorted((ids["c1"], ids["c2"]))))
+        assert error.value.prune == expected
+        assert _rows(project_engine) == _ROWS
+
+        # Act
+        prune = core.prune_branch(
+            project_engine, ids["B"], confirmed=error.value.prune.token
+        )
+
+        # Assert
+        assert prune == expected
+        assert _rows(project_engine) == [["x1"], ["X"], ["Root"]]
+        pruned = {goal.title for goal in _goals(project_engine) if goal.pruned_at}
+        assert pruned == {"B"}
+
+    def test_stale_token_after_new_child(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        token = core.Prune(ids["X"], (ids["x1"],)).token
+        core.create_branch(project_engine, ids["X"], "x2")
+
+        # Act / Assert
+        with pytest.raises(core.PruneConfirmationNeededError):
+            core.prune_branch(project_engine, ids["X"], confirmed=token)
+        assert "X" in {node.title for node in core.tree_nodes(project_engine)}
+
+    def test_done_branch(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "c1", status=DONE)
+
+        # Act
+        core.prune_branch(
+            project_engine, ids["c1"], confirmed=core.Prune(ids["c1"], ()).token
+        )
+
+        # Assert
+        assert "c1" not in {node.title for node in core.tree_nodes(project_engine)}
+
+    def test_keeps_statuses_and_ranks(self, project_engine: sqlalchemy.Engine) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "x1", status=DOING)
+        _update(project_engine, "X", status=DOING)
+        _update(project_engine, "Root", status=DOING)
+        statuses = _statuses(project_engine)
+        ranks = _all_ranks(project_engine)
+
+        # Act
+        core.prune_branch(
+            project_engine, ids["x1"], confirmed=core.Prune(ids["x1"], ()).token
+        )
+
+        # Assert
+        assert _statuses(project_engine) == statuses
+        assert _all_ranks(project_engine) == ranks
+
+    @pytest.mark.parametrize(
+        ("title", "error"),
+        [
+            pytest.param(None, core.BranchNotFoundError, id="missing"),
+            pytest.param("Root", core.TrunkPruneError, id="trunk"),
+            pytest.param("X", core.BranchPrunedError, id="pruned"),
+            pytest.param("x1", core.BranchPrunedError, id="hidden"),
+        ],
+    )
+    def test_refusals(
+        self,
+        project_engine: sqlalchemy.Engine,
+        title: str | None,
+        error: type[Exception],
+    ) -> None:
+        # Arrange
+        ids = _plant(project_engine, _ROWS)
+        _update(project_engine, "X", pruned_at=datetime.datetime(2026, 11, 23))
+        before = {goal.title: goal.pruned_at for goal in _goals(project_engine)}
+        branch_id = 999 if title is None else ids[title]
+
+        # Act / Assert
+        with pytest.raises(error):
+            core.prune_branch(project_engine, branch_id, confirmed="00000000")
+        after = {goal.title: goal.pruned_at for goal in _goals(project_engine)}
+        assert after == before

@@ -1,6 +1,7 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
 import dataclasses
+import datetime
 import enum
 import hashlib
 import os
@@ -143,6 +144,11 @@ class DoneBranchMoveError(BranchDoneError):
 class TrunkMoveError(Exception):
     def __init__(self) -> None:
         super().__init__("the trunk cannot be moved")
+
+
+class TrunkPruneError(Exception):
+    def __init__(self) -> None:
+        super().__init__("the trunk cannot be pruned")
 
 
 class SameBranchMoveError(ValueError):
@@ -535,6 +541,70 @@ def set_status(
             _place(others, branch, lowest_done_row + 1, tie=False)
         session.commit()
         return change
+
+
+@dataclasses.dataclass(frozen=True)
+class Prune:
+    """What ``prune_branch`` does (or would do) to the tree."""
+
+    branch_id: int
+    descendants: tuple[int, ...]
+    """Visible branches below it, pruned along with it, ascending ids."""
+
+    @property
+    def token(self) -> str:
+        """Short fingerprint: equal prunes have equal tokens."""
+        fields = (self.branch_id, self.descendants)
+        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+    @property
+    def summary(self) -> str:
+        if not self.descendants:
+            return f"prunes #{self.branch_id}"
+        listed = ", ".join(f"#{branch_id}" for branch_id in self.descendants)
+        return f"prunes #{self.branch_id} and sub-branches {listed}"
+
+
+class PruneConfirmationNeededError(Exception):
+    """Pruning is not confirmed with the prune's token; nothing was changed."""
+
+    def __init__(self, prune: Prune) -> None:
+        super().__init__(prune.summary)
+        self.prune = prune
+
+
+def prune_branch(
+    engine: sqlalchemy.Engine, branch_id: int, *, confirmed: str | None = None
+) -> Prune:
+    """Prune a branch: it and everything below it leave the tree for good.
+
+    Only the branch itself is marked; its descendants are hidden by the pruned ancestor (see
+    ``tree_nodes``). Statuses and ranks stay as they are. Every prune needs ``confirmed`` to
+    be its ``token``, which covers the sub-branches too, so a token goes stale when the
+    subtree changes.
+
+    Raises
+    ------
+    PruneConfirmationNeededError
+        ``confirmed`` is not the prune's ``token``.
+    BranchNotFoundError, BranchPrunedError, TrunkPruneError
+        Nothing is changed. Not visible counts as pruned.
+    """
+    with db.write_session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        rows = _rows(session)
+        if not any(branch in row for row in rows):
+            raise BranchPrunedError(branch_id)
+        if branch.parent_id is None:
+            raise TrunkPruneError()
+        prune = Prune(branch_id, tuple(sorted(_descendant_ids(branch_id, rows))))
+        if confirmed != prune.token:
+            raise PruneConfirmationNeededError(prune)
+        branch.pruned_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        session.commit()
+        return prune
 
 
 def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:
