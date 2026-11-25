@@ -3346,6 +3346,7 @@ class TestProgressAcrossFocusSwitch:
         first, second = _spans(tree_engine)
         assert (first.output_tokens, second.output_tokens) == (3, 5)
         assert second.measured_until is not None
+        assert first.ended_at is not None
         assert (
             core.get_branch(tree_engine, 4).worked == first.ended_at - first.started_at
         )
