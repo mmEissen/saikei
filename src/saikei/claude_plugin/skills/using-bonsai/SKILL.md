@@ -35,6 +35,10 @@ only with their OK.
 
   XL is too big to start: split it first. Branches without an estimate show
   `-`; sizes don't add up, so a parent has its own estimate (or none).
+- **Worked:** agent time on the branch and its sub-branches, measured by the
+  plugin's hooks (prompt to end of turn while the branch is the focus). Shown
+  in `bonsai show`. It is agent time, so compare it to estimates as a ratio
+  across branches, not one by one.
 - **Priority** is a row: higher row = higher priority. `bonsai list` shows it
   as RANK, 0 is highest.
   - A child always ranks above its parent.
