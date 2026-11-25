@@ -2328,6 +2328,13 @@ def _spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
         )
 
 
+def _backdate_spans(engine: sqlalchemy.Engine, hours: int) -> None:
+    with sqlalchemy.orm.Session(engine) as session:
+        for span in session.scalars(sqlalchemy.select(models.WorkSpan)):
+            span.started_at -= datetime.timedelta(hours=hours)
+        session.commit()
+
+
 class TestTurns:
     def test_start_opens_span_on_focus(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 4, DOING)
@@ -2383,6 +2390,40 @@ class TestTurns:
         core.start_turn(tree_engine, "s1")
 
         assert [s.branch_id for s in _spans(tree_engine)] == [4]
+
+    def test_finished_turn_counts_all_its_segments(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 1)
+        _set_status(tree_engine, 4, DONE)
+
+        core.end_turn(tree_engine, "s1")
+
+        assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=1)
+
+    def test_unfinished_turn_not_counted(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 5)
+
+        _set_status(tree_engine, 4, DONE)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+    def test_interrupted_turn_dropped_at_next_prompt(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 5)
+        _set_status(tree_engine, 4, DONE)
+
+        core.start_turn(tree_engine, "s1")
+        core.end_turn(tree_engine, "s1")
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
 
     def test_spans_not_in_undo_history(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 4, DOING)
@@ -2490,6 +2531,7 @@ def _add_span(
                 ended_at=started + datetime.timedelta(minutes=minutes)
                 if ended
                 else None,
+                confirmed=ended,
             )
         )
 

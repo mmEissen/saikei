@@ -317,6 +317,7 @@ class TestShow:
                 sqlalchemy.insert(models.WorkSpan).values(
                     branch_id=1,
                     session_id="s",
+                    confirmed=True,
                     started_at=started,
                     ended_at=started + datetime.timedelta(minutes=65),
                 )

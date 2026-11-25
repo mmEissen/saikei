@@ -176,7 +176,8 @@ class WorkSpan(Base):
     """A stretch of one agent turn spent on a branch (the focus at that time).
 
     Written only by ``spans`` through Core statements, outside the undo history: undo never
-    changes recorded time. ``ended_at`` is ``None`` while the turn runs.
+    changes recorded time. ``ended_at`` is ``None`` while the turn runs. A turn's spans count
+    only once its Stop confirms them: a turn interrupted without one has no known end.
     """
 
     __tablename__ = "work_span"
@@ -192,3 +193,6 @@ class WorkSpan(Base):
         default=utc_now
     )
     ended_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
+    confirmed: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        default=False, server_default=sqlalchemy.false()
+    )

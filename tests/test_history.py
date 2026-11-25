@@ -1,4 +1,5 @@
 import collections.abc
+import datetime
 import pathlib
 
 import flask.testing
@@ -209,6 +210,30 @@ class TestUndoRedo:
 
         assert str(raised.value) == (
             f"cannot undo “add “D” under #1”: branch #{branch_id} has comments"
+        )
+        assert core.get_branch(engine, branch_id).title == "D"
+        assert not _changes(engine)[-1].undone
+
+    def test_undo_create_of_branch_with_work_refused(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        branch_id = core.create_branch(engine, 1, "D")
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.insert(models.WorkSpan).values(
+                    branch_id=branch_id,
+                    session_id="s",
+                    started_at=datetime.datetime(2026, 1, 1, 12, 0),
+                    ended_at=datetime.datetime(2026, 1, 1, 12, 5),
+                    confirmed=True,
+                )
+            )
+
+        with pytest.raises(history.BranchHasWorkError) as raised:
+            core.undo(engine)
+
+        assert str(raised.value) == (
+            f"cannot undo “add “D” under #1”: branch #{branch_id} has recorded work time"
         )
         assert core.get_branch(engine, branch_id).title == "D"
         assert not _changes(engine)[-1].undone

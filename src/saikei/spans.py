@@ -40,18 +40,18 @@ def focus_id(session: sqlalchemy.orm.Session) -> int | None:
     )
 
 
-def _open(session_id: str) -> sqlalchemy.ColumnElement[bool]:
-    return sqlalchemy.and_(_span.c.session_id == session_id, _span.c.ended_at.is_(None))
+def _unconfirmed(session_id: str) -> sqlalchemy.ColumnElement[bool]:
+    return sqlalchemy.and_(_span.c.session_id == session_id, ~_span.c.confirmed)
 
 
 def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
     """Open a span on the focus for a new turn of ``session_id``.
 
-    A span still open from an earlier turn ended without a Stop (interrupted): its end is
-    unknown, so it is dropped rather than counted.
+    Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): its end is
+    unknown, so they are dropped rather than counted.
     """
     connection = session.connection()
-    connection.execute(sqlalchemy.delete(_span).where(_open(session_id)))
+    connection.execute(sqlalchemy.delete(_span).where(_unconfirmed(session_id)))
     focus = focus_id(session)
     if focus is not None:
         connection.execute(
@@ -62,11 +62,15 @@ def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
 
 
 def end_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
-    """Close the open spans of ``session_id``."""
-    session.connection().execute(
+    """Close the open span of ``session_id`` and confirm the turn's spans: they count now."""
+    connection = session.connection()
+    connection.execute(
         sqlalchemy.update(_span)
-        .where(_open(session_id))
+        .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
         .values(ended_at=models.utc_now())
+    )
+    connection.execute(
+        sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
     )
 
 
@@ -105,7 +109,7 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
 
 
 def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelta:
-    """Agent time on ``branch_id`` and every branch below it, pruned ones included: finished
+    """Agent time on ``branch_id`` and every branch below it, pruned ones included: confirmed
     spans only."""
     connection = session.connection()
     children: dict[int, list[int]] = {}
@@ -119,7 +123,7 @@ def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelt
         pending.extend(children.get(current, []))
     rows = connection.execute(
         sqlalchemy.select(_span.c.started_at, _span.c.ended_at).where(
-            _span.c.branch_id.in_(subtree), _span.c.ended_at.is_not(None)
+            _span.c.branch_id.in_(subtree), _span.c.confirmed
         )
     )
     return sum((row.ended_at - row.started_at for row in rows), datetime.timedelta())
