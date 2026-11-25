@@ -7,7 +7,7 @@ import pathlib
 import shutil
 import subprocess
 
-from saikei import db
+from saikei import core, db
 
 _logger = logging.getLogger(__name__)
 
@@ -47,21 +47,71 @@ def install(
 
 
 def session_start_output(cwd: pathlib.Path) -> str | None:
-    """Return the SessionStart hook JSON that loads using-bonsai, or None outside a project.
+    """Return the SessionStart hook JSON, or None outside a project.
 
-    Only looks for the database file; never opens it, so starting a session has no side effects.
+    The context is short: the using-bonsai intro, the current focus, the rules on what the
+    agent may change and which skill to use, and a pointer to load using-bonsai for the
+    rest. A database that cannot be read leaves out the focus; the hook never fails.
     """
     try:
-        db.find_database(cwd)
+        database = db.find_database(cwd)
     except db.ProjectNotFoundError:
         return None
     skill = (PLUGIN_DIR / "skills" / "using-bonsai" / "SKILL.md").read_text()
     _, _, body = skill.removeprefix("---\n").partition("\n---\n")
+    intro, _, _ = body.partition("\n## ")
+    parts = [intro.strip()]
+    focus_line = _focus_line(database)
+    if focus_line is not None:
+        parts.append(focus_line)
+    parts += [_section(body, heading) for heading in _SESSION_START_SECTIONS]
+    parts.append(
+        "Load the `bonsai:using-bonsai` skill before running `bonsai` commands: it "
+        "explains the tree's concepts and lists the commands."
+    )
     return json.dumps(
         {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": body.strip(),
+                "additionalContext": "\n\n".join(parts),
             }
         }
     )
+
+
+_SESSION_START_SECTIONS = ("## What you may do without asking", "## Which skill when")
+
+
+def _section(body: str, heading: str) -> str:
+    """Return ``heading`` and its text up to the next ``## `` heading.
+
+    Raises
+    ------
+    ValueError
+        If ``body`` has no line ``heading``.
+    """
+    start = body.find(f"\n{heading}\n")
+    if start == -1:
+        raise ValueError(f"using-bonsai has no section {heading!r}")
+    end = body.find("\n## ", start + 1)
+    return body[start : end if end != -1 else None].strip()
+
+
+def _focus_line(database: pathlib.Path) -> str | None:
+    """Return the line naming the current focus, or None if the database cannot be read."""
+    try:
+        engine = db.open_database(database)
+    except Exception:
+        _logger.exception("session start could not open the project")
+        return None
+    try:
+        focus = core.focus(engine)
+    except Exception:
+        _logger.exception("session start could not read the focus")
+        return None
+    finally:
+        engine.dispose()
+    if focus is None:
+        return "Nothing is in progress: no branch is doing."
+    branch_id, title = focus
+    return f"Current focus: #{branch_id} {title}"

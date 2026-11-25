@@ -1009,6 +1009,16 @@ def list_branches(
     return views
 
 
+def focus(engine: sqlalchemy.Engine) -> tuple[int, str] | None:
+    """Return the id and title of the branch being worked on (see ``spans.focus_id``), or
+    None when nothing below the trunk is doing."""
+    with sqlalchemy.orm.Session(engine) as session:
+        branch_id = spans.focus_id(session)
+        if branch_id is None:
+            return None
+        return branch_id, session.get_one(models.Branch, branch_id).title
+
+
 def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
     """Return one branch with its parent and children, whatever its status.
 

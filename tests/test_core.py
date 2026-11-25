@@ -3353,3 +3353,18 @@ class TestProgressAcrossFocusSwitch:
         assert core.get_branch(tree_engine, 2).worked == (
             second.measured_until - first.started_at
         )
+
+
+class TestFocus:
+    def test_none(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+
+        assert core.focus(engine) is None
+        engine.dispose()
+
+    def test_doing_leaf(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        core.set_status(engine, 4, models.Status.DOING)
+
+        assert core.focus(engine) == (4, "C")
+        engine.dispose()
