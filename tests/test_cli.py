@@ -1293,6 +1293,66 @@ class TestHookTurns:
         engine.dispose()
         assert tokens == [42]
 
+    def test_progress_hook_records_running_tokens(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = {"session_id": "s1", "cwd": str(project)}
+        runner.invoke(cli.main, ["hook", "prompt-submit"], input=json.dumps(payload))
+        transcript = tmp_path / "session.jsonl"
+        transcript.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+                    "message": {"id": "m1", "usage": {"output_tokens": 7}},
+                }
+            )
+            + "\n"
+        )
+
+        result = runner.invoke(
+            cli.main,
+            ["hook", "progress"],
+            input=json.dumps({**payload, "transcript_path": str(transcript)}),
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+        engine = core.open_project(project)
+        tokens = core.get_branch(engine, 2).tokens
+        engine.dispose()
+        assert tokens == 7
+
+    def test_progress_hook_unreadable_transcript(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = {"session_id": "s1", "cwd": str(project)}
+        runner.invoke(cli.main, ["hook", "prompt-submit"], input=json.dumps(payload))
+        missing = str(tmp_path / "missing.jsonl")
+
+        result = runner.invoke(
+            cli.main,
+            ["hook", "progress"],
+            input=json.dumps({**payload, "transcript_path": missing}),
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+
+    def test_progress_hook_without_transcript_path(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        payload = {"session_id": "s1", "cwd": str(project)}
+
+        result = runner.invoke(
+            cli.main, ["hook", "progress"], input=json.dumps(payload)
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+
     def _agent_payload(
         self, project: pathlib.Path, tmp_path: pathlib.Path
     ) -> dict[str, str]:

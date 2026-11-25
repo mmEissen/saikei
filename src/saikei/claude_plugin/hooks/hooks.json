@@ -16,6 +16,11 @@
         "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook stop || true" }]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [{ "type": "command", "async": true, "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook progress || true" }]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook subagent-stop || true" }]

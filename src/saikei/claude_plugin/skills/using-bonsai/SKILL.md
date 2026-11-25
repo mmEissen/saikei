@@ -37,7 +37,8 @@ only with their OK.
   `-`; sizes don't add up, so a parent has its own estimate (or none).
 - **Worked:** agent time, output tokens (effort) and API-equivalent cost on the
   branch and its sub-branches, measured by the plugin's hooks (prompt to end of
-  turn while the branch is the focus). Shown in `bonsai show`. It is agent work, so compare it
+  turn while the branch is the focus; a running turn is updated after each tool
+  call). Shown in `bonsai show`. It is agent work, so compare it
   to estimates as a ratio across branches, not one by one.
 - **Priority** is a row: higher row = higher priority. `bonsai list` shows it
   as RANK, 0 is highest.

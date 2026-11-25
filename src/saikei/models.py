@@ -176,8 +176,9 @@ class WorkSpan(Base):
     """A stretch of one agent turn spent on a branch (the focus at that time).
 
     Written only by ``spans`` through Core statements, outside the undo history: undo never
-    changes recorded time. ``ended_at`` is ``None`` while the turn runs. A turn's spans count
-    only once its Stop confirms them: a turn interrupted without one has no known end.
+    changes recorded time. ``ended_at`` is ``None`` while the turn runs. A running turn's
+    spans count as measured so far (``measured_until``); its Stop confirms them, and a turn
+    interrupted without one is confirmed at the next prompt, ending at its last measurement.
     """
 
     __tablename__ = "work_span"
@@ -208,6 +209,9 @@ class WorkSpan(Base):
     cost: sqlalchemy.orm.Mapped[float | None]
     """API-equivalent dollars of those messages at the prices when recorded (see
     ``prices``); ``None`` when not measured or a message's model has no price."""
+    measured_until: sqlalchemy.orm.Mapped[datetime.datetime | None]
+    """Until when the open span of a running turn is measured (``spans.progress``): its
+    time counts up to here. ``None`` before the first measurement."""
     agent_id: sqlalchemy.orm.Mapped[str | None]
     """The subagent whose tokens this row holds; ``None`` for a turn span. An agent span has
     zero duration and is confirmed when recorded."""

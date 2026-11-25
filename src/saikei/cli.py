@@ -628,6 +628,20 @@ def hook_stop() -> None:
     )
 
 
+@hook.command(name="progress")
+def hook_progress() -> None:
+    """Record the running turn's tokens so far (PostToolUse hook)."""
+
+    def record(
+        engine: sqlalchemy.Engine, session_id: str, payload: dict[str, object]
+    ) -> None:
+        transcript_path = _path(payload, "transcript_path")
+        if transcript_path is not None:
+            core.progress(engine, session_id, transcript_path)
+
+    _run_hook(record)
+
+
 @hook.command(name="subagent-stop")
 def hook_subagent_stop() -> None:
     """Record a finished subagent's tokens on the branch it was spawned for

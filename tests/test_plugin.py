@@ -66,11 +66,19 @@ class TestPackageData:
             ("UserPromptSubmit", "prompt-submit"),
             ("Stop", "stop"),
             ("SubagentStop", "subagent-stop"),
+            ("PostToolUse", "progress"),
         ]:
             [entry] = hooks[event]
             [hook] = entry["hooks"]
             assert f"bonsai hook {command}" in hook["command"]
             assert command in cli.main.commands["hook"].commands  # type: ignore[attr-defined]
+
+    def test_progress_hook_is_async(self) -> None:
+        # it runs after every tool call: it must never hold the agent up
+        hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
+        [entry] = hooks["hooks"]["PostToolUse"]
+        [hook] = entry["hooks"]
+        assert hook["async"] is True
 
     def test_commands_exist(self) -> None:
         # commands are written in code (`bonsai list` or a code line)
