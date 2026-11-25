@@ -16,7 +16,7 @@ import sqlalchemy.orm
 from conftest import make_project, wait_for
 
 import saikei
-from saikei import core, db, history, models
+from saikei import core, db, history, models, transcript
 
 
 class TestVersion:
@@ -2770,4 +2770,49 @@ class TestEndTurnTokens:
 
         [span] = _spans(tree_engine)
         assert not span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_unexpected_read_error_still_confirms(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        def fail(
+            path: pathlib.Path, since: datetime.datetime
+        ) -> list[transcript.Message]:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(transcript, "read_messages", fail)
+
+        core.end_turn(tree_engine, "s", tmp_path / "session.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_failed_write_still_confirms(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        too_big = transcript.Message(
+            "m1", _NOON + datetime.timedelta(minutes=5), transcript.Usage(output=2**70)
+        )
+
+        def read(
+            path: pathlib.Path, since: datetime.datetime
+        ) -> list[transcript.Message]:
+            return [too_big]
+
+        monkeypatch.setattr(transcript, "read_messages", read)
+
+        core.end_turn(tree_engine, "s", tmp_path / "session.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
         assert _counts(tree_engine) == {4: (None, None, None, None)}

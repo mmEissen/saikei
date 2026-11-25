@@ -82,7 +82,18 @@ def end_turn(
         .values(ended_at=models.utc_now())
     )
     if transcript_path is not None:
-        _record_tokens(connection, session_id, transcript_path)
+        # Tokens are extra: if recording them fails, the turn's time still counts.
+        savepoint = connection.begin_nested()
+        try:
+            _record_tokens(connection, session_id, transcript_path)
+        except OSError:
+            savepoint.rollback()
+            _logger.warning("could not read transcript path=%s", transcript_path)
+        except Exception:
+            savepoint.rollback()
+            _logger.exception("could not record tokens path=%s", transcript_path)
+        else:
+            savepoint.commit()
     connection.execute(
         sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
     )
@@ -100,11 +111,7 @@ def _record_tokens(
     ).all()
     if not turn:
         return
-    try:
-        messages = transcript.read_messages(transcript_path, turn[0].started_at)
-    except OSError:
-        _logger.warning("could not read transcript path=%s", transcript_path)
-        return
+    messages = transcript.read_messages(transcript_path, turn[0].started_at)
     usage = {span.id: transcript.Usage() for span in turn}
     for message in messages:
         for span in turn:

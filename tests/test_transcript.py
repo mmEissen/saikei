@@ -128,6 +128,17 @@ class TestReadMessages:
             pytest.param(
                 _line("x", "2026-11-25T13:00:00Z", output_tokens=True), id="bool_count"
             ),
+            pytest.param(
+                _line("x", "2026-11-25T13:00:00Z", output_tokens=2**63),
+                id="count_too_big",
+            ),
+            pytest.param(
+                _line("x", "2026-11-25T13:00:00Z", output_tokens=-1),
+                id="negative_count",
+            ),
+            pytest.param(
+                _line("x", "0001-01-01T00:30:00+01:00"), id="timestamp_out_of_range"
+            ),
         ],
     )
     def test_skips_malformed_assistant_lines(

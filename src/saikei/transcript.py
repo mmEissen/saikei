@@ -40,6 +40,9 @@ class Message:
     usage: Usage
 
 
+_MAX_COUNT = 2**63 - 1
+"""Largest count SQLite stores as an integer."""
+
 _USAGE_KEYS = {
     "input": "input_tokens",
     "cache_creation": "cache_creation_input_tokens",
@@ -100,6 +103,8 @@ def _counts(usage: dict[str, object]) -> Usage | None:
         value = usage.get(key, 0)
         if type(value) is not int:  # bool is an int subclass, not a count
             return None
+        if not 0 <= value <= _MAX_COUNT:
+            return None
         counts[field] = value
     return Usage(**counts)
 
@@ -111,4 +116,7 @@ def _naive_utc(stamp: str) -> datetime.datetime | None:
         return None
     if parsed.tzinfo is None:
         return parsed  # already UTC by Claude Code's convention
-    return parsed.astimezone(datetime.UTC).replace(tzinfo=None)
+    try:
+        return parsed.astimezone(datetime.UTC).replace(tzinfo=None)
+    except OverflowError:  # outside datetime's range once converted to UTC
+        return None
