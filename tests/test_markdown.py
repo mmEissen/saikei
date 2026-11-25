@@ -26,6 +26,12 @@ def test_repo_link_posts_to_open() -> None:
     ) in html
 
 
+def test_repo_link_path_unquoted() -> None:
+    html = markdown.render("[s](<docs/my file ü.md>)")
+
+    assert "&quot;path&quot;: &quot;docs/my file \\u00fc.md&quot;" in html
+
+
 def test_repo_link_drops_query() -> None:
     assert 'href="docs/x.md"' in markdown.render("[s](docs/x.md?plain=1)")
 

@@ -10,6 +10,7 @@ import time
 import urllib.parse
 
 import flask
+import markupsafe
 import sqlalchemy
 
 from saikei import core, db, history, layout, markdown, models
@@ -93,6 +94,11 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         )
         return flask.render_template("save_status.html", error=None), 200
 
+    @app.get("/branches/<int:branch_id>/details")
+    def rendered_details(branch_id: int) -> markupsafe.Markup:
+        require_shown_branch(branch_id)
+        return markdown.render(core.get_branch(engine, branch_id).details)
+
     @app.post("/branches/<int:branch_id>/details")
     def save_details(branch_id: int) -> tuple[str, int]:
         core.edit_details(
@@ -107,7 +113,8 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         """Open a project file (a repo link in details) in VS Code."""
         file = (project_root / flask.request.form.get("path", "")).resolve()
         if not file.is_relative_to(project_root) or not file.is_file():
-            flask.abort(404)
+            error = f"File not found: {flask.request.form.get('path', '')}"
+            return flask.render_template("save_status.html", error=error), 422
         code = shutil.which("code")
         if code is None:
             error = "VS Code `code` command not found"

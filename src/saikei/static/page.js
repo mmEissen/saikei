@@ -290,7 +290,8 @@
   });
 
   // Details show rendered; ✎ swaps in the text area (so rendered text can be selected
-  // without editing). Leaving the text area saves it and shows the rendered result.
+  // without editing). Leaving the text area saves it and shows the rendered result, in
+  // place: replacing the panel would drop the click that moved focus away.
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest(".branch-panel .edit-details");
     if (!button) return;
@@ -306,13 +307,18 @@
   document.addEventListener("focusout", (event) => {
     const field = event.target;
     if (!field.matches || !field.matches(".branch-panel .details-field") || field.hidden) return;
-    const id = openBranchId();
+    // The window went to the background: focus returns to the field, keep editing.
+    if (!document.hasFocus()) return;
+    const section = field.closest(".details");
+    const view = section.querySelector(".details-view");
+    field.hidden = true;
+    view.hidden = false;
+    section.querySelector(".edit-details").hidden = false;
+    const url = field.getAttribute("hx-post");
     // Unchanged text records nothing (no history entry), so always saving is harmless.
-    htmx.ajax("POST", field.getAttribute("hx-post"), {
+    htmx.ajax("POST", url, {
       source: field, target: "#save-status", swap: "innerHTML", values: { details: field.value },
-    }).then(() => {
-      if (openBranchId() === id) htmx.ajax("GET", `/branches/${id}`, { target: "#panel", swap: "innerHTML" });
-    });
+    }).then(() => htmx.ajax("GET", url, { target: view, swap: "innerHTML" }));
   });
 
   // The goal text area grows with its content (CSS field-sizing where supported).

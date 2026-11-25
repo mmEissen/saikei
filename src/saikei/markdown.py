@@ -44,7 +44,9 @@ def _rewrite_link(token: markdown_it.token.Token) -> bool:
     if not link.scheme and link.path and not link.path.startswith("/"):
         token.attrSet("href", link.path)
         token.attrSet("hx-post", "/open")
-        token.attrSet("hx-vals", json.dumps({"path": link.path}))
+        # markdown-it percent-encodes the href; the file name is the decoded path.
+        path = urllib.parse.unquote(link.path)
+        token.attrSet("hx-vals", json.dumps({"path": path}))
         token.attrSet("hx-target", "#save-status")
         return True
     return False

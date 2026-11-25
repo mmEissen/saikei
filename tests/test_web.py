@@ -410,6 +410,23 @@ class TestDetails:
         engine.dispose()
 
 
+class TestRenderedDetails:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        _set(database, 2, details="*x*")
+        client = web.create_app(database).test_client()
+
+        response = client.get("/branches/2/details")
+
+        assert response.status_code == 200
+        assert response.get_data(as_text=True).strip() == "<p><em>x</em></p>"
+
+    def test_hidden_branch(self, database: pathlib.Path) -> None:
+        _set(database, 2, pruned_at=sqlalchemy.func.now())
+        client = web.create_app(database).test_client()
+
+        assert client.get("/branches/2/details").status_code == 404
+
+
 class TestSaveGoal:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -1820,7 +1837,8 @@ class TestOpen:
             .post("/open", data={"path": path}, headers=HTMX)
         )
 
-        assert response.status_code == 404
+        assert response.status_code == 422
+        assert "File not found" in response.text
         assert code.calls == []
 
     @pytest.mark.parametrize("path", ["nope.md", "docs", ""])
@@ -1836,7 +1854,8 @@ class TestOpen:
             .post("/open", data={"path": path}, headers=HTMX)
         )
 
-        assert response.status_code == 404
+        assert response.status_code == 422
+        assert "File not found" in response.text
         assert code.calls == []
 
     def test_get_not_allowed(self, database: pathlib.Path) -> None:
