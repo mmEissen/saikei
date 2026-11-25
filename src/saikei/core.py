@@ -127,6 +127,16 @@ class BranchPrunedError(Exception):
         super().__init__(f"branch {branch_id} is pruned")
 
 
+class ThreadNotFoundError(Exception):
+    def __init__(self, thread_id: int) -> None:
+        super().__init__(f"thread {thread_id} does not exist")
+
+
+class EmptyCommentError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("comment is empty")
+
+
 class BranchDoneError(Exception):
     def __init__(
         self, branch_id: int, reason: str = "a done branch cannot get new sub-branches"
@@ -851,6 +861,21 @@ class BranchRef:
 
 
 @dataclasses.dataclass(frozen=True)
+class CommentView:
+    id: int
+    author: models.Actor
+    text: str
+    created_at: datetime.datetime
+
+
+@dataclasses.dataclass(frozen=True)
+class ThreadView:
+    id: int
+    comments: tuple[CommentView, ...]
+    """Oldest first."""
+
+
+@dataclasses.dataclass(frozen=True)
 class BranchDetails:
     id: int
     title: str
@@ -861,6 +886,8 @@ class BranchDetails:
     children: tuple[BranchRef, ...]
     """The branch's non-pruned children, highest priority first."""
     pruned: bool
+    threads: tuple[ThreadView, ...]
+    """Oldest first."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -997,7 +1024,31 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
                 for row in children
             ),
             pruned=branch.pruned_at is not None,
+            threads=_threads(session, branch_id),
         )
+
+
+def _threads(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[ThreadView, ...]:
+    comments = session.execute(
+        sqlalchemy.select(models.Comment)
+        .join(models.Thread)
+        .where(models.Thread.branch_id == branch_id)
+        .order_by(models.Thread.id, models.Comment.id)
+    ).scalars()
+    by_thread: dict[int, list[CommentView]] = {}
+    for comment in comments:
+        by_thread.setdefault(comment.thread_id, []).append(
+            CommentView(
+                id=comment.id,
+                author=comment.author,
+                text=comment.text,
+                created_at=comment.created_at,
+            )
+        )
+    return tuple(
+        ThreadView(id=thread_id, comments=tuple(thread_comments))
+        for thread_id, thread_comments in by_thread.items()
+    )
 
 
 def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
@@ -1062,6 +1113,64 @@ def edit_details(
             details = f"{branch.details}\n\n{details}"
         branch.details = details
         session.commit()
+
+
+def start_thread(engine: sqlalchemy.Engine, branch_id: int, text: str) -> int:
+    """Start a thread on a branch with its first comment; return the thread's id.
+
+    Not recorded in the undo history.
+
+    Raises
+    ------
+    EmptyCommentError, BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    _require_comment(text)
+    with db.locked_session(engine) as session:
+        _editable_branch(session, branch_id)
+        thread = models.Thread(branch_id=branch_id)
+        session.add(thread)
+        session.flush()
+        _add_comment(session, thread.id, text)
+        session.commit()
+        return thread.id
+
+
+def reply(engine: sqlalchemy.Engine, thread_id: int, text: str) -> int:
+    """Add a comment to a thread; return the comment's id.
+
+    Not recorded in the undo history.
+
+    Raises
+    ------
+    EmptyCommentError, ThreadNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    _require_comment(text)
+    with db.locked_session(engine) as session:
+        thread = session.get(models.Thread, thread_id)
+        if thread is None:
+            raise ThreadNotFoundError(thread_id)
+        _editable_branch(session, thread.branch_id)
+        comment = _add_comment(session, thread_id, text)
+        session.commit()
+        return comment.id
+
+
+def _require_comment(text: str) -> None:
+    if not text.strip():
+        raise EmptyCommentError
+
+
+def _add_comment(
+    session: sqlalchemy.orm.Session, thread_id: int, text: str
+) -> models.Comment:
+    comment = models.Comment(
+        thread_id=thread_id, author=history.actor(session), text=text
+    )
+    session.add(comment)
+    session.flush()
+    return comment
 
 
 def _editable_branch(session: sqlalchemy.orm.Session, branch_id: int) -> models.Branch:

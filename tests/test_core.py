@@ -12,7 +12,7 @@ import sqlalchemy.orm
 from conftest import make_project
 
 import saikei
-from saikei import core, db, models
+from saikei import core, db, history, models
 
 
 class TestVersion:
@@ -389,6 +389,7 @@ class TestGetGoal:
             parent=core.BranchRef(tree["A"], "A", models.Status.TODO),
             children=(),
             pruned=False,
+            threads=(),
         )
 
     def test_root_with_children(
@@ -539,6 +540,137 @@ class TestEditTitle:
         core.edit_title(project_engine, tree["A"], "Finished A")
 
         assert core.get_branch(project_engine, tree["A"]).title == "Finished A"
+
+
+def _comments(thread: core.ThreadView) -> list[tuple[models.Actor, str]]:
+    return [(comment.author, comment.text) for comment in thread.comments]
+
+
+def _change_count(engine: sqlalchemy.Engine) -> int:
+    with sqlalchemy.orm.Session(engine) as session:
+        return len(session.scalars(sqlalchemy.select(models.Change)).all())
+
+
+class TestThreads:
+    def test_start_thread(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert thread.id == thread_id
+        assert _comments(thread) == [(models.Actor.AGENT, "Q?")]
+
+    def test_no_threads_by_default(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        assert core.get_branch(project_engine, tree["A"]).threads == ()
+
+    def test_reply_appends(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        core.reply(project_engine, thread_id, "line 1\nline 2")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert _comments(thread) == [
+            (models.Actor.AGENT, "Q?"),
+            (models.Actor.AGENT, "line 1\nline 2"),
+        ]
+
+    def test_reply_returns_comment_id(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        comment_id = core.reply(project_engine, thread_id, "R")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert thread.comments[-1].id == comment_id
+
+    def test_threads_oldest_first(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        first = core.start_thread(project_engine, tree["A"], "one")
+        second = core.start_thread(project_engine, tree["A"], "two")
+
+        threads = core.get_branch(project_engine, tree["A"]).threads
+
+        assert [thread.id for thread in threads] == [first, second]
+
+    def test_threads_belong_to_their_branch(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.start_thread(project_engine, tree["A"], "on A")
+
+        assert core.get_branch(project_engine, tree["B"]).threads == ()
+
+    def test_web_engine_author_is_user(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        user = project_engine.execution_options(
+            **history.actor_option(models.Actor.USER)
+        )
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        core.reply(user, thread_id, "A!")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert _comments(thread)[-1] == (models.Actor.USER, "A!")
+
+    def test_empty_text_refused(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        with pytest.raises(core.EmptyCommentError):
+            core.start_thread(project_engine, tree["A"], "  \n")
+        with pytest.raises(core.EmptyCommentError):
+            core.reply(project_engine, thread_id, "")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert len(thread.comments) == 1
+
+    def test_missing_branch(self, project_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.BranchNotFoundError):
+            core.start_thread(project_engine, 999, "Q?")
+
+    def test_pruned_branch(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 25))
+
+        with pytest.raises(core.BranchPrunedError):
+            core.start_thread(project_engine, tree["A"], "again")
+        with pytest.raises(core.BranchPrunedError):
+            core.reply(project_engine, thread_id, "R")
+
+    def test_missing_thread(self, project_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.ThreadNotFoundError):
+            core.reply(project_engine, 999, "R")
+
+    def test_done_branch_allowed(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        _update(project_engine, "A", status=models.Status.DONE)
+
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        core.reply(project_engine, thread_id, "R")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert len(thread.comments) == 2
+
+    def test_not_in_history(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        before = _change_count(project_engine)
+
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        core.reply(project_engine, thread_id, "R")
+
+        assert _change_count(project_engine) == before
 
 
 class TestEditDetails:
