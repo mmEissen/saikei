@@ -731,3 +731,44 @@ def test_reply_goes_to_its_thread(
     expect(thread).to_contain_text("answer")
     other = page.locator(f'.branch-panel .thread[data-thread-id="{second}"]')
     expect(other).not_to_contain_text("answer")
+
+
+def test_comment_draft_survives_live_reload(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    thread_id = _start_thread(database, 4, "Q?")
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.get_by_label(f"Reply to thread #{thread_id}").fill("half an answer")
+    page.locator(
+        ".branch-panel h3"
+    ).first.click()  # focus leaves the field, stays in panel
+    page.locator("main, body").first.click(
+        position={"x": 5, "y": 5}
+    )  # leaves the panel
+
+    engine = core.open_project(database.parent.parent)
+    core.reply(engine, thread_id, "agent follow-up")
+    engine.dispose()
+
+    expect(page.locator(".branch-panel")).to_contain_text("agent follow-up")
+    expect(page.get_by_label(f"Reply to thread #{thread_id}")).to_have_value(
+        "half an answer"
+    )
+
+
+def test_comment_draft_survives_sending_in_other_thread(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    first = _start_thread(database, 4, "one")
+    second = _start_thread(database, 4, "two")
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.get_by_label(f"Reply to thread #{first}").fill("draft")
+
+    page.get_by_label(f"Reply to thread #{second}").fill("sent")
+    page.get_by_label(f"Reply to thread #{second}").press("Enter")
+
+    expect(page.locator(f'.thread[data-thread-id="{second}"]')).to_contain_text("sent")
+    expect(page.get_by_label(f"Reply to thread #{first}")).to_have_value("draft")
+    expect(page.get_by_label(f"Reply to thread #{second}")).to_have_value("")

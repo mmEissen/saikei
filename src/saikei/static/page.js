@@ -139,6 +139,25 @@
       htmx.ajax("GET", `/branches/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
     }
   });
+  // Comment boxes are never auto-saved: carry unsent text over any re-render of the panel
+  // (live reload, sending in another thread). The box that was just sent starts empty.
+  let drafts = new Map();
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id !== "panel") return;
+    const sent = event.detail.requestConfig && event.detail.requestConfig.elt;
+    drafts = new Map();
+    panel.querySelectorAll(".comment-field").forEach((field) => {
+      if (field !== sent && field.value.trim()) drafts.set(field.getAttribute("hx-post"), field.value);
+    });
+  });
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id !== "panel") return;
+    panel.querySelectorAll(".comment-field").forEach((field) => {
+      const draft = drafts.get(field.getAttribute("hx-post"));
+      if (draft !== undefined) field.value = draft;
+    });
+    drafts = new Map();
+  });
   // A catch-up that arrives after the panel was closed must not reopen it.
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     const headers = event.detail.requestConfig && event.detail.requestConfig.headers;
