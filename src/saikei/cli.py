@@ -16,6 +16,11 @@ from saikei import core, db, history, models, plugin, upgrade, web
 _logger = logging.getLogger(__name__)
 
 
+# Free text such as a markdown list ("- item") may start with "-"; unknown options
+# become text instead of an error. A misspelt option still fails as an extra argument.
+_FREE_TEXT = {"ignore_unknown_options": True}
+
+
 @click.group()
 def main() -> None:
     """Manage a project tree together with an AI agent."""
@@ -63,7 +68,7 @@ def _open_project() -> sqlalchemy.Engine:
         raise click.ClickException(f"{error} — run `bonsai init` first") from error
 
 
-@main.command()
+@main.command(context_settings=_FREE_TEXT)
 @click.argument("title")
 @click.option(
     "--goal", default="", help="What the project as a whole sets out to achieve."
@@ -79,7 +84,7 @@ def init(title: str, goal: str) -> None:
     click.echo(f"Created {database}")
 
 
-@main.command()
+@main.command(context_settings=_FREE_TEXT)
 @click.argument("parent_id", type=int)
 @click.argument("title")
 @click.option("--goal", default="", help="What this branch sets out to achieve.")
@@ -466,7 +471,7 @@ def edit() -> None:
     """Change a branch's title, goal, details text or estimate."""
 
 
-@edit.command(name="title")
+@edit.command(name="title", context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_title(branch_id: int, text: str) -> None:
@@ -482,7 +487,7 @@ def edit_title(branch_id: int, text: str) -> None:
         engine.dispose()
 
 
-@edit.command(name="goal")
+@edit.command(name="goal", context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_goal(branch_id: int, text: str) -> None:
@@ -496,7 +501,7 @@ def edit_goal(branch_id: int, text: str) -> None:
         engine.dispose()
 
 
-@edit.command(name="details")
+@edit.command(name="details", context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 @click.option(
@@ -540,7 +545,7 @@ def edit_estimate(branch_id: int, size: str) -> None:
         engine.dispose()
 
 
-@main.command()
+@main.command(context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def comment(branch_id: int, text: str) -> None:
@@ -559,7 +564,7 @@ def comment(branch_id: int, text: str) -> None:
     click.echo(thread_id)
 
 
-@main.command()
+@main.command(context_settings=_FREE_TEXT)
 @click.argument("thread_id", metavar="THREAD", type=int)
 @click.argument("text")
 def reply(thread_id: int, text: str) -> None:

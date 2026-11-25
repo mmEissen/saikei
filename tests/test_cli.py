@@ -709,6 +709,67 @@ class TestEditDetails:
         assert "does not exist" in result.output
 
 
+class TestDashText:
+    """Free text starting with ``-`` is text, not an option (#89)."""
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["edit", "title", "1", "-x"],
+            ["edit", "goal", "1", "- item\n- b"],
+            ["edit", "details", "1", "- item\n- b"],
+            ["branch", "1", "-x"],
+            ["comment", "1", "- item\n- b"],
+        ],
+    )
+    def test_accepted(self, project: pathlib.Path, args: list[str]) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, args)
+
+        assert result.exit_code == 0, result.output
+        shown = runner.invoke(cli.main, ["show", "2" if args[0] == "branch" else "1"])
+        assert args[-1] in shown.output
+
+    def test_reply(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = runner.invoke(cli.main, ["comment", "1", "Q?"]).output.strip()
+
+        result = runner.invoke(cli.main, ["reply", thread_id, "-x"])
+
+        assert result.exit_code == 0, result.output
+        assert "-x" in runner.invoke(cli.main, ["show", "1"]).output
+
+    def test_append(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "details", "1", "x"])
+
+        result = runner.invoke(cli.main, ["edit", "details", "1", "- a", "--append"])
+
+        assert result.exit_code == 0, result.output
+        engine = core.open_project(project)
+        details = core.get_branch(engine, 1).details
+        engine.dispose()
+        assert details == "x\n\n- a"
+
+    def test_misspelt_option_fails(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "details", "1", "x"])
+
+        result = runner.invoke(cli.main, ["edit", "details", "1", "y", "--apend"])
+
+        assert result.exit_code != 0
+        engine = core.open_project(project)
+        details = core.get_branch(engine, 1).details
+        engine.dispose()
+        assert details == "x"
+
+    def test_init(self, in_tmp_path: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["init", "-Project"])
+
+        assert result.exit_code == 0, result.output
+
+
 class TestEditEstimate:
     def test_sets(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
