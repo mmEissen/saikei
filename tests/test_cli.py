@@ -1325,6 +1325,24 @@ class TestHookTurns:
         engine.dispose()
         assert tokens == 7
 
+    def test_progress_hook_unreadable_transcript(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = {"session_id": "s1", "cwd": str(project)}
+        runner.invoke(cli.main, ["hook", "prompt-submit"], input=json.dumps(payload))
+        missing = str(tmp_path / "missing.jsonl")
+
+        result = runner.invoke(
+            cli.main,
+            ["hook", "progress"],
+            input=json.dumps({**payload, "transcript_path": missing}),
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+
     def test_progress_hook_without_transcript_path(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
         payload = {"session_id": "s1", "cwd": str(project)}

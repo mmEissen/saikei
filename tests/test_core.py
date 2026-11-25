@@ -2404,7 +2404,7 @@ class TestTurns:
 
         assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=1)
 
-    def test_running_turn_counts_closed_segments(
+    def test_unmeasured_running_turn_counts_nothing(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
         _set_status(tree_engine, 4, DOING)
@@ -2413,7 +2413,7 @@ class TestTurns:
 
         _set_status(tree_engine, 4, DONE)
 
-        assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=5)
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
 
     def test_interrupted_turn_kept_at_last_progress(
         self, tree_engine: sqlalchemy.Engine
@@ -2428,7 +2428,7 @@ class TestTurns:
         assert kept.ended_at == _NOON + datetime.timedelta(minutes=5)
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=5)
 
-    def test_interrupted_unmeasured_span_dropped(
+    def test_interrupted_unmeasured_turn_dropped(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
         _set_status(tree_engine, 2, DOING)
@@ -2437,10 +2437,22 @@ class TestTurns:
 
         core.start_turn(tree_engine, "s1")
 
-        kept, new = _spans(tree_engine)
-        assert (kept.branch_id, kept.confirmed) == (4, True)
+        [new] = _spans(tree_engine)
         assert (new.branch_id, new.confirmed, new.ended_at) == (2, False, None)
+
+    def test_interrupted_split_turn_kept_up_to_last_measurement(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 2, DOING)
+        _turn_span(tree_engine, 4, 0, 10, "s1")
+        _turn_span(tree_engine, 2, 10, None, "s1", measured_until=15)
+
+        core.start_turn(tree_engine, "s1")
+
+        kept_c, kept_a, _ = _spans(tree_engine)
+        assert (kept_c.confirmed, kept_a.confirmed) == (True, True)
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
+        assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=15)
 
     def test_spans_not_in_undo_history(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 4, DOING)
@@ -3272,3 +3284,71 @@ class TestProgress:
         assert wait_for(lambda: models.utc_now() > measured_until)
 
         assert core.get_branch(tree_engine, 2).worked == first
+
+
+class TestInterruptedThenFocusChange:
+    """After Esc (no Stop), focus changes must not make the dead turn's idle time count."""
+
+    def _interrupted(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, DOING)
+        _turn_span(engine, 4, 0, None, "s1", measured_until=10)
+        _set_status(
+            engine, 4, DONE
+        )  # focus to A: the span on C closes now, one on A opens
+        _set_status(engine, 2, DONE)  # no focus: the dead turn's span on A closes too
+
+    def test_totals_stop_at_last_measurement(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        self._interrupted(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
+        assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=10)
+
+    def test_next_prompt_keeps_only_measured_time(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        self._interrupted(tree_engine)
+
+        core.start_turn(tree_engine, "s1")
+
+        [kept] = _spans(tree_engine)
+        assert (kept.branch_id, kept.confirmed) == (4, True)
+        assert kept.ended_at == _NOON + datetime.timedelta(minutes=10)
+
+    def test_legacy_unmeasured_closed_span_counts_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 60, "old")
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+
+class TestProgressAcrossFocusSwitch:
+    def test_split_turn_measured_on_both_spans(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s")
+        _set_status(tree_engine, 4, DONE)  # focus moves to 2: span splits
+        first, second = _spans(tree_engine)
+        assert first.ended_at is not None
+        later = second.started_at + datetime.timedelta(microseconds=1)  # past the split
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", first.started_at, output_tokens=3),
+            _usage_line("m2", later, output_tokens=5),
+        )
+        assert wait_for(lambda: models.utc_now() > later)
+
+        core.progress(tree_engine, "s", path)
+
+        first, second = _spans(tree_engine)
+        assert (first.output_tokens, second.output_tokens) == (3, 5)
+        assert second.measured_until is not None
+        assert (
+            core.get_branch(tree_engine, 4).worked == first.ended_at - first.started_at
+        )
+        assert core.get_branch(tree_engine, 2).worked == (
+            second.measured_until - first.started_at
+        )

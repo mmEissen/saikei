@@ -54,23 +54,37 @@ def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
     """Open a span on the focus for a new turn of ``session_id``.
 
     Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): discarded
-    work is still work, so they are confirmed, the open one ending at its last measurement
-    (``progress``). An open span never measured has no known end and is dropped.
+    work is still work, so they are confirmed up to the turn's last measurement
+    (``progress``), its known end. Time after it is dropped, even where a later focus
+    change closed or opened spans for the dead turn; a turn never measured is dropped whole.
     """
     connection = session.connection()
-    connection.execute(
-        sqlalchemy.update(_span)
-        .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
-        .values(ended_at=_span.c.measured_until)
-    )
-    connection.execute(
-        sqlalchemy.delete(_span).where(
-            _unconfirmed(session_id), _span.c.ended_at.is_(None)
+    last = connection.scalar(
+        sqlalchemy.select(sqlalchemy.func.max(_span.c.measured_until)).where(
+            _unconfirmed(session_id)
         )
     )
-    connection.execute(
-        sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
-    )
+    if last is None:
+        connection.execute(sqlalchemy.delete(_span).where(_unconfirmed(session_id)))
+    else:
+        connection.execute(
+            sqlalchemy.delete(_span).where(
+                _unconfirmed(session_id), _span.c.started_at >= last
+            )
+        )
+        connection.execute(
+            sqlalchemy.update(_span)
+            .where(
+                _unconfirmed(session_id),
+                sqlalchemy.or_(_span.c.ended_at.is_(None), _span.c.ended_at > last),
+            )
+            .values(ended_at=last)
+        )
+        connection.execute(
+            sqlalchemy.update(_span)
+            .where(_unconfirmed(session_id))
+            .values(confirmed=True)
+        )
     focus = focus_id(session)
     if focus is not None:
         connection.execute(
@@ -221,8 +235,8 @@ def record_agent(
     That is the branch of the session's turn span holding the time the agent got its
     prompt (the transcript's first timestamp; the later span on a split boundary), even if
     the turn has ended or the focus moved since: a background agent spawned at the end of a
-    turn answers after its Stop. An agent spawned in a span that was dropped (interrupted
-    before its first measurement) is not recorded, like that span itself.
+    turn answers after its Stop. An agent spawned in an interrupted turn after its last
+    measurement finds no span (that time was dropped) and is not recorded.
     The agent span has zero duration, so it adds no time, and counts at once. Recording the
     same agent again replaces its span. Nothing is recorded without messages, without such
     a turn span (no focus at spawn), or if the transcript cannot be read.
@@ -295,16 +309,38 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
 
 
 def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelta:
-    """Agent time on ``branch_id`` and every branch below it, pruned ones included. The open
-    span of a running turn counts until its last measurement, nothing before one."""
+    """Agent time on ``branch_id`` and every branch below it, pruned ones included.
+
+    A turn not confirmed yet (running, or interrupted) counts until its last measurement
+    (``progress``), nothing before one: time never grows by itself, even when a focus
+    change closes a dead turn's span long after its last measurement.
+    """
     connection = session.connection()
-    end = sqlalchemy.func.coalesce(_span.c.ended_at, _span.c.measured_until)
-    rows = connection.execute(
-        sqlalchemy.select(_span.c.started_at, end.label("end")).where(
-            _span.c.branch_id.in_(_subtree(connection, branch_id)), end.is_not(None)
+    last = (
+        sqlalchemy.select(
+            _span.c.session_id, sqlalchemy.func.max(_span.c.measured_until).label("at")
         )
+        .where(~_span.c.confirmed)
+        .group_by(_span.c.session_id)
+        .subquery()
     )
-    return sum((row.end - row.started_at for row in rows), datetime.timedelta())
+    rows = connection.execute(
+        sqlalchemy.select(
+            _span.c.started_at, _span.c.ended_at, _span.c.confirmed, last.c.at
+        )
+        .outerjoin(last, last.c.session_id == _span.c.session_id)
+        .where(_span.c.branch_id.in_(_subtree(connection, branch_id)))
+    )
+    total = datetime.timedelta()
+    for row in rows:
+        if row.confirmed:
+            end = row.ended_at
+        elif row.at is None:
+            continue
+        else:
+            end = row.at if row.ended_at is None else min(row.ended_at, row.at)
+        total += max(end - row.started_at, datetime.timedelta())
+    return total
 
 
 def output_tokens(session: sqlalchemy.orm.Session, branch_id: int) -> int:
