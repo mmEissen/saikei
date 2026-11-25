@@ -5,9 +5,10 @@ import subprocess
 
 import click
 import pytest
+from conftest import make_project
 
 import saikei
-from saikei import cli, plugin
+from saikei import cli, core, db, models, plugin
 
 _SKILLS = {"using-bonsai", "next-task", "split", "prioritise", "capture", "prune"}
 
@@ -105,35 +106,59 @@ def _make_project(root: pathlib.Path) -> pathlib.Path:
     return database
 
 
+def _context(cwd: pathlib.Path) -> str:
+    output = plugin.session_start_output(cwd)
+    assert output is not None
+    hook = json.loads(output)["hookSpecificOutput"]
+    assert hook["hookEventName"] == "SessionStart"
+    return hook["additionalContext"]
+
+
 class TestSessionStartOutput:
     @pytest.mark.parametrize(
         "cwd", [pytest.param(".", id="project"), pytest.param("a/b", id="subfolder")]
     )
     def test_in_project(self, tmp_path: pathlib.Path, cwd: str) -> None:
-        _make_project(tmp_path)
+        make_project(tmp_path)
         (tmp_path / cwd).mkdir(parents=True, exist_ok=True)
 
-        output = plugin.session_start_output(tmp_path / cwd)
+        context = _context(tmp_path / cwd)
 
-        assert output is not None
-        hook = json.loads(output)["hookSpecificOutput"]
-        assert hook["hookEventName"] == "SessionStart"
-        assert "bonsai list" in hook["additionalContext"]
-        assert not hook["additionalContext"].startswith("---")
+        assert "the tree is the user's plan" in context.lower()
+        assert "## What you may do without asking" in context
+        assert "## Which skill when" in context
+        assert "bonsai:using-bonsai" in context
+        assert "## Commands" not in context
+        assert "## Concepts" not in context
+        assert not context.startswith("---")
 
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
         output = plugin.session_start_output(tmp_path)
 
         assert output is None
 
-    def test_does_not_touch_database(self, tmp_path: pathlib.Path) -> None:
-        # an empty file is not a valid database, opening it would migrate it
+    def test_focus(self, tmp_path: pathlib.Path) -> None:
+        database = make_project(tmp_path, (1, "A"), (2, "C"))
+        engine = db.open_database(database)
+        core.set_status(engine, 3, models.Status.DOING)
+        engine.dispose()
+
+        assert "Current focus: #3 C" in _context(tmp_path)
+
+    def test_no_focus(self, tmp_path: pathlib.Path) -> None:
+        make_project(tmp_path)
+
+        assert "Nothing is in progress" in _context(tmp_path)
+
+    def test_unreadable_database(self, tmp_path: pathlib.Path) -> None:
         database = _make_project(tmp_path)
+        database.write_text("not a database")
 
-        output = plugin.session_start_output(tmp_path)
+        context = _context(tmp_path)
 
-        assert output is not None
-        assert database.stat().st_size == 0
+        assert "## What you may do without asking" in context
+        assert "Current focus" not in context
+        assert "Nothing is in progress" not in context
 
 
 class _FakeRun:
@@ -195,3 +220,46 @@ class TestHooksJson:
 
         assert result.returncode == 0
         assert result.stdout == ""
+
+
+# Estimated tokens (characters / 4): current size plus ~10% headroom. Raise one only on
+# purpose: this text is in the agent's context in every session or every skill load.
+_TOKEN_BUDGETS = {
+    "session-start": 480,
+    "using-bonsai": 1640,
+    "next-task": 440,
+    "split": 340,
+    "prioritise": 260,
+    "capture": 210,
+    "prune": 260,
+}
+
+
+def _tokens(text: str) -> int:
+    return len(text) // 4
+
+
+class TestTokenBudget:
+    def test_every_skill_has_a_budget(self) -> None:
+        assert set(_skill_files()) <= set(_TOKEN_BUDGETS)
+
+    @pytest.mark.parametrize("name", sorted(_SKILLS))
+    def test_skill(self, name: str) -> None:
+        tokens = _tokens(_skill_files()[name])
+
+        assert tokens <= _TOKEN_BUDGETS[name], (
+            f"{name}/SKILL.md is ~{tokens} tokens, budget {_TOKEN_BUDGETS[name]}"
+        )
+
+    def test_session_start(self, tmp_path: pathlib.Path) -> None:
+        database = make_project(tmp_path, (1, "A branch with a typical title length"))
+        engine = db.open_database(database)
+        core.set_status(engine, 2, models.Status.DOING)
+        engine.dispose()
+
+        tokens = _tokens(_context(tmp_path))
+
+        assert tokens <= _TOKEN_BUDGETS["session-start"], (
+            f"session-start context is ~{tokens} tokens, "
+            f"budget {_TOKEN_BUDGETS['session-start']}"
+        )
