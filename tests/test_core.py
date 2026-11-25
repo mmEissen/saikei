@@ -9,6 +9,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.event
 import sqlalchemy.orm
+from conftest import make_project
 
 import saikei
 from saikei import core, db, models
@@ -156,7 +157,7 @@ def _init_and_report(folder: pathlib.Path) -> str:
 
 @pytest.fixture
 def project_engine(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
-    core.init_project(tmp_path, "Root")
+    make_project(tmp_path)
     return core.open_project(tmp_path)
 
 
