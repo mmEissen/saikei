@@ -12,7 +12,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import models, transcript
+from saikei import models, prices, transcript
 
 _logger = logging.getLogger(__name__)
 
@@ -72,8 +72,9 @@ def end_turn(
 ) -> None:
     """Close the open span of ``session_id`` and confirm the turn's spans: they count now.
 
-    With ``transcript_path``, each span also gets the token counts of the transcript's
-    messages in it. If the transcript cannot be read, counts stay ``None`` (not measured).
+    With ``transcript_path``, each span also gets the token counts and cost of the
+    transcript's messages in it. If the transcript cannot be read, they stay ``None`` (not
+    measured).
     """
     connection = session.connection()
     connection.execute(
@@ -103,7 +104,8 @@ def _record_tokens(
     connection: sqlalchemy.Connection, session_id: str, transcript_path: pathlib.Path
 ) -> None:
     """Give each message of the turn to the span whose window holds its timestamp (the
-    earlier one on a split boundary) and store each span's sums."""
+    earlier one on a split boundary) and store each span's sums. A span's cost is ``None``
+    if one of its messages has a model without a price."""
     turn = connection.execute(
         sqlalchemy.select(_span.c.id, _span.c.started_at, _span.c.ended_at)
         .where(_unconfirmed(session_id))
@@ -113,11 +115,21 @@ def _record_tokens(
         return
     messages = transcript.read_messages(transcript_path, turn[0].started_at)
     usage = {span.id: transcript.Usage() for span in turn}
+    cost: dict[int, float | None] = {span.id: 0.0 for span in turn}
+    unpriced = set[str]()
     for message in messages:
         for span in turn:
             if span.started_at <= message.timestamp <= span.ended_at:
                 usage[span.id] += message.usage
+                message_cost = prices.message_cost(message)
+                if message_cost is None:
+                    unpriced.add(message.model)
+                    cost[span.id] = None
+                elif (span_cost := cost[span.id]) is not None:
+                    cost[span.id] = span_cost + message_cost
                 break
+    for model in sorted(unpriced):
+        _logger.warning("no price for model=%s", model)
     for span_id, counts in usage.items():
         connection.execute(
             sqlalchemy.update(_span)
@@ -127,6 +139,7 @@ def _record_tokens(
                 cache_creation_tokens=counts.cache_creation,
                 cache_read_tokens=counts.cache_read,
                 output_tokens=counts.output,
+                cost=cost[span_id],
             )
         )
 
@@ -187,6 +200,18 @@ def output_tokens(session: sqlalchemy.orm.Session, branch_id: int) -> int:
         )
     )
     return total or 0
+
+
+def cost(session: sqlalchemy.orm.Session, branch_id: int) -> float:
+    """API-equivalent dollars on ``branch_id`` and every branch below it, pruned ones
+    included: confirmed spans only, spans without a cost count as 0."""
+    connection = session.connection()
+    total = connection.scalar(
+        sqlalchemy.select(sqlalchemy.func.sum(_span.c.cost)).where(
+            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+        )
+    )
+    return total or 0.0
 
 
 def _subtree(connection: sqlalchemy.Connection, branch_id: int) -> set[int]:

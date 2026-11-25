@@ -202,3 +202,6 @@ class WorkSpan(Base):
     cache_creation_tokens: sqlalchemy.orm.Mapped[int | None]
     cache_read_tokens: sqlalchemy.orm.Mapped[int | None]
     output_tokens: sqlalchemy.orm.Mapped[int | None]
+    cost: sqlalchemy.orm.Mapped[float | None]
+    """API-equivalent dollars of those messages at the prices when recorded (see
+    ``prices``); ``None`` when not measured or a message's model has no price."""

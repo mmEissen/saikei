@@ -16,7 +16,7 @@ import sqlalchemy.orm
 from conftest import make_project, wait_for
 
 import saikei
-from saikei import core, db, history, models, transcript
+from saikei import core, db, history, models, spans, transcript
 
 
 class TestVersion:
@@ -2522,6 +2522,7 @@ def _add_span(
     *,
     ended: bool = True,
     output_tokens: int | None = None,
+    cost: float | None = None,
 ) -> None:
     started = datetime.datetime(2026, 1, 1, 12, 0)
     with engine.begin() as connection:
@@ -2535,6 +2536,7 @@ def _add_span(
                 else None,
                 confirmed=ended,
                 output_tokens=output_tokens,
+                cost=cost,
             )
         )
 
@@ -2587,6 +2589,17 @@ class TestWorked:
 
         assert tokens == {1: 150, 2: 150, 3: 0, 4: 100}
 
+    def test_cost_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, cost=1.5)
+        _add_span(tree_engine, 2, 5, cost=0.25)
+        _add_span(tree_engine, 2, 5)  # not measured
+        _add_span(tree_engine, 4, 5, ended=False, cost=100.0)
+
+        with sqlalchemy.orm.Session(tree_engine) as session:
+            cost = {i: spans.cost(session, i) for i in (1, 2, 3, 4)}
+
+        assert cost == {1: 1.75, 2: 1.75, 3: 0.0, 4: 1.5}
+
     def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
         _add_span(tree_engine, 4, 10)
         _add_span(tree_engine, 2, 5)
@@ -2623,12 +2636,17 @@ class TestWorked:
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
 
 
-def _usage_line(message_id: str, at: datetime.datetime, **usage: int) -> str:
+def _usage_line(
+    message_id: str,
+    at: datetime.datetime,
+    model: str = "claude-opus-5-5",
+    **usage: int,
+) -> str:
     return json.dumps(
         {
             "type": "assistant",
             "timestamp": f"{at.isoformat()}Z",
-            "message": {"id": message_id, "usage": usage},
+            "message": {"id": message_id, "model": model, "usage": usage},
         }
     )
 
@@ -2696,6 +2714,53 @@ class TestEndTurnTokens:
         assert _counts(tree_engine) == {4: (1, 0, 0, 3), 2: (0, 0, 0, 5)}
         assert all(span.confirmed for span in _spans(tree_engine))
 
+    def test_records_cost_per_span(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line(
+                "m1", _NOON + datetime.timedelta(minutes=5), output_tokens=1_000_000
+            ),
+            _usage_line(
+                "m2", _NOON + datetime.timedelta(minutes=6), input_tokens=1_000_000
+            ),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        costs = {span.branch_id: span.cost for span in _spans(tree_engine)}
+        assert costs == {4: pytest.approx(24), 2: 0.0}
+
+    def test_unknown_model_leaves_cost_unknown(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=1), output_tokens=1),
+            _usage_line(
+                "m2", _NOON + datetime.timedelta(minutes=2), "gpt-9", output_tokens=1
+            ),
+            _usage_line(
+                "m3", _NOON + datetime.timedelta(minutes=3), "gpt-9", output_tokens=1
+            ),
+            _usage_line("m4", _NOON + datetime.timedelta(minutes=15), output_tokens=1),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        costs = {span.branch_id: span.cost for span in _spans(tree_engine)}
+        assert costs == {4: None, 2: pytest.approx(20 / 1_000_000)}
+        assert _counts(tree_engine)[4] == (0, 0, 0, 3)
+        assert [r.getMessage() for r in caplog.records] == ["no price for model=gpt-9"]
+
     def test_span_without_messages_gets_zero(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
@@ -2746,6 +2811,7 @@ class TestEndTurnTokens:
 
         [span] = _spans(tree_engine)
         assert span.confirmed
+        assert span.cost is None
         assert _counts(tree_engine) == {4: (None, None, None, None)}
 
     def test_no_transcript_path(self, tree_engine: sqlalchemy.Engine) -> None:
