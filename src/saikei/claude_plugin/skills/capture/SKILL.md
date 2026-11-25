@@ -8,8 +8,10 @@ description: Use in a bonsai project when a new idea, bug, or follow-up comes up
 1. Do not switch to the new thing. Finish or pause the current task first.
 2. Run `bonsai list` (`bonsai list --all` if needed) and find the branch whose
    goal the new item contributes to. That is the parent.
-3. Propose to the user: parent, title, one-sentence goal. Wait for their OK.
-4. Run `bonsai branch PARENT_ID "TITLE" --goal "GOAL"`. It ranks directly
+3. Propose to the user: parent, title, one-sentence goal, estimate. Wait for
+   their OK.
+4. Run `bonsai branch PARENT_ID "TITLE" --goal "GOAL"`, then
+   `bonsai edit estimate NEW_ID SIZE`. It ranks directly
    above its parent; if it belongs elsewhere, suggest a position with
    `bonsai:prioritise`.
 5. Return to the current task.
