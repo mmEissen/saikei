@@ -2,12 +2,14 @@ import datetime
 import json
 import logging
 import pathlib
+import subprocess
+import sys
 
 import click.testing
 import pytest
 import sqlalchemy
 import sqlalchemy.orm
-from conftest import make_project
+from conftest import make_project, wait_for
 
 import saikei
 from saikei import cli, core, db, history, models, plugin, upgrade, web
@@ -414,6 +416,85 @@ class TestReply:
 
         assert result.exit_code == 1
         assert "branch 2 is pruned" in result.output
+
+
+def _user_reply(project: pathlib.Path, thread_id: int, text: str) -> None:
+    engine = core.open_project(project).execution_options(
+        **history.actor_option(models.Actor.USER)
+    )
+    core.reply(engine, thread_id, text)
+    engine.dispose()
+
+
+def _awaiting_pid(project: pathlib.Path, thread_id: int) -> int | None:
+    engine = core.open_project(project)
+    with sqlalchemy.orm.Session(engine) as session:
+        thread = session.get(models.Thread, thread_id)
+        assert thread is not None
+        pid = thread.awaiting_pid
+    engine.dispose()
+    return pid
+
+
+class TestAwait:
+    def test_prints_existing_reply(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = int(runner.invoke(cli.main, ["comment", "1", "Q?"]).output)
+        _user_reply(project, thread_id, "A!")
+
+        result = runner.invoke(cli.main, ["await", str(thread_id)])
+
+        assert result.exit_code == 0
+        assert result.output == "A!\n"
+
+    def test_prints_several_replies(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = int(runner.invoke(cli.main, ["comment", "1", "Q?"]).output)
+        _user_reply(project, thread_id, "a")
+        _user_reply(project, thread_id, "b")
+
+        result = runner.invoke(cli.main, ["await", str(thread_id)])
+
+        assert result.exit_code == 0
+        assert result.output == "a\n\nb\n"
+
+    def test_missing_thread(self, project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["await", "99"])
+
+        assert result.exit_code == 1
+        assert "thread 99 does not exist" in result.output
+
+    def test_pruned(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        thread_id = runner.invoke(cli.main, ["comment", "2", "Q?"]).output.strip()
+        _prune_directly(project, 2)
+
+        result = runner.invoke(cli.main, ["await", thread_id])
+
+        assert result.exit_code == 1
+        assert "branch 2 is pruned" in result.output
+
+    def test_sigterm_clears_pid(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = int(runner.invoke(cli.main, ["comment", "1", "Q?"]).output)
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "from saikei import cli; cli.main()",
+                "await",
+                str(thread_id),
+            ],
+            cwd=project,
+        )
+        try:
+            assert wait_for(lambda: _awaiting_pid(project, thread_id) == process.pid)
+            process.terminate()
+            assert process.wait(5) != 0
+        finally:
+            process.kill()
+        assert _awaiting_pid(project, thread_id) is None
 
 
 class TestShowThreads:
