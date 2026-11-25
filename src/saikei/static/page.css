@@ -1,14 +1,14 @@
 :root {
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
   --bg: #fbeff2; --fg: #4a3a40; --muted: #80646f; --faint: #b49aa5; --line: #f5dfe5; --panel: #ffffff;
-  --edge: #e5c3cc;
+  --edge: #e5c3cc; --code: #9b4a6a;
   --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1f171c; --fg: #f3e4ea; --muted: #b398a5; --faint: #6f5a65; --line: #3a2b34; --panel: #281e25;
-    --edge: #6a5260;
+    --edge: #6a5260; --code: #f4a3c0;
     --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5;
   }
 }
@@ -132,6 +132,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 .details-view > :first-child { margin-top: 0; }
 .details-view > :last-child { margin-bottom: 0; }
 .details-view a { color: var(--todo); }
+.details-view code { font-size: .85em; color: var(--code); background: var(--line); border-radius: 3px; padding: 1px 4px; }
+.details-view pre {
+  overflow-x: auto; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--bg);
+}
+.details-view pre code { color: inherit; background: none; padding: 0; }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }
