@@ -14,8 +14,10 @@ description: Use in a bonsai project when starting work, when the user says "nex
      a branch, take that one. Tell the user which branch you picked and wait
      for their OK.
 3. Run `bonsai show ID` and read the goal and its parent's goal.
-4. Too big to start in one go, or its goal is vague? Use `bonsai:split`
-   first and start on the first sub-branch instead.
+4. No estimate (`Estimate: -`)? Estimate it with `bonsai edit estimate ID
+   SIZE` (see `bonsai:using-bonsai`). Too big to start in one go (XL), or its
+   goal is vague? Use `bonsai:split` first and start on the first sub-branch
+   instead.
 5. Run `bonsai status ID doing`. If it would move the branch or set other
    branches back to todo, it changes nothing and exits with an error showing
    the change and a token. That is expected: show the user the change and run

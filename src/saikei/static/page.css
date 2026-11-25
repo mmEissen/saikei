@@ -47,24 +47,28 @@ h1 { font-size: 1.4rem; margin: 0; }
   color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
 .branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--line); }
-/* Status: the header's square opens a menu of the three statuses. */
-.branch-panel .status-trigger {
+/* Status and estimate: the header's square and pie each open a menu. */
+.branch-panel .status-trigger, .branch-panel .estimate-trigger {
   border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
   cursor: pointer; line-height: 0; font-size: 1.1rem;
 }
-.branch-panel .status-trigger:hover, .branch-panel .status-trigger:focus-visible { background: var(--line); outline: none; }
+.branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--line); outline: none; }
+.branch-panel .estimate-trigger { line-height: 1; color: var(--fg); }
+.branch-panel .estimate-trigger.none { color: var(--muted); }
 /* Same square-to-title ratio as the tree (9px on 10px): the trigger has the title's font size. */
 .branch-panel .status-trigger .square { width: .9em; height: .9em; margin-right: 0; vertical-align: 0; }
-.status-menu {
+.panel-menu {
   position: fixed; inset: auto; margin: 0; padding: 4px; color: var(--fg);
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
 }
-.status-menu button {
+.panel-menu button {
   display: block; width: 100%; text-align: left; font: inherit; font-size: .8rem; color: inherit;
   padding: 2px 8px 2px 4px; border: none; border-radius: 4px; background: none; cursor: pointer; outline: none;
 }
-.status-menu button:hover, .status-menu button:focus-visible { background: var(--line); }
-.status-menu button[aria-checked="true"] { font-weight: 600; }
+.panel-menu button:hover, .panel-menu button:focus-visible { background: var(--line); }
+.panel-menu button[aria-checked="true"] { font-weight: 600; }
+.panel-menu .pie-slot { display: inline-block; width: 1.2em; text-align: center; margin-right: 4px; }
+.panel-menu .time { color: var(--muted); }
 .branch-panel .prune {
   font: inherit; font-size: .8rem; padding: 2px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--danger); background: none; color: var(--danger);
@@ -88,6 +92,15 @@ h1 { font-size: 1.4rem; margin: 0; }
 .square {
   display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
   vertical-align: -1px;
+}
+/* Estimate: a fixed slot (layout.ESTIMATE_SLOT), so pies and the dash keep titles aligned. */
+.estimate { display: inline-block; width: 12px; text-align: center; }
+.estimate.none { color: var(--muted); }
+/* A pie filled clockwise from 12 o'clock to --fill. */
+.pie {
+  display: inline-block; box-sizing: border-box; width: .8em; height: .8em; vertical-align: -.05em;
+  border: 1px solid currentColor; border-radius: 50%;
+  background: conic-gradient(currentColor var(--fill), transparent 0);
 }
 .n-done { background: var(--done); }
 .n-doing { background: var(--doing); }

@@ -388,12 +388,13 @@ def show(branch_id: int) -> None:
 
 
 def _format_table(views: list[core.BranchView]) -> str:
-    header = ("RANK", "ID", "STATUS", "TITLE", "PARENT")
+    header = ("RANK", "ID", "STATUS", "EST", "TITLE", "PARENT")
     rows = [
         (
             str(v.rank),
             str(v.id),
             v.status.value,
+            "-" if v.estimate is None else v.estimate.label,
             v.title,
             "-" if v.parent_id is None else str(v.parent_id),
         )
@@ -403,7 +404,7 @@ def _format_table(views: list[core.BranchView]) -> str:
         max(len(row[column]) for row in [header, *rows])
         for column in range(len(header))
     ]
-    right_aligned = {0, 1, 4}
+    right_aligned = {0, 1, 5}
 
     def line(cells: tuple[str, ...]) -> str:
         return "  ".join(
@@ -425,6 +426,7 @@ def _format_branch(details: core.BranchDetails) -> str:
         f"# {details.title} (#{details.id})\n"
         "\n"
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
+        f"Estimate: {_format_estimate(details.estimate)}\n"
         f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"
@@ -440,6 +442,10 @@ def _format_branch(details: core.BranchDetails) -> str:
     )
 
 
+def _format_estimate(estimate: models.Size | None) -> str:
+    return "-" if estimate is None else f"{estimate.label} ({estimate.time})"
+
+
 def _format_threads(threads: tuple[core.ThreadView, ...]) -> str:
     return "\n\n".join(
         f"### Thread #{thread.id}\n\n"
@@ -453,7 +459,7 @@ def _format_threads(threads: tuple[core.ThreadView, ...]) -> str:
 
 @main.group()
 def edit() -> None:
-    """Change a branch's title, goal or details text."""
+    """Change a branch's title, goal, details text or estimate."""
 
 
 @edit.command(name="title")
@@ -499,6 +505,31 @@ def edit_details(branch_id: int, text: str, append: bool) -> None:
     engine = _open_project()
     try:
         core.edit_details(engine, branch_id, text, append=append)
+    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@edit.command(name="estimate")
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument(
+    "size",
+    metavar="SIZE",
+    type=click.Choice(
+        [*(size.label for size in models.Size), "-"], case_sensitive=False
+    ),
+)
+def edit_estimate(branch_id: int, size: str) -> None:
+    """Set the estimate of branch ID to SIZE (XS, S, M, L, XL), or clear it with -.
+
+    Sizes are engineer time: XS << 1 hour, S ~ 1 hour, M ~ 1 day, L ~ 1 week,
+    XL >> 1 week.
+    """
+    estimate = None if size == "-" else models.Size(size.lower())
+    engine = _open_project()
+    try:
+        core.edit_estimate(engine, branch_id, estimate)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:

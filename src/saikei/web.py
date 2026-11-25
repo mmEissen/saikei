@@ -26,6 +26,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app = flask.Flask(__name__)
     app.add_template_filter(markdown.render, "markdown")
     app.add_template_filter(core.local_time, "local_time")
+    app.context_processor(lambda: {"sizes": list(models.Size)})
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
@@ -303,6 +304,25 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return flask.render_template("save_status.html", error=str(error)), 422
         message = summary[0].upper() + summary[1:]
         return flask.render_template("save_status.html", message=message), 200
+
+    @app.post("/branches/<int:branch_id>/estimate")
+    def set_estimate(branch_id: int) -> flask.Response:
+        value = require_shown_branch_and_field(branch_id, "estimate")
+        try:
+            estimate = models.Size(value) if value else None
+        except ValueError:
+            return status_line_error("invalid estimate")
+        try:
+            core.edit_estimate(engine, branch_id, estimate)
+        except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+            return status_line_error(str(error))
+        return flask.make_response(
+            flask.render_template(
+                "branch.html",
+                branch=core.get_branch(engine, branch_id),
+                message="Saved",
+            )
+        )
 
     def status_line_error(message: str) -> flask.Response:
         """A 422 shown in the panel's status line, leaving the rest of the panel as is."""

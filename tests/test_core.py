@@ -938,6 +938,59 @@ class TestEditDetails:
         assert core.get_branch(project_engine, tree["A"]).details == ""
 
 
+class TestEditEstimate:
+    def test_sets_and_shows_everywhere(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_estimate(project_engine, tree["A"], models.Size.M)
+
+        assert core.get_branch(project_engine, tree["A"]).estimate is models.Size.M
+        children = core.get_branch(project_engine, tree["Root"]).children
+        assert children[0].estimate is models.Size.M
+        views = {v.id: v.estimate for v in core.list_branches(project_engine)}
+        assert views[tree["A"]] is models.Size.M
+        nodes = {n.id: n.estimate for n in core.tree_nodes(project_engine)}
+        assert nodes[tree["A"]] is models.Size.M
+
+    def test_default_none(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        assert core.get_branch(project_engine, tree["A"]).estimate is None
+
+    def test_clears(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_estimate(project_engine, tree["A"], models.Size.S)
+
+        core.edit_estimate(project_engine, tree["A"], None)
+
+        assert core.get_branch(project_engine, tree["A"]).estimate is None
+
+    def test_undo_restores_previous(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_estimate(project_engine, tree["A"], models.Size.S)
+        core.edit_estimate(project_engine, tree["A"], models.Size.XL)
+
+        core.undo(project_engine)
+        assert core.get_branch(project_engine, tree["A"]).estimate is models.Size.S
+        core.undo(project_engine)
+        assert core.get_branch(project_engine, tree["A"]).estimate is None
+
+    def test_refuses_missing(self, project_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.BranchNotFoundError):
+            core.edit_estimate(project_engine, 999, models.Size.S)
+
+    def test_refuses_pruned(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 25))
+
+        with pytest.raises(core.BranchPrunedError):
+            core.edit_estimate(project_engine, tree["A"], models.Size.S)
+        assert core.get_branch(project_engine, tree["A"]).estimate is None
+
+
 class TestEditGoal:
     def test_happy_path(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]

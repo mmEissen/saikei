@@ -248,10 +248,10 @@ class TestList:
 
         assert result.exit_code == 0
         assert result.output == (
-            "RANK  ID  STATUS  TITLE  PARENT\n"
-            "   0   2  todo    A           1\n"
-            "   1   3  todo    Bee         1\n"
-            "   2   1  todo    Root        -\n"
+            "RANK  ID  STATUS  EST  TITLE  PARENT\n"
+            "   0   2  todo    -    A           1\n"
+            "   1   3  todo    -    Bee         1\n"
+            "   2   1  todo    -    Root        -\n"
         )
 
     def test_all_includes_done(self, project: pathlib.Path) -> None:
@@ -263,7 +263,9 @@ class TestList:
         everything = runner.invoke(cli.main, ["list", "--all"])
 
         assert " A " not in default.output
-        assert everything.output.splitlines()[1] == "   0   2  done    A           1"
+        assert (
+            everything.output.splitlines()[1] == "   0   2  done    -    A           1"
+        )
 
     def test_nothing_to_show(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -294,7 +296,7 @@ class TestShow:
 
         assert result.exit_code == 0
         assert result.output == (
-            "# C (#4)\n\nStatus: todo\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
+            "# C (#4)\n\nStatus: todo\nEstimate: -\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
@@ -664,6 +666,55 @@ class TestEditDetails:
 
         assert result.exit_code == 1
         assert "does not exist" in result.output
+
+
+class TestEditEstimate:
+    def test_sets(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "1", "m"])
+
+        assert result.exit_code == 0
+        assert result.output == ""
+        show = runner.invoke(cli.main, ["show", "1"]).output
+        assert "\nEstimate: M (~1 day)\n" in show
+
+    def test_clears(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "estimate", "1", "S"])
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "1", "-"])
+
+        assert result.exit_code == 0
+        assert "\nEstimate: -\n" in runner.invoke(cli.main, ["show", "1"]).output
+
+    def test_rejects_unknown_size(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "1", "XXL"])
+
+        assert result.exit_code == 2
+        assert "\nEstimate: -\n" in runner.invoke(cli.main, ["show", "1"]).output
+
+    def test_missing_branch(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "99", "S"])
+
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+
+    def test_list_shows_estimate_column(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        runner.invoke(cli.main, ["edit", "estimate", "1", "XL"])
+
+        lines = runner.invoke(cli.main, ["list"]).output.splitlines()
+
+        assert lines[0].split() == ["RANK", "ID", "STATUS", "EST", "TITLE", "PARENT"]
+        estimates = {line.split()[1]: line.split()[3] for line in lines[1:]}
+        assert estimates["1"] == "XL"
+        assert set(estimates.values()) == {"XL", "-"}
 
 
 @pytest.fixture

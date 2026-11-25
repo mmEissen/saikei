@@ -21,6 +21,20 @@ only with their OK.
 - **Status:** `todo`, `doing`, `done`. Only one subtree is doing (the focus),
   plus the path from it up to the trunk. A branch can only be done when all
   its sub-branches are done.
+- **Estimate:** how long one engineer would take to complete the branch,
+  doing all of it (code, tests, migration, UI, docs, review); not how long
+  you would take. Between two sizes, pick the closer one.
+
+  | Size | Engineer time |
+  |------|---------------|
+  | XS   | ≪ 1 hour      |
+  | S    | ~ 1 hour      |
+  | M    | ~ 1 day       |
+  | L    | ~ 1 week      |
+  | XL   | ≫ 1 week      |
+
+  XL is too big to start: split it first. Branches without an estimate show
+  `-`; sizes don't add up, so a parent has its own estimate (or none).
 - **Priority** is a row: higher row = higher priority. `bonsai list` shows it
   as RANK, 0 is highest.
   - A child always ranks above its parent.
@@ -55,6 +69,7 @@ bonsai reparent ID PARENT [--confirm TOKEN]   # moves directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
 bonsai edit details ID TEXT [--append]   # --append adds after a blank line
+bonsai edit estimate ID XS|S|M|L|XL|-     # - clears
 bonsai comment ID TEXT                    # start a thread on branch ID; prints the thread id
 bonsai reply THREAD TEXT                  # add a comment to a thread
 bonsai await THREAD                       # wait for the user's reply on a thread and print it
@@ -69,7 +84,7 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
 ## What you may do without asking
 
 - Free: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`,
-  `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai comment`, `bonsai reply`, `bonsai await`, and `bonsai undo` / `bonsai redo` of your own
+  `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai edit estimate`, `bonsai comment`, `bonsai reply`, `bonsai await`, and `bonsai undo` / `bonsai redo` of your own
   changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
   `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`,

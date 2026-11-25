@@ -852,6 +852,7 @@ class BranchView:
     status: models.Status
     title: str
     parent_id: int | None
+    estimate: models.Size | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -859,6 +860,7 @@ class BranchRef:
     id: int
     title: str
     status: models.Status
+    estimate: models.Size | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -891,6 +893,7 @@ class BranchDetails:
     pruned: bool
     threads: tuple[ThreadView, ...]
     """Oldest first."""
+    estimate: models.Size | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -920,7 +923,7 @@ def compost(engine: sqlalchemy.Engine) -> list[CompostNode]:
 
     def node(b: models.Branch) -> CompostNode:
         return CompostNode(
-            BranchRef(id=b.id, title=b.title, status=b.status),
+            _ref(b),
             b.parent_id,
             b.rank,
             tuple(node(child) for child in children.get(b.id, [])),
@@ -952,10 +955,17 @@ def compost_layout_nodes(entry: CompostNode) -> list[layout.Node]:
                 title=ref.title,
                 status=ref.status,
                 rank=current.rank,
+                estimate=ref.estimate,
             )
         )
         pending.extend(current.children)
     return nodes
+
+
+def _ref(branch: models.Branch) -> BranchRef:
+    return BranchRef(
+        id=branch.id, title=branch.title, status=branch.status, estimate=branch.estimate
+    )
 
 
 def _by_priority() -> tuple[
@@ -981,7 +991,12 @@ def list_branches(
                 shown_rank += 1
             views.extend(
                 BranchView(
-                    shown_rank, branch.id, branch.status, branch.title, branch.parent_id
+                    shown_rank,
+                    branch.id,
+                    branch.status,
+                    branch.title,
+                    branch.parent_id,
+                    branch.estimate,
                 )
                 for branch in listed
             )
@@ -1004,10 +1019,8 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             if branch.parent_id is None
             else session.get(models.Branch, branch.parent_id)
         )
-        children = session.execute(
-            sqlalchemy.select(
-                models.Branch.id, models.Branch.title, models.Branch.status
-            )
+        children = session.scalars(
+            sqlalchemy.select(models.Branch)
             .where(
                 models.Branch.parent_id == branch_id, models.Branch.pruned_at.is_(None)
             )
@@ -1019,15 +1032,11 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             goal=branch.goal,
             details=branch.details,
             status=branch.status,
-            parent=None
-            if parent is None
-            else BranchRef(id=parent.id, title=parent.title, status=parent.status),
-            children=tuple(
-                BranchRef(id=row.id, title=row.title, status=row.status)
-                for row in children
-            ),
+            parent=None if parent is None else _ref(parent),
+            children=tuple(_ref(child) for child in children),
             pruned=branch.pruned_at is not None,
             threads=_threads(session, branch_id),
+            estimate=branch.estimate,
         )
 
 
@@ -1102,6 +1111,7 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
             status=g.status,
             rank=g.rank,
             awaiting=g.id in awaiting,
+            estimate=g.estimate,
         )
         for g in _visible(branches)
     ]
@@ -1152,6 +1162,21 @@ def edit_details(
         if append and branch.details:
             details = f"{branch.details}\n\n{details}"
         branch.details = details
+        session.commit()
+
+
+def edit_estimate(
+    engine: sqlalchemy.Engine, branch_id: int, estimate: models.Size | None
+) -> None:
+    """Set a branch's estimate, or clear it with ``None``.
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    with db.write_session(engine, f"estimate #{branch_id}") as session:
+        _editable_branch(session, branch_id).estimate = estimate
         session.commit()
 
 

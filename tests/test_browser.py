@@ -800,3 +800,77 @@ def test_tree_dot_follows_await(
 
     _set_awaiting(database, thread_id, None)
     expect(dot).to_have_count(0)
+
+
+def test_estimate_slot_same_width_set_or_not(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    engine = core.open_project(database.parent.parent)
+    core.edit_estimate(engine, 4, models.Size.XL)
+    engine.dispose()
+
+    page.goto(live_url)
+
+    pie = page.locator('a.branch[data-branch-id="4"] .estimate')
+    dash = page.locator('a.branch[data-branch-id="3"] .estimate')
+    expect(pie.locator(".pie")).to_have_attribute("style", "--fill: 100%")
+    expect(dash).to_have_text("–")
+    expect(pie).to_have_attribute("title", "XL · ≫1 week")
+    pie_box, dash_box = pie.bounding_box(), dash.bounding_box()
+    assert pie_box is not None and dash_box is not None
+    assert pie_box["width"] == dash_box["width"] == 12
+
+
+def test_estimate_menu_click_survives_catch_up_reload(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="4"]').click()
+    # Same trap as the status menu: a pending catch-up reload must not eat the click.
+    page.locator(".branch-panel .goal-field").focus()
+    engine = core.open_project(database.parent.parent)
+    core.edit_title(engine, 3, "B changed")
+    engine.dispose()
+    expect(page.locator('a.branch[data-branch-id="3"]')).to_contain_text("B changed")
+
+    page.locator(".branch-panel .estimate-trigger").click()
+    expect(page.locator("#estimate-menu")).to_be_visible()
+    expect(page.get_by_role("menuitemradio", name="– none")).to_be_focused()
+    page.keyboard.press("ArrowUp")
+    expect(page.get_by_role("menuitemradio", name="XL ≫1 week")).to_be_focused()
+    page.get_by_role("menuitemradio", name="M ~1 day").click()
+
+    expect(
+        page.locator('a.branch[data-branch-id="4"] .estimate .pie')
+    ).to_have_attribute("style", "--fill: 50%")
+
+
+def test_estimate_pies_same_size(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    # Pie glyphs come from different fallback fonts at different sizes: draw them instead.
+    engine = core.open_project(database.parent.parent)
+    core.edit_estimate(engine, 3, models.Size.XS)
+    core.edit_estimate(engine, 4, models.Size.XL)
+    engine.dispose()
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="4"]').click()
+    page.locator(".branch-panel .estimate-trigger").click()
+    expect(page.locator("#estimate-menu")).to_be_visible()
+
+    menu_pies = page.locator("#estimate-menu .pie")
+    expect(menu_pies).to_have_count(5)
+    label_pies = page.locator(
+        'a.branch[data-branch-id="3"] .pie, a.branch[data-branch-id="4"] .pie'
+    )
+    expect(label_pies).to_have_count(2)
+    for pies in (menu_pies, label_pies):
+        assert all(text == "" for text in pies.all_inner_texts())
+        sizes = {
+            (box["width"], box["height"])
+            for box in (pie.bounding_box() for pie in pies.all())
+            if box is not None
+        }
+        assert len(sizes) == 1
+        ((width, height),) = sizes
+        assert width == height > 0
