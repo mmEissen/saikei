@@ -1293,6 +1293,72 @@ class TestHookTurns:
         engine.dispose()
         assert tokens == [42]
 
+    def _agent_payload(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> dict[str, str]:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = {"session_id": "s1", "cwd": str(project)}
+        runner.invoke(cli.main, ["hook", "prompt-submit"], input=json.dumps(payload))
+        agent_transcript = tmp_path / "agent-a1.jsonl"
+        agent_transcript.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+                    "message": {"id": "m1", "usage": {"output_tokens": 7}},
+                }
+            )
+            + "\n"
+        )
+        return {
+            **payload,
+            "agent_id": "a1",
+            "agent_transcript_path": str(agent_transcript),
+        }
+
+    def test_subagent_stop_records_agent(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> None:
+        payload = self._agent_payload(project, tmp_path)
+
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["hook", "subagent-stop"], input=json.dumps(payload)
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert _agent_rows(project) == [("a1", 2, 7)]
+
+    @pytest.mark.parametrize("missing", ["agent_id", "agent_transcript_path"])
+    def test_subagent_stop_without_agent_fields(
+        self, project: pathlib.Path, tmp_path: pathlib.Path, missing: str
+    ) -> None:
+        payload = self._agent_payload(project, tmp_path)
+        del payload[missing]
+
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["hook", "subagent-stop"], input=json.dumps(payload)
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert _agent_rows(project) == []
+
+
+def _agent_rows(folder: pathlib.Path) -> list[tuple[str | None, int, int | None]]:
+    engine = core.open_project(folder)
+    with sqlalchemy.orm.Session(engine) as session:
+        rows = [
+            (span.agent_id, span.branch_id, span.output_tokens)
+            for span in session.scalars(
+                sqlalchemy.select(models.WorkSpan).where(
+                    models.WorkSpan.agent_id.is_not(None)
+                )
+            )
+        ]
+    engine.dispose()
+    return rows
+
 
 class TestPluginInstall:
     def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
