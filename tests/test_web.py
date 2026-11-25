@@ -1610,13 +1610,13 @@ class TestEstimateMenu:
         header = body.split("<header", 1)[1].split("</header>", 1)[0]
         assert 'popovertarget="estimate-menu"' in header
         assert 'aria-label="Estimate: M"' in header
-        assert ">◑</button>" in header
+        assert '<span class="pie" style="--fill: 50%"></span></button>' in header
         menu = body.split('id="estimate-menu"', 1)[1].split("</div>", 1)[0]
         assert menu.count('hx-post="/branches/3/estimate"') == 6
         assert menu.count('role="menuitemradio"') == 6
         assert menu.count('aria-checked="true"') == 1
         checked = menu.split('aria-checked="true"', 1)[1].split("</button>", 1)[0]
-        assert "◑ M ~1 day" in " ".join(re.sub(r"<[^>]+>", " ", checked).split())
+        assert "M ~1 day" in " ".join(re.sub(r"<[^>]+>", " ", checked).split())
         for value in ("xs", "s", "m", "l", "xl", ""):
             assert f'"estimate": "{value}"' in menu
 

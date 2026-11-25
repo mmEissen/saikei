@@ -67,7 +67,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .panel-menu button:hover, .panel-menu button:focus-visible { background: var(--line); }
 .panel-menu button[aria-checked="true"] { font-weight: 600; }
-.panel-menu .pie { display: inline-block; width: 1.2em; text-align: center; margin-right: 4px; }
+.panel-menu .pie-slot { display: inline-block; width: 1.2em; text-align: center; margin-right: 4px; }
 .panel-menu .time { color: var(--muted); }
 .branch-panel .prune {
   font: inherit; font-size: .8rem; padding: 2px 10px; border-radius: 999px; cursor: pointer;
@@ -96,6 +96,12 @@ h1 { font-size: 1.4rem; margin: 0; }
 /* Estimate: a fixed slot (layout.ESTIMATE_SLOT), so pies and the dash keep titles aligned. */
 .estimate { display: inline-block; width: 12px; text-align: center; }
 .estimate.none { color: var(--muted); }
+/* A pie filled clockwise from 12 o'clock to --fill. */
+.pie {
+  display: inline-block; box-sizing: border-box; width: .8em; height: .8em; vertical-align: -.05em;
+  border: 1px solid currentColor; border-radius: 50%;
+  background: conic-gradient(currentColor var(--fill), transparent 0);
+}
 .n-done { background: var(--done); }
 .n-doing { background: var(--doing); }
 .n-todo { background: var(--todo); }

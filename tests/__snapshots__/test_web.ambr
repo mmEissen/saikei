@@ -15,12 +15,12 @@
       <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/status" hx-vals='{"status": "done"}' hx-target="#panel"><span class="square n-done"></span>done</button>
     </div>
     <div id="estimate-menu" class="panel-menu" popover role="menu" aria-label="Estimate">
-      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "xs"}' hx-target="#panel"><span class="pie">○</span>XS <span class="time">≪1h</span></button>
-      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "s"}' hx-target="#panel"><span class="pie">◔</span>S <span class="time">~1h</span></button>
-      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "m"}' hx-target="#panel"><span class="pie">◑</span>M <span class="time">~1 day</span></button>
-      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "l"}' hx-target="#panel"><span class="pie">◕</span>L <span class="time">~1 week</span></button>
-      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "xl"}' hx-target="#panel"><span class="pie">●</span>XL <span class="time">≫1 week</span></button>
-      <button type="button" role="menuitemradio" aria-checked="true" hx-post="/branches/2/estimate" hx-vals='{"estimate": ""}' hx-target="#panel"><span class="pie">–</span>none</button>
+      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "xs"}' hx-target="#panel"><span class="pie-slot"><span class="pie" style="--fill: 0%"></span></span>XS <span class="time">≪1h</span></button>
+      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "s"}' hx-target="#panel"><span class="pie-slot"><span class="pie" style="--fill: 25%"></span></span>S <span class="time">~1h</span></button>
+      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "m"}' hx-target="#panel"><span class="pie-slot"><span class="pie" style="--fill: 50%"></span></span>M <span class="time">~1 day</span></button>
+      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "l"}' hx-target="#panel"><span class="pie-slot"><span class="pie" style="--fill: 75%"></span></span>L <span class="time">~1 week</span></button>
+      <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/estimate" hx-vals='{"estimate": "xl"}' hx-target="#panel"><span class="pie-slot"><span class="pie" style="--fill: 100%"></span></span>XL <span class="time">≫1 week</span></button>
+      <button type="button" role="menuitemradio" aria-checked="true" hx-post="/branches/2/estimate" hx-vals='{"estimate": ""}' hx-target="#panel"><span class="pie-slot">–</span>none</button>
     </div>
     <dl>
       <dt>Parent</dt>

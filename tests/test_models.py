@@ -69,10 +69,10 @@ class TestBranch:
 
 
 def test_size_presentation() -> None:
-    assert [(size.label, size.pie, size.time) for size in models.Size] == [
-        ("XS", "○", "≪1h"),
-        ("S", "◔", "~1h"),
-        ("M", "◑", "~1 day"),
-        ("L", "◕", "~1 week"),
-        ("XL", "●", "≫1 week"),
+    assert [(size.label, size.fill, size.time) for size in models.Size] == [
+        ("XS", 0, "≪1h"),
+        ("S", 25, "~1h"),
+        ("M", 50, "~1 day"),
+        ("L", 75, "~1 week"),
+        ("XL", 100, "≫1 week"),
     ]

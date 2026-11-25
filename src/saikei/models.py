@@ -41,15 +41,16 @@ class Size(enum.StrEnum):
         return self.value.upper()
 
     @property
-    def pie(self) -> str:
-        return _SIZE_PIES[self]
+    def fill(self) -> int:
+        """How full the size's pie is drawn, in percent."""
+        return _SIZE_FILLS[self]
 
     @property
     def time(self) -> str:
         return _SIZE_TIMES[self]
 
 
-_SIZE_PIES = {Size.XS: "○", Size.S: "◔", Size.M: "◑", Size.L: "◕", Size.XL: "●"}
+_SIZE_FILLS = {Size.XS: 0, Size.S: 25, Size.M: 50, Size.L: 75, Size.XL: 100}
 _SIZE_TIMES = {
     Size.XS: "≪1h",
     Size.S: "~1h",
