@@ -82,6 +82,8 @@ class Thread(Base):
     branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
         sqlalchemy.ForeignKey("branch.id")
     )
+    awaiting_pid: sqlalchemy.orm.Mapped[int | None]
+    """The pid of a ``bonsai await`` waiting for the user's reply; stale if it was killed."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=_utc_now
     )

@@ -6,6 +6,7 @@ import enum
 import hashlib
 import os
 import pathlib
+import time
 import unicodedata
 
 import sqlalchemy
@@ -873,6 +874,8 @@ class ThreadView:
     id: int
     comments: tuple[CommentView, ...]
     """Oldest first."""
+    awaiting: bool
+    """Whether a ``bonsai await`` is waiting for the user's reply on this thread."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1029,26 +1032,52 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
 
 
 def _threads(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[ThreadView, ...]:
-    comments = session.execute(
+    threads = session.scalars(
+        sqlalchemy.select(models.Thread)
+        .where(models.Thread.branch_id == branch_id)
+        .order_by(models.Thread.id)
+    ).all()
+    comments = session.scalars(
         sqlalchemy.select(models.Comment)
         .join(models.Thread)
         .where(models.Thread.branch_id == branch_id)
-        .order_by(models.Thread.id, models.Comment.id)
-    ).scalars()
-    by_thread: dict[int, list[CommentView]] = {}
-    for comment in comments:
-        by_thread.setdefault(comment.thread_id, []).append(
-            CommentView(
-                id=comment.id,
-                author=comment.author,
-                text=comment.text,
-                created_at=comment.created_at,
-            )
-        )
-    return tuple(
-        ThreadView(id=thread_id, comments=tuple(thread_comments))
-        for thread_id, thread_comments in by_thread.items()
+        .order_by(models.Comment.id)
     )
+    by_thread: dict[int, list[CommentView]] = {thread.id: [] for thread in threads}
+    for comment in comments:
+        by_thread[comment.thread_id].append(_comment_view(comment))
+    return tuple(
+        ThreadView(
+            id=thread.id,
+            comments=tuple(by_thread[thread.id]),
+            awaiting=_awaiting(thread.awaiting_pid),
+        )
+        for thread in threads
+    )
+
+
+def _comment_view(comment: models.Comment) -> CommentView:
+    return CommentView(
+        id=comment.id,
+        author=comment.author,
+        text=comment.text,
+        created_at=comment.created_at,
+    )
+
+
+def _awaiting(pid: int | None) -> bool:
+    return pid is not None and _process_alive(pid)
+
+
+def _process_alive(pid: int) -> bool:
+    """Whether a process with this pid runs on this machine (the CLI and web UI share it)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # It exists, owned by another user.
+    return True
 
 
 def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
@@ -1059,9 +1088,20 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
             branch.id: branch
             for branch in session.scalars(sqlalchemy.select(models.Branch))
         }
+        waiting = session.execute(
+            sqlalchemy.select(
+                models.Thread.branch_id, models.Thread.awaiting_pid
+            ).where(models.Thread.awaiting_pid.is_not(None))
+        )
+        awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
     return [
         layout.Node(
-            id=g.id, parent_id=g.parent_id, title=g.title, status=g.status, rank=g.rank
+            id=g.id,
+            parent_id=g.parent_id,
+            title=g.title,
+            status=g.status,
+            rank=g.rank,
+            awaiting=g.id in awaiting,
         )
         for g in _visible(branches)
     ]
@@ -1155,6 +1195,98 @@ def reply(engine: sqlalchemy.Engine, thread_id: int, text: str) -> int:
         comment = _add_comment(session, thread_id, text)
         session.commit()
         return comment.id
+
+
+def await_reply(
+    engine: sqlalchemy.Engine, thread_id: int, *, poll_seconds: float = 0.5
+) -> tuple[CommentView, ...]:
+    """Wait until the user replies on a thread; return the user's new comments, oldest first.
+
+    New comments are the user's comments after the thread's last agent comment. If there
+    are some already, returns them at once. While waiting, the thread's ``awaiting_pid``
+    holds this process's pid, so the UI shows that the agent is waiting; it is cleared on
+    every exit unless another await has taken it over. No timeout.
+
+    Raises
+    ------
+    ThreadNotFoundError
+        Nothing is changed.
+    BranchPrunedError
+        If the thread's branch is pruned, at the start or while waiting.
+    """
+    pid = os.getpid()
+    # Commits from other connections change ``data_version`` (as in the web's event
+    # stream). Its starting value is read before the first check, so a reply committed
+    # between the check and the loop still changes it.
+    with engine.connect() as watcher:
+
+        def data_version() -> int:
+            version = watcher.exec_driver_sql("PRAGMA data_version").scalar_one()
+            # Leave no read transaction open: inside one the version never changes.
+            watcher.rollback()
+            return version
+
+        version = data_version()
+        with db.locked_session(engine) as session:
+            replies = _new_replies(session, thread_id)
+            if replies:
+                return replies
+            session.execute(
+                sqlalchemy.update(models.Thread)
+                .where(models.Thread.id == thread_id)
+                .values(awaiting_pid=pid)
+            )
+            session.commit()
+        try:
+            while True:
+                time.sleep(poll_seconds)
+                current = data_version()
+                if current == version:
+                    continue
+                version = current
+                with sqlalchemy.orm.Session(engine) as session:
+                    replies = _new_replies(session, thread_id)
+                if replies:
+                    return replies
+        finally:
+            with db.locked_session(engine) as session:
+                session.execute(
+                    sqlalchemy.update(models.Thread)
+                    .where(
+                        models.Thread.id == thread_id,
+                        models.Thread.awaiting_pid == pid,
+                    )
+                    .values(awaiting_pid=None)
+                )
+                session.commit()
+
+
+def _new_replies(
+    session: sqlalchemy.orm.Session, thread_id: int
+) -> tuple[CommentView, ...]:
+    """The user's comments after the thread's last agent comment, oldest first."""
+    thread = session.get(models.Thread, thread_id)
+    if thread is None:
+        raise ThreadNotFoundError(thread_id)
+    _editable_branch(session, thread.branch_id)
+    last_agent = (
+        sqlalchemy.select(sqlalchemy.func.max(models.Comment.id))
+        .where(
+            models.Comment.thread_id == thread_id,
+            models.Comment.author == models.Actor.AGENT,
+        )
+        .scalar_subquery()
+    )
+    comments = session.scalars(
+        sqlalchemy.select(models.Comment)
+        .where(
+            models.Comment.thread_id == thread_id,
+            models.Comment.author == models.Actor.USER,
+            models.Comment.id > sqlalchemy.func.coalesce(last_agent, 0),
+        )
+        .order_by(models.Comment.id)
+    )
+    return tuple(_comment_view(comment) for comment in comments)
 
 
 def local_time(utc: datetime.datetime) -> datetime.datetime:

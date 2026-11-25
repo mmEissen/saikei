@@ -3,6 +3,7 @@
 import collections.abc
 import logging
 import pathlib
+import signal
 
 import click
 import sqlalchemy
@@ -539,6 +540,28 @@ def reply(thread_id: int, text: str) -> None:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
+
+
+@main.command(name="await")
+@click.argument("thread_id", metavar="THREAD", type=int)
+def await_(thread_id: int) -> None:
+    """Wait until the user replies on THREAD and print the reply. Blocks without timeout: run it in the background."""
+    engine = _open_project()
+    # Claude Code stops background tasks with SIGTERM; exiting through SystemExit runs
+    # await_reply's cleanup, which hides the waiting dot.
+    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    try:
+        replies = core.await_reply(engine, thread_id)
+    except (core.ThreadNotFoundError, core.BranchPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        engine.dispose()
+    click.echo("\n\n".join(comment.text for comment in replies))
+
+
+def _exit_on_sigterm(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
 
 
 @main.group()

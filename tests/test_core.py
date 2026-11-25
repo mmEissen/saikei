@@ -1,7 +1,10 @@
 import concurrent.futures
 import datetime
 import multiprocessing
+import os
 import pathlib
+import subprocess
+import sys
 import threading
 
 import alembic.command
@@ -9,7 +12,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.event
 import sqlalchemy.orm
-from conftest import make_project
+from conftest import make_project, wait_for
 
 import saikei
 from saikei import core, db, history, models
@@ -485,6 +488,23 @@ class TestTreeNodes:
 
         assert sorted(n.title for n in nodes) == ["B", "Root"]
 
+    def test_awaiting(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        live = core.start_thread(project_engine, tree["A"], "Q?")
+        dead = core.start_thread(project_engine, tree["B"], "Q?")
+        core.start_thread(project_engine, tree["B"], "idle")
+        _set_pid(project_engine, live, os.getpid())
+        _set_pid(project_engine, dead, _dead_pid())
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
 
 class TestEditTitle:
     def test_happy_path(
@@ -669,6 +689,208 @@ class TestThreads:
 
         thread_id = core.start_thread(project_engine, tree["A"], "Q?")
         core.reply(project_engine, thread_id, "R")
+
+        assert _change_count(project_engine) == before
+
+
+def _set_pid(engine: sqlalchemy.Engine, thread_id: int, pid: int | None) -> None:
+    with sqlalchemy.orm.Session(engine) as session:
+        session.execute(
+            sqlalchemy.update(models.Thread)
+            .where(models.Thread.id == thread_id)
+            .values(awaiting_pid=pid)
+        )
+        session.commit()
+
+
+def _pid(engine: sqlalchemy.Engine, thread_id: int) -> int | None:
+    with sqlalchemy.orm.Session(engine) as session:
+        thread = session.get(models.Thread, thread_id)
+        assert thread is not None
+        return thread.awaiting_pid
+
+
+def _dead_pid() -> int:
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+class _Await:
+    """``await_reply`` running in a background thread."""
+
+    def __init__(self, engine: sqlalchemy.Engine, thread_id: int) -> None:
+        self.result: tuple[core.CommentView, ...] | None = None
+        self.error: BaseException | None = None
+
+        def run() -> None:
+            try:
+                self.result = core.await_reply(engine, thread_id, poll_seconds=0.01)
+            except BaseException as error:  # noqa: BLE001 - handed to the test
+                self.error = error
+
+        self._thread = threading.Thread(target=run, daemon=True)
+        self._thread.start()
+
+    def join(self) -> None:
+        self._thread.join(timeout=5)
+        assert not self._thread.is_alive()
+
+
+@pytest.fixture
+def user_engine(project_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    return project_engine.execution_options(**history.actor_option(models.Actor.USER))
+
+
+class TestAwaitReply:
+    def test_returns_existing_reply(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        core.reply(user_engine, thread_id, "A!")
+
+        replies = core.await_reply(project_engine, thread_id)
+
+        assert [(c.author, c.text) for c in replies] == [(models.Actor.USER, "A!")]
+        assert _pid(project_engine, thread_id) is None
+
+    def test_blocks_until_reply(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        waiting = _Await(project_engine, thread_id)
+        assert wait_for(lambda: _pid(project_engine, thread_id) == os.getpid())
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+        assert thread.awaiting
+        comment_id = core.reply(user_engine, thread_id, "A!")
+        waiting.join()
+
+        assert waiting.error is None
+        assert waiting.result is not None
+        assert [c.id for c in waiting.result] == [comment_id]
+        assert _pid(project_engine, thread_id) is None
+
+    def test_waits_again_after_agent_reply(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        core.reply(user_engine, thread_id, "first")
+        core.reply(project_engine, thread_id, "follow-up?")
+
+        waiting = _Await(project_engine, thread_id)
+        assert wait_for(lambda: _pid(project_engine, thread_id) == os.getpid())
+        core.reply(user_engine, thread_id, "second")
+        waiting.join()
+
+        assert waiting.result is not None
+        assert [c.text for c in waiting.result] == ["second"]
+
+    def test_returns_several_replies(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        core.reply(user_engine, thread_id, "a")
+        core.reply(user_engine, thread_id, "b")
+
+        replies = core.await_reply(project_engine, thread_id)
+
+        assert [c.text for c in replies] == ["a", "b"]
+
+    def test_pruned_while_waiting(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        waiting = _Await(project_engine, thread_id)
+        assert wait_for(lambda: _pid(project_engine, thread_id) == os.getpid())
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 25))
+        waiting.join()
+
+        assert isinstance(waiting.error, core.BranchPrunedError)
+        assert _pid(project_engine, thread_id) is None
+
+    def test_pruned_at_start(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 25))
+        writes: list[str] = []
+        sqlalchemy.event.listen(
+            project_engine.engine,
+            "before_cursor_execute",
+            lambda *args: writes.append(args[2]) if "UPDATE" in args[2] else None,
+        )
+
+        with pytest.raises(core.BranchPrunedError):
+            core.await_reply(project_engine, thread_id)
+        assert writes == []
+
+    def test_missing_thread(self, project_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.ThreadNotFoundError):
+            core.await_reply(project_engine, 999)
+
+    def test_keeps_foreign_pid(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+
+        waiting = _Await(project_engine, thread_id)
+        assert wait_for(lambda: _pid(project_engine, thread_id) == os.getpid())
+        _set_pid(project_engine, thread_id, 1)
+        core.reply(user_engine, thread_id, "A!")
+        waiting.join()
+
+        assert waiting.error is None
+        assert _pid(project_engine, thread_id) == 1
+
+    def test_awaiting_dead_pid(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        _set_pid(project_engine, thread_id, _dead_pid())
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+
+        assert thread.awaiting is False
+
+    def test_not_awaiting_by_default(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.start_thread(project_engine, tree["A"], "Q?")
+
+        [thread] = core.get_branch(project_engine, tree["A"]).threads
+
+        assert thread.awaiting is False
+
+    def test_not_in_history(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        thread_id = core.start_thread(project_engine, tree["A"], "Q?")
+        before = _change_count(project_engine)
+
+        waiting = _Await(project_engine, thread_id)
+        assert wait_for(lambda: _pid(project_engine, thread_id) == os.getpid())
+        core.reply(user_engine, thread_id, "A!")
+        waiting.join()
 
         assert _change_count(project_engine) == before
 

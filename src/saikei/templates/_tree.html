@@ -14,7 +14,7 @@
 {%- if compost %}
 <a class="ref compost-branch" href="#compost" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-status="{{ branch.status.value }}" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
 {%- else %}
-<a class="ref branch{{ ' root' if branch.is_root }}{{ ' done' if branch.status.value == 'done' }}" href="#branch-{{ branch.id }}" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" aria-label="{{ branch.label }}">{{ label(branch) }}</a>
+<a class="ref branch{{ ' root' if branch.is_root }}{{ ' done' if branch.status.value == 'done' }}" href="#branch-{{ branch.id }}" draggable="false" style="left:{{ n(branch.x) }}px;top:{{ n(branch.y) }}px" data-branch-id="{{ branch.id }}" data-row="{{ branch.row }}" data-parent-id="{{ '' if branch.parent_id is none else branch.parent_id }}" data-status="{{ branch.status.value }}" hx-get="/branches/{{ branch.id }}" hx-target="#panel" aria-label="{{ branch.label }}">{{ label(branch) }}{% if branch.awaiting %}<span class="awaiting-dot" role="img" aria-label="AI is waiting for a reply"></span>{% endif %}</a>
 {%- endif %}
 {%- endfor %}
 </div>

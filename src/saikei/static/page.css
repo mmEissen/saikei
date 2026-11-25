@@ -143,6 +143,11 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-panel .edit-details:hover { color: inherit; }
 .comments .thread { margin: 0 0 .8rem; padding-left: 8px; border-left: 2px solid var(--line); }
 .comments .comment { margin: 0 0 .4rem; }
+.awaiting-dot {
+  display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%;
+  background: var(--doing); vertical-align: 0; /* Centre on the title, like .square. */
+}
+.comments .thread > .awaiting-dot { float: right; margin-top: 4px; }
 .comments .comment-meta { font-size: .75rem; color: var(--muted); }
 .comment-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
