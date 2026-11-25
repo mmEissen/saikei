@@ -177,8 +177,8 @@
         field.blur();
         return;
       }
-      // An open status menu closes itself on Escape; the panel stays.
-      if (panel.querySelector("#status-menu:popover-open")) return;
+      // An open status or estimate menu closes itself on Escape; the panel stays.
+      if (panel.querySelector(".panel-menu:popover-open")) return;
       if (openBranchId() || compostOpen()) {
         closePanel();
         return;
@@ -219,27 +219,27 @@
     moveStatusTimer = setTimeout(() => status.replaceChildren(), 4000);
   });
 
-  // Status menu: opens under the header's square with the current status focused;
-  // arrow keys move between the items. Esc and outside clicks close it natively.
+  // Panel menus (status, estimate): each opens under its trigger with the current item
+  // focused; arrow keys move between the items. Esc and outside clicks close it natively.
   // Placed before it shows (beforetoggle), focused once shown (toggle).
-  function openingStatusMenu(event) {
+  function openingPanelMenu(event) {
     const menu = event.target;
-    return menu.matches && menu.matches("#status-menu") && event.newState === "open" ? menu : null;
+    return menu.matches && menu.matches(".panel-menu") && event.newState === "open" ? menu : null;
   }
   document.addEventListener("beforetoggle", (event) => {
-    const menu = openingStatusMenu(event);
+    const menu = openingPanelMenu(event);
     if (!menu) return;
-    const rect = panel.querySelector(".status-trigger").getBoundingClientRect();
+    const rect = panel.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect();
     menu.style.top = `${rect.bottom + 4}px`;
     menu.style.left = `${rect.left}px`;
   }, true);
   document.addEventListener("toggle", (event) => {
-    const menu = openingStatusMenu(event);
+    const menu = openingPanelMenu(event);
     if (menu) menu.querySelector('[aria-checked="true"]').focus();
   }, true);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const item = event.target.closest && event.target.closest("#status-menu button");
+    const item = event.target.closest && event.target.closest(".panel-menu button");
     if (!item) return;
     event.preventDefault();
     const items = [...item.parentElement.querySelectorAll("button")];
@@ -251,9 +251,9 @@
   // again. A typed title keeps it open, so the text is not lost.
   // Pressing the button must not move focus: Safari and Firefox would move it to the body,
   // and the catch-up reload on leaving the panel would replace the just-opened field.
-  // The same holds for the status square and menu items: the reload would eat the click.
+  // The same holds for the menu triggers and items: the reload would eat the click.
   document.addEventListener("mousedown", (event) => {
-    const pressed = ".branch-panel .add-child, .branch-panel .edit-details, .branch-panel .status-trigger, #status-menu button";
+    const pressed = ".branch-panel .add-child, .branch-panel .edit-details, .branch-panel [popovertarget], .panel-menu button";
     if (event.target.closest && event.target.closest(pressed)) event.preventDefault();
   });
   document.addEventListener("click", (event) => {

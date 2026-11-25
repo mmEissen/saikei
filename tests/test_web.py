@@ -1093,7 +1093,7 @@ class TestStatusMenuScript:
 
         script = client.get("/static/page.js").get_data(as_text=True)
 
-        assert "#status-menu" in script
+        assert ".panel-menu" in script
         assert '"toggle"' in script
         assert ":popover-open" in script
         assert '[aria-checked="true"]' in script
@@ -1113,7 +1113,7 @@ class TestStatusMenuScript:
         script = client.get("/static/page.js").get_data(as_text=True)
 
         # Safari/Firefox: mousedown must not blur into a catch-up reload that eats the click
-        assert ".branch-panel .status-trigger, #status-menu button" in script
+        assert ".branch-panel [popovertarget], .panel-menu button" in script
 
 
 class TestStatusSquareSize:
@@ -1125,7 +1125,9 @@ class TestStatusSquareSize:
         # tree: 9px square on 10px labels; the panel square keeps that ratio to the title
         assert "font-size: 10px" in css
         assert ".title-field { flex: 1; min-width: 0; font-size: 1.1rem;" in css
-        rule = css.split(".branch-panel .status-trigger {", 1)[1].split("}", 1)[0]
+        rule = css.split(
+            ".branch-panel .status-trigger, .branch-panel .estimate-trigger {", 1
+        )[1].split("}", 1)[0]
         assert "font-size: 1.1rem" in rule
         square = css.split(".branch-panel .status-trigger .square {", 1)[1].split(
             "}", 1
@@ -1596,6 +1598,91 @@ class TestStatusMenu:
         header = body.split("<header", 1)[1].split("</header>", 1)[0]
         assert '<span class="square n-done"></span>' in header
         assert 'aria-label="Status: done"' in header
+
+
+class TestEstimateMenu:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        _set(database, 3, estimate=models.Size.M)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert 'popovertarget="estimate-menu"' in header
+        assert 'aria-label="Estimate: M"' in header
+        assert ">◑</button>" in header
+        menu = body.split('id="estimate-menu"', 1)[1].split("</div>", 1)[0]
+        assert menu.count('hx-post="/branches/3/estimate"') == 6
+        assert menu.count('role="menuitemradio"') == 6
+        assert menu.count('aria-checked="true"') == 1
+        checked = menu.split('aria-checked="true"', 1)[1].split("</button>", 1)[0]
+        assert "◑ M ~1 day" in " ".join(re.sub(r"<[^>]+>", " ", checked).split())
+        for value in ("xs", "s", "m", "l", "xl", ""):
+            assert f'"estimate": "{value}"' in menu
+
+    def test_unestimated(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/3").get_data(as_text=True)
+
+        header = body.split("<header", 1)[1].split("</header>", 1)[0]
+        assert 'aria-label="Estimate: none"' in header
+        assert ">–</button>" in header
+        menu = body.split('id="estimate-menu"', 1)[1].split("</div>", 1)[0]
+        checked = menu.split('aria-checked="true"', 1)[1].split("</button>", 1)[0]
+        assert "none" in checked
+
+
+class TestSetEstimate:
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/estimate", data={"estimate": "l"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        assert 'aria-label="Estimate: L"' in response.get_data(as_text=True)
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).estimate is models.Size.L
+        engine.dispose()
+
+    def test_clears(self, database: pathlib.Path) -> None:
+        _set(database, 2, estimate=models.Size.M)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/estimate", data={"estimate": ""}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).estimate is None
+        engine.dispose()
+
+    def test_invalid(self, database: pathlib.Path) -> None:
+        _set(database, 2, estimate=models.Size.M)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/estimate", data={"estimate": "huge"}, headers=HTMX
+        )
+
+        assert response.status_code == 422
+        assert response.headers["HX-Retarget"] == "#save-status"
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).estimate is models.Size.M
+        engine.dispose()
+
+    def test_hidden_branch(self, database: pathlib.Path) -> None:
+        _set(database, 2, pruned_at=datetime.datetime(2026, 11, 25))
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/estimate", data={"estimate": "s"}, headers=HTMX
+        )
+
+        assert response.status_code == 404
 
 
 class TestPrune:
