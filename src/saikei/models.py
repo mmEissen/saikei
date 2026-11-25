@@ -181,7 +181,10 @@ class WorkSpan(Base):
     """
 
     __tablename__ = "work_span"
-    __table_args__ = ({"sqlite_autoincrement": True},)
+    __table_args__ = (
+        sqlalchemy.Index("ix_work_span_agent", "session_id", "agent_id", unique=True),
+        {"sqlite_autoincrement": True},
+    )
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
     branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
@@ -205,3 +208,6 @@ class WorkSpan(Base):
     cost: sqlalchemy.orm.Mapped[float | None]
     """API-equivalent dollars of those messages at the prices when recorded (see
     ``prices``); ``None`` when not measured or a message's model has no price."""
+    agent_id: sqlalchemy.orm.Mapped[str | None]
+    """The subagent whose tokens this row holds; ``None`` for a turn span. An agent span has
+    zero duration and is confirmed when recorded."""

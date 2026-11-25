@@ -2700,12 +2700,15 @@ def _turn_span(
     start_minute: int,
     end_minute: int | None,
     session_id: str = "s",
+    *,
+    confirmed: bool = False,
 ) -> None:
     with engine.begin() as connection:
         connection.execute(
             sqlalchemy.insert(models.WorkSpan).values(
                 branch_id=branch_id,
                 session_id=session_id,
+                confirmed=confirmed,
                 started_at=_NOON + datetime.timedelta(minutes=start_minute),
                 ended_at=None
                 if end_minute is None
@@ -2919,3 +2922,215 @@ class TestEndTurnTokens:
         [span] = _spans(tree_engine)
         assert span.confirmed
         assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+
+def _minute(minute: int) -> datetime.datetime:
+    return _NOON + datetime.timedelta(minutes=minute)
+
+
+def _agent_spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
+    return [span for span in _spans(engine) if span.agent_id is not None]
+
+
+def _agent_transcript(tmp_path: pathlib.Path, name: str, *lines: str) -> pathlib.Path:
+    path = tmp_path / f"agent-{name}.jsonl"
+    path.write_text("".join(f"{line}\n" for line in lines))
+    return path
+
+
+class TestRecordAgent:
+    def test_counts_on_branch_of_span_at_first_message(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _agent_transcript(
+            tmp_path,
+            "a1",
+            _usage_line("m1", _minute(5), input_tokens=1, output_tokens=3),
+            _usage_line("m2", _minute(15), output_tokens=5),
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [span] = _agent_spans(tree_engine)
+        assert (span.branch_id, span.session_id, span.agent_id) == (4, "s", "a1")
+        assert (
+            span.input_tokens,
+            span.cache_creation_tokens,
+            span.cache_read_tokens,
+            span.output_tokens,
+        ) == (1, 0, 0, 8)
+        assert span.confirmed
+        assert span.started_at == span.ended_at == _minute(5)
+        assert span.cost == pytest.approx((1 * 4 + 8 * 20) / 1_000_000)
+
+    def test_open_turn_span_counts(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)  # else committing closes the open span
+        _turn_span(tree_engine, 4, 0, None)
+        path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [agent] = _agent_spans(tree_engine)
+        assert agent.branch_id == 4
+        [turn] = [span for span in _spans(tree_engine) if span.agent_id is None]
+        assert (turn.ended_at, turn.confirmed) == (None, False)
+
+    def test_after_turn_ended_counts_on_spawn_branch(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10, confirmed=True)
+        _turn_span(tree_engine, 2, 20, 30, confirmed=True)
+        path = _agent_transcript(
+            tmp_path,
+            "a1",
+            _usage_line("m1", _minute(5), output_tokens=3),
+            _usage_line("m2", _minute(25), output_tokens=5),
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [span] = _agent_spans(tree_engine)
+        assert (span.branch_id, span.output_tokens) == (4, 8)
+
+    def test_refire_replaces_row(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        first = _usage_line("m1", _minute(5), output_tokens=3)
+        path = _agent_transcript(tmp_path, "a1", first)
+        core.record_agent(tree_engine, "s", "a1", path)
+        _agent_transcript(
+            tmp_path, "a1", first, _usage_line("m2", _minute(6), output_tokens=5)
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [span] = _agent_spans(tree_engine)
+        assert span.output_tokens == 8
+
+    def test_separate_agents_get_separate_rows(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        line = _usage_line("m1", _minute(5), output_tokens=3)
+
+        core.record_agent(
+            tree_engine, "s", "a1", _agent_transcript(tmp_path, "a1", line)
+        )
+        core.record_agent(
+            tree_engine, "s", "a2", _agent_transcript(tmp_path, "a2", line)
+        )
+
+        assert sorted(span.agent_id or "" for span in _agent_spans(tree_engine)) == [
+            "a1",
+            "a2",
+        ]
+
+    def test_no_span_at_first_message_records_nothing(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 10, 20)
+        path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        assert _agent_spans(tree_engine) == []
+
+    def test_other_session_span_ignored(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10, session_id="other")
+        path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        assert _agent_spans(tree_engine) == []
+
+    def test_empty_transcript_records_nothing(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        path = _agent_transcript(tmp_path, "a1", json.dumps({"type": "user"}))
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        assert _agent_spans(tree_engine) == []
+
+    def test_unreadable_transcript_logs_warning(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        core.record_agent(tree_engine, "s", "a1", tmp_path / "missing.jsonl")
+
+        assert _agent_spans(tree_engine) == []
+        [record] = caplog.records
+        assert "could not read transcript" in record.getMessage()
+
+    def test_unknown_model_leaves_cost_unknown(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        path = _agent_transcript(
+            tmp_path,
+            "a1",
+            _usage_line("m1", _minute(5), output_tokens=3),
+            _usage_line("m2", _minute(6), "gpt-9", output_tokens=2),
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [span] = _agent_spans(tree_engine)
+        assert (span.output_tokens, span.cost) == (5, None)
+        assert [r.getMessage() for r in caplog.records] == ["no price for model=gpt-9"]
+
+    def test_agent_span_survives_turn_hooks(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        agent_path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
+        )
+        core.record_agent(tree_engine, "s", "a1", agent_path)
+        main_path = _transcript(
+            tmp_path, _usage_line("m9", _minute(5), output_tokens=100)
+        )
+
+        core.end_turn(tree_engine, "s", main_path)
+        core.start_turn(tree_engine, "s")
+
+        [span] = _agent_spans(tree_engine)
+        assert (span.branch_id, span.output_tokens) == (4, 3)
+        assert span.started_at == span.ended_at == _minute(5)
+
+    def test_counts_in_branch_sums(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10, confirmed=True)
+        path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=8)
+        )
+        with sqlalchemy.orm.Session(tree_engine) as session:
+            worked_before = spans.worked(session, 2)
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        with sqlalchemy.orm.Session(tree_engine) as session:
+            assert spans.output_tokens(session, 2) == 8
+            assert spans.worked(session, 2) == worked_before

@@ -1,4 +1,5 @@
-"""Agent working time and tokens: spans of Claude Code turns, credited to the focus branch.
+"""Agent working time and tokens: spans of Claude Code turns, credited to the focus branch,
+and agent spans holding a subagent's tokens on the branch it was spawned for.
 
 Spans are written with Core statements on the session's connection, never as ORM objects:
 ``history`` records only ORM changes, so undo never touches recorded time.
@@ -10,6 +11,7 @@ import pathlib
 import typing
 
 import sqlalchemy
+import sqlalchemy.dialects.sqlite
 import sqlalchemy.orm
 
 from saikei import models, prices, transcript
@@ -104,8 +106,7 @@ def _record_tokens(
     connection: sqlalchemy.Connection, session_id: str, transcript_path: pathlib.Path
 ) -> None:
     """Give each message of the turn to the span whose window holds its timestamp (the
-    earlier one on a split boundary) and store each span's sums. A span's cost is ``None``
-    if one of its messages has a model without a price."""
+    earlier one on a split boundary) and store each span's sums."""
     turn = connection.execute(
         sqlalchemy.select(_span.c.id, _span.c.started_at, _span.c.ended_at)
         .where(_unconfirmed(session_id))
@@ -114,34 +115,99 @@ def _record_tokens(
     if not turn:
         return
     messages = transcript.read_messages(transcript_path, turn[0].started_at)
-    usage = {span.id: transcript.Usage() for span in turn}
-    cost: dict[int, float | None] = {span.id: 0.0 for span in turn}
-    unpriced = set[str]()
+    held: dict[int, list[transcript.Message]] = {span.id: [] for span in turn}
     for message in messages:
         for span in turn:
             if span.started_at <= message.timestamp <= span.ended_at:
-                usage[span.id] += message.usage
-                message_cost = prices.message_cost(message)
-                if message_cost is None:
-                    unpriced.add(message.model)
-                    cost[span.id] = None
-                elif (span_cost := cost[span.id]) is not None:
-                    cost[span.id] = span_cost + message_cost
+                held[span.id].append(message)
                 break
-    for model in sorted(unpriced):
-        _logger.warning("no price for model=%s", model)
-    for span_id, counts in usage.items():
+    unpriced = set[str]()
+    for span_id, span_messages in held.items():
+        values, span_unpriced = _measure(span_messages)
+        unpriced |= span_unpriced
         connection.execute(
-            sqlalchemy.update(_span)
-            .where(_span.c.id == span_id)
-            .values(
-                input_tokens=counts.input,
-                cache_creation_tokens=counts.cache_creation,
-                cache_read_tokens=counts.cache_read,
-                output_tokens=counts.output,
-                cost=cost[span_id],
-            )
+            sqlalchemy.update(_span).where(_span.c.id == span_id).values(**values)
         )
+    _warn_unpriced(unpriced)
+
+
+def _measure(
+    messages: list[transcript.Message],
+) -> tuple[dict[str, int | float | None], set[str]]:
+    """The span columns for ``messages`` (token sums and cost) and the models without a
+    price. The cost is ``None`` if one of the messages has such a model."""
+    usage = transcript.Usage()
+    cost: float | None = 0.0
+    unpriced = set[str]()
+    for message in messages:
+        usage += message.usage
+        message_cost = prices.message_cost(message)
+        if message_cost is None:
+            unpriced.add(message.model)
+            cost = None
+        elif cost is not None:
+            cost += message_cost
+    values: dict[str, int | float | None] = {
+        "input_tokens": usage.input,
+        "cache_creation_tokens": usage.cache_creation,
+        "cache_read_tokens": usage.cache_read,
+        "output_tokens": usage.output,
+        "cost": cost,
+    }
+    return values, unpriced
+
+
+def _warn_unpriced(models_: set[str]) -> None:
+    for model in sorted(models_):
+        _logger.warning("no price for model=%s", model)
+
+
+def record_agent(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    agent_id: str,
+    transcript_path: pathlib.Path,
+) -> None:
+    """Store the tokens and cost of subagent ``agent_id`` of ``session_id`` from its
+    transcript, on the branch it was spawned for.
+
+    That is the branch of the session's turn span holding the agent's first message (the
+    earlier one on a split boundary), even if the turn has ended or the focus moved since.
+    The agent span has zero duration, so it adds no time, and counts at once. Recording the
+    same agent again replaces its span. Nothing is recorded without messages, without such
+    a turn span, or if the transcript cannot be read.
+    """
+    try:
+        messages = transcript.read_messages(transcript_path, datetime.datetime.min)
+    except OSError:
+        _logger.warning("could not read transcript path=%s", transcript_path)
+        return
+    if not messages:
+        return
+    spawned_at = min(message.timestamp for message in messages)
+    connection = session.connection()
+    branch_id = connection.scalar(
+        sqlalchemy.select(_span.c.branch_id)
+        .where(
+            _span.c.session_id == session_id,
+            _span.c.agent_id.is_(None),
+            _span.c.started_at <= spawned_at,
+            sqlalchemy.or_(_span.c.ended_at.is_(None), _span.c.ended_at >= spawned_at),
+        )
+        .order_by(_span.c.started_at, _span.c.id)
+        .limit(1)
+    )
+    if branch_id is None:
+        return
+    values, unpriced = _measure(messages)
+    _warn_unpriced(unpriced)
+    row = {"branch_id": branch_id, "started_at": spawned_at, "ended_at": spawned_at}
+    row |= {"confirmed": True, **values}
+    connection.execute(
+        sqlalchemy.dialects.sqlite.insert(_span)
+        .values(session_id=session_id, agent_id=agent_id, **row)
+        .on_conflict_do_update(index_elements=["session_id", "agent_id"], set_=row)
+    )
 
 
 def follow_focus(session: sqlalchemy.orm.Session) -> None:
