@@ -66,3 +66,13 @@ class TestBranch:
 
             with pytest.raises(sqlalchemy.exc.IntegrityError):
                 session.commit()
+
+
+def test_size_presentation() -> None:
+    assert [(size.label, size.pie, size.time) for size in models.Size] == [
+        ("XS", "○", "≪1h"),
+        ("S", "◔", "~1h"),
+        ("M", "◑", "~1 day"),
+        ("L", "◕", "~1 week"),
+        ("XL", "●", "≫1 week"),
+    ]

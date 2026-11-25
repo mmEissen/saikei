@@ -27,6 +27,38 @@ class Status(enum.StrEnum):
     DONE = "done"
 
 
+class Size(enum.StrEnum):
+    """A T-shirt size estimate: how long one engineer would take to complete a branch."""
+
+    XS = "xs"
+    S = "s"
+    M = "m"
+    L = "l"
+    XL = "xl"
+
+    @property
+    def label(self) -> str:
+        return self.value.upper()
+
+    @property
+    def pie(self) -> str:
+        return _SIZE_PIES[self]
+
+    @property
+    def time(self) -> str:
+        return _SIZE_TIMES[self]
+
+
+_SIZE_PIES = {Size.XS: "○", Size.S: "◔", Size.M: "◑", Size.L: "◕", Size.XL: "●"}
+_SIZE_TIMES = {
+    Size.XS: "≪1h",
+    Size.S: "~1h",
+    Size.M: "~1 day",
+    Size.L: "~1 week",
+    Size.XL: "≫1 week",
+}
+
+
 class Actor(enum.StrEnum):
     """Who made a change: the human in the web UI or the agent through the CLI."""
 
@@ -55,6 +87,9 @@ class Branch(Base):
     status: sqlalchemy.orm.Mapped[Status] = sqlalchemy.orm.mapped_column(
         sqlalchemy.Enum(Status, native_enum=False, values_callable=_enum_values),
         default=Status.TODO,
+    )
+    estimate: sqlalchemy.orm.Mapped[Size | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Enum(Size, native_enum=False, values_callable=_enum_values)
     )
     rank: sqlalchemy.orm.Mapped[int]
     """Priority: lower is higher priority, equal ranks are tied."""
