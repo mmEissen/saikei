@@ -898,6 +898,8 @@ class BranchDetails:
     """Agent time on the branch and its sub-branches (see ``spans.worked``)."""
     tokens: int = 0
     """Output tokens on the branch and its sub-branches (see ``spans.output_tokens``)."""
+    cost: float = 0.0
+    """API-equivalent dollars on the branch and its sub-branches (see ``spans.cost``)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1043,6 +1045,7 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             estimate=branch.estimate,
             worked=spans.worked(session, branch_id),
             tokens=spans.output_tokens(session, branch_id),
+            cost=spans.cost(session, branch_id),
         )
 
 
@@ -1377,13 +1380,22 @@ def end_turn(
         session.commit()
 
 
-def format_work(worked: datetime.timedelta, tokens: int) -> str:
-    """Agent time and output tokens, e.g. ``1h 5m · 1.4M tokens``; parts that are zero are
-    left out, ``-`` when both are."""
+def format_work(worked: datetime.timedelta, tokens: int, cost: float = 0.0) -> str:
+    """Agent time, output tokens and cost, e.g. ``1h 5m · 1.4M tokens · $1.24``; parts that
+    are zero are left out, ``-`` when all are."""
     parts = [format_worked(worked)] if worked else []
     if tokens:
         parts.append(f"{format_tokens(tokens)} tokens")
+    if cost:
+        parts.append(format_cost(cost))
     return " · ".join(parts) or "-"
+
+
+def format_cost(cost: float) -> str:
+    """Dollars as ``$1.24``, or ``<$0.01`` below a cent."""
+    if cost < 0.01:
+        return "<$0.01"
+    return f"${cost:.2f}"
 
 
 def format_tokens(tokens: int) -> str:

@@ -2559,10 +2559,44 @@ class TestWorked:
             pytest.param(datetime.timedelta(), 500, "<1k tokens", id="tokens_only"),
         ],
     )
-    def test_format_work(
+    def test_format_work_without_cost(
         self, worked: datetime.timedelta, tokens: int, expected: str
     ) -> None:
         assert core.format_work(worked, tokens) == expected
+
+    @pytest.mark.parametrize(
+        ("worked", "tokens", "cost", "expected"),
+        [
+            pytest.param(
+                datetime.timedelta(minutes=13),
+                31_000,
+                1.24,
+                "13m · 31k tokens · $1.24",
+                id="all",
+            ),
+            pytest.param(datetime.timedelta(), 0, 0.0, "-", id="zero"),
+        ],
+    )
+    def test_format_work(
+        self, worked: datetime.timedelta, tokens: int, cost: float, expected: str
+    ) -> None:
+        assert core.format_work(worked, tokens, cost) == expected
+
+    @pytest.mark.parametrize(
+        ("cost", "expected"),
+        [
+            pytest.param(0.004, "<$0.01", id="under_a_cent"),
+            pytest.param(1.235, "$1.24", id="rounds_half_up"),
+            pytest.param(12.0, "$12.00", id="dollars"),
+        ],
+    )
+    def test_format_cost(self, cost: float, expected: str) -> None:
+        assert core.format_cost(cost) == expected
+
+    def test_branch_cost(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, cost=0.5)
+
+        assert core.get_branch(tree_engine, 2).cost == 0.5
 
     @pytest.mark.parametrize(
         ("tokens", "expected"),

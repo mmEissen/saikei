@@ -1,7 +1,7 @@
 {
   "name": "bonsai",
   "description": "Skills for managing a saikei project tree together with an AI agent.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "author": { "name": "Momo Sophie Eissenhauer" },
   "license": "MIT"
 }
