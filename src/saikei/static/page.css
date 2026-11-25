@@ -145,7 +145,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .comments .comment { margin: 0 0 .4rem; }
 .awaiting-dot {
   display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%;
-  background: var(--doing); vertical-align: middle;
+  background: var(--doing); vertical-align: 0; /* Centre on the title, like .square. */
 }
 .comments .thread > .awaiting-dot { float: right; margin-top: 4px; }
 .comments .comment-meta { font-size: .75rem; color: var(--muted); }
