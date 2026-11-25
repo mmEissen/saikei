@@ -1,5 +1,6 @@
 import concurrent.futures
 import datetime
+import json
 import multiprocessing
 import os
 import pathlib
@@ -2584,3 +2585,153 @@ class TestWorked:
         core.undo(tree_engine)
 
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
+
+
+def _usage_line(message_id: str, at: datetime.datetime, **usage: int) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": f"{at.isoformat()}Z",
+            "message": {"id": message_id, "usage": usage},
+        }
+    )
+
+
+def _transcript(tmp_path: pathlib.Path, *lines: str) -> pathlib.Path:
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(f"{line}\n" for line in lines))
+    return path
+
+
+_NOON = datetime.datetime(2026, 1, 1, 12, 0)
+
+
+def _turn_span(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    start_minute: int,
+    end_minute: int | None,
+    session_id: str = "s",
+) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.insert(models.WorkSpan).values(
+                branch_id=branch_id,
+                session_id=session_id,
+                started_at=_NOON + datetime.timedelta(minutes=start_minute),
+                ended_at=None
+                if end_minute is None
+                else _NOON + datetime.timedelta(minutes=end_minute),
+            )
+        )
+
+
+def _counts(engine: sqlalchemy.Engine) -> dict[int, tuple[int | None, ...]]:
+    return {
+        span.branch_id: (
+            span.input_tokens,
+            span.cache_creation_tokens,
+            span.cache_read_tokens,
+            span.output_tokens,
+        )
+        for span in _spans(engine)
+    }
+
+
+class TestEndTurnTokens:
+    def test_records_counts_per_span(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line(
+                "m1",
+                _NOON + datetime.timedelta(minutes=5),
+                input_tokens=1,
+                output_tokens=3,
+            ),
+            _usage_line("m2", _NOON + datetime.timedelta(minutes=15), output_tokens=5),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (1, 0, 0, 3), 2: (0, 0, 0, 5)}
+        assert all(span.confirmed for span in _spans(tree_engine))
+
+    def test_span_without_messages_gets_zero(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=5), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine)[2] == (0, 0, 0, 0)
+
+    def test_boundary_message_counted_once(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=10), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (0, 0, 0, 3), 2: (0, 0, 0, 0)}
+
+    def test_ignores_messages_before_turn(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON - datetime.timedelta(hours=1), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (0, 0, 0, 0)}
+
+    def test_missing_transcript_still_confirms(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        core.end_turn(tree_engine, "s", tmp_path / "missing.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_no_transcript_path(self, tree_engine: sqlalchemy.Engine) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        core.end_turn(tree_engine, "s")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_other_session_untouched(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None, session_id="t")
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=5), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        [span] = _spans(tree_engine)
+        assert not span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}

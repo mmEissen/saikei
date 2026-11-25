@@ -1,16 +1,20 @@
-"""Agent working time: spans of Claude Code turns, credited to the focus branch.
+"""Agent working time and tokens: spans of Claude Code turns, credited to the focus branch.
 
 Spans are written with Core statements on the session's connection, never as ORM objects:
 ``history`` records only ORM changes, so undo never touches recorded time.
 """
 
 import datetime
+import logging
+import pathlib
 import typing
 
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import models
+from saikei import models, transcript
+
+_logger = logging.getLogger(__name__)
 
 _span = typing.cast("sqlalchemy.Table", models.WorkSpan.__table__)
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
@@ -61,17 +65,63 @@ def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
         )
 
 
-def end_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
-    """Close the open span of ``session_id`` and confirm the turn's spans: they count now."""
+def end_turn(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    transcript_path: pathlib.Path | None = None,
+) -> None:
+    """Close the open span of ``session_id`` and confirm the turn's spans: they count now.
+
+    With ``transcript_path``, each span also gets the token counts of the transcript's
+    messages in it. If the transcript cannot be read, counts stay ``None`` (not measured).
+    """
     connection = session.connection()
     connection.execute(
         sqlalchemy.update(_span)
         .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
         .values(ended_at=models.utc_now())
     )
+    if transcript_path is not None:
+        _record_tokens(connection, session_id, transcript_path)
     connection.execute(
         sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
     )
+
+
+def _record_tokens(
+    connection: sqlalchemy.Connection, session_id: str, transcript_path: pathlib.Path
+) -> None:
+    """Give each message of the turn to the span whose window holds its timestamp (the
+    earlier one on a split boundary) and store each span's sums."""
+    turn = connection.execute(
+        sqlalchemy.select(_span.c.id, _span.c.started_at, _span.c.ended_at)
+        .where(_unconfirmed(session_id))
+        .order_by(_span.c.started_at, _span.c.id)
+    ).all()
+    if not turn:
+        return
+    try:
+        messages = transcript.read_messages(transcript_path, turn[0].started_at)
+    except OSError:
+        _logger.warning("could not read transcript path=%s", transcript_path)
+        return
+    usage = {span.id: transcript.Usage() for span in turn}
+    for message in messages:
+        for span in turn:
+            if span.started_at <= message.timestamp <= span.ended_at:
+                usage[span.id] += message.usage
+                break
+    for span_id, counts in usage.items():
+        connection.execute(
+            sqlalchemy.update(_span)
+            .where(_span.c.id == span_id)
+            .values(
+                input_tokens=counts.input,
+                cache_creation_tokens=counts.cache_creation,
+                cache_read_tokens=counts.cache_read,
+                output_tokens=counts.output,
+            )
+        )
 
 
 def follow_focus(session: sqlalchemy.orm.Session) -> None:

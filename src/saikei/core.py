@@ -1362,10 +1362,15 @@ def start_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
         session.commit()
 
 
-def end_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
-    """Stop timing the agent turn of ``session_id``."""
+def end_turn(
+    engine: sqlalchemy.Engine,
+    session_id: str,
+    transcript_path: pathlib.Path | None = None,
+) -> None:
+    """Stop timing the agent turn of ``session_id``; record its tokens from
+    ``transcript_path`` (see ``spans.end_turn``)."""
     with db.locked_session(engine) as session:
-        spans.end_turn(session, session_id)
+        spans.end_turn(session, session_id, transcript_path)
         session.commit()
 
 

@@ -615,19 +615,21 @@ def hook_session_start() -> None:
 @hook.command(name="prompt-submit")
 def hook_prompt_submit() -> None:
     """Start timing the agent's turn on the focus branch (UserPromptSubmit hook)."""
-    _record_turn(core.start_turn)
+    _record_turn(lambda engine, session_id, _: core.start_turn(engine, session_id))
 
 
 @hook.command(name="stop")
 def hook_stop() -> None:
-    """Stop timing the agent's turn (Stop hook)."""
+    """Stop timing the agent's turn and record its tokens (Stop hook)."""
     _record_turn(core.end_turn)
 
 
 def _record_turn(
-    record: collections.abc.Callable[[sqlalchemy.Engine, str], None],
+    record: collections.abc.Callable[
+        [sqlalchemy.Engine, str, pathlib.Path | None], None
+    ],
 ) -> None:
-    """Run ``record`` for the session in the hook input on stdin.
+    """Run ``record`` for the session and transcript in the hook input on stdin.
 
     Silent and never fails: a hook error must not get in the way of the user's prompt.
     """
@@ -639,6 +641,10 @@ def _record_turn(
         session_id = payload.get("session_id")
         if not isinstance(session_id, str):
             return
+        transcript = payload.get("transcript_path")
+        transcript_path = (
+            pathlib.Path(transcript) if isinstance(transcript, str) else None
+        )
         cwd = payload.get("cwd")
         folder = pathlib.Path(cwd) if isinstance(cwd, str) else pathlib.Path.cwd()
         engine = core.open_project(folder)
@@ -648,7 +654,7 @@ def _record_turn(
         _logger.exception("hook could not open the project")
         return
     try:
-        record(engine, session_id)
+        record(engine, session_id, transcript_path)
     except Exception:
         _logger.exception("hook could not record the turn")
     finally:
