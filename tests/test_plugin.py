@@ -220,3 +220,46 @@ class TestHooksJson:
 
         assert result.returncode == 0
         assert result.stdout == ""
+
+
+# Estimated tokens (characters / 4): current size plus ~10% headroom. Raise one only on
+# purpose: this text is in the agent's context in every session or every skill load.
+_TOKEN_BUDGETS = {
+    "session-start": 480,
+    "using-bonsai": 1640,
+    "next-task": 440,
+    "split": 340,
+    "prioritise": 260,
+    "capture": 210,
+    "prune": 260,
+}
+
+
+def _tokens(text: str) -> int:
+    return len(text) // 4
+
+
+class TestTokenBudget:
+    def test_every_skill_has_a_budget(self) -> None:
+        assert set(_skill_files()) <= set(_TOKEN_BUDGETS)
+
+    @pytest.mark.parametrize("name", sorted(_SKILLS))
+    def test_skill(self, name: str) -> None:
+        tokens = _tokens(_skill_files()[name])
+
+        assert tokens <= _TOKEN_BUDGETS[name], (
+            f"{name}/SKILL.md is ~{tokens} tokens, budget {_TOKEN_BUDGETS[name]}"
+        )
+
+    def test_session_start(self, tmp_path: pathlib.Path) -> None:
+        database = make_project(tmp_path, (1, "A branch with a typical title length"))
+        engine = db.open_database(database)
+        core.set_status(engine, 2, models.Status.DOING)
+        engine.dispose()
+
+        tokens = _tokens(_context(tmp_path))
+
+        assert tokens <= _TOKEN_BUDGETS["session-start"], (
+            f"session-start context is ~{tokens} tokens, "
+            f"budget {_TOKEN_BUDGETS['session-start']}"
+        )
