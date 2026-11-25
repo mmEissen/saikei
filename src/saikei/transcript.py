@@ -1,7 +1,7 @@
 """Token usage from Claude Code session transcripts.
 
 A transcript is a JSONL file, one event per line. Each ``assistant`` line carries the API
-message's ``id``, a ``timestamp`` and the message's ``usage``. One API message is written as
+message's ``id``, ``model``, a ``timestamp`` and the message's ``usage``. One API message is written as
 several lines (one per content block) that repeat the same usage, so messages are deduplicated
 by id.
 """
@@ -22,6 +22,8 @@ class Usage:
     cache_read: int = 0
     output: int = 0
     """Output tokens, thinking included."""
+    cache_creation_1h: int = 0
+    """The part of ``cache_creation`` written with the 1-hour TTL; the rest is 5-minute."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -29,6 +31,7 @@ class Usage:
             self.cache_creation + other.cache_creation,
             self.cache_read + other.cache_read,
             self.output + other.output,
+            self.cache_creation_1h + other.cache_creation_1h,
         )
 
 
@@ -38,6 +41,10 @@ class Message:
     timestamp: datetime.datetime
     """Naive UTC, like the database's timestamps."""
     usage: Usage
+    model: str
+    """Model id as the API reports it, e.g. ``claude-opus-5-5``; empty when not given."""
+    speed: str = "standard"
+    """``fast`` for fast mode."""
 
 
 _MAX_COUNT = 2**63 - 1
@@ -85,16 +92,19 @@ def _parse(line: str) -> Message | None:
         return None
     message = typing.cast("dict[str, object]", body)
     message_id = message.get("id")
+    model = message.get("model", "")  # missing: tokens still count, the cost is unknown
     usage = message.get("usage")
     if not isinstance(message_id, str) or not isinstance(stamp, str):
         return None
-    if not isinstance(usage, dict):
+    if not isinstance(model, str) or not isinstance(usage, dict):
         return None
-    counts = _counts(typing.cast("dict[str, object]", usage))
+    usage = typing.cast("dict[str, object]", usage)
+    speed = usage.get("speed", "standard")
+    counts = _counts(usage)
     timestamp = _naive_utc(stamp)
-    if counts is None or timestamp is None:
+    if counts is None or timestamp is None or not isinstance(speed, str):
         return None
-    return Message(message_id, timestamp, counts)
+    return Message(message_id, timestamp, counts, model, speed)
 
 
 def _counts(usage: dict[str, object]) -> Usage | None:
@@ -106,7 +116,15 @@ def _counts(usage: dict[str, object]) -> Usage | None:
         if not 0 <= value <= _MAX_COUNT:
             return None
         counts[field] = value
-    return Usage(**counts)
+    split = usage.get("cache_creation", {})
+    if not isinstance(split, dict):
+        return None
+    one_hour = typing.cast("dict[str, object]", split).get(
+        "ephemeral_1h_input_tokens", 0
+    )
+    if type(one_hour) is not int or not 0 <= one_hour <= counts["cache_creation"]:
+        return None
+    return Usage(**counts, cache_creation_1h=one_hour)
 
 
 def _naive_utc(stamp: str) -> datetime.datetime | None:

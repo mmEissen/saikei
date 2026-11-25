@@ -7,12 +7,18 @@ import pytest
 from saikei import transcript
 
 
-def _line(message_id: str, timestamp: str, **usage: object) -> str:
+def _line(
+    message_id: str, timestamp: str, model: object = "claude-opus-5-5", **usage: object
+) -> str:
     return json.dumps(
         {
             "type": "assistant",
             "timestamp": timestamp,
-            "message": {"id": message_id, "usage": {"output_tokens": 1, **usage}},
+            "message": {
+                "id": message_id,
+                "model": model,
+                "usage": {"output_tokens": 1, **usage},
+            },
         }
     )
 
@@ -47,8 +53,39 @@ class TestReadMessages:
                 "m1",
                 datetime.datetime(2026, 11, 25, 13, 0, 0, 500000),
                 transcript.Usage(input=2, cache_creation=20, cache_read=30, output=7),
+                "claude-opus-5-5",
             )
         ]
+        assert messages[0].speed == "standard"
+
+    def test_missing_model_is_empty(self, tmp_path: pathlib.Path) -> None:
+        line = json.loads(_line("m1", "2026-11-25T13:00:00Z"))
+        del line["message"]["model"]
+        path = _write(tmp_path, json.dumps(line))
+
+        [message] = transcript.read_messages(path, _SINCE)
+
+        assert message.model == ""
+
+    def test_reads_fast_and_one_hour_split(self, tmp_path: pathlib.Path) -> None:
+        path = _write(
+            tmp_path,
+            _line(
+                "m1",
+                "2026-11-25T13:00:00Z",
+                cache_creation_input_tokens=20,
+                cache_creation={
+                    "ephemeral_1h_input_tokens": 15,
+                    "ephemeral_5m_input_tokens": 5,
+                },
+                speed="fast",
+            ),
+        )
+
+        [message] = transcript.read_messages(path, _SINCE)
+
+        assert message.speed == "fast"
+        assert message.usage.cache_creation_1h == 15
 
     def test_dedupes_by_message_id(self, tmp_path: pathlib.Path) -> None:
         path = _write(
@@ -139,6 +176,28 @@ class TestReadMessages:
             pytest.param(
                 _line("x", "0001-01-01T00:30:00+01:00"), id="timestamp_out_of_range"
             ),
+            pytest.param(_line("x", "2026-11-25T13:00:00Z", model=7), id="int_model"),
+            pytest.param(
+                _line("x", "2026-11-25T13:00:00Z", speed=1), id="non_str_speed"
+            ),
+            pytest.param(
+                _line(
+                    "x",
+                    "2026-11-25T13:00:00Z",
+                    cache_creation_input_tokens=1,
+                    cache_creation={"ephemeral_1h_input_tokens": 2},
+                ),
+                id="one_hour_above_total",
+            ),
+            pytest.param(
+                _line(
+                    "x",
+                    "2026-11-25T13:00:00Z",
+                    cache_creation_input_tokens=1,
+                    cache_creation={"ephemeral_1h_input_tokens": "1"},
+                ),
+                id="str_one_hour",
+            ),
         ],
     )
     def test_skips_malformed_assistant_lines(
@@ -164,6 +223,6 @@ class TestReadMessages:
 
 class TestUsage:
     def test_add(self) -> None:
-        total = transcript.Usage(1, 2, 3, 4) + transcript.Usage(1, 1, 1, 1)
+        total = transcript.Usage(1, 2, 3, 4, 1) + transcript.Usage(1, 1, 1, 1, 1)
 
-        assert total == transcript.Usage(2, 3, 4, 5)
+        assert total == transcript.Usage(2, 3, 4, 5, 2)

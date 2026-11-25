@@ -2801,7 +2801,10 @@ class TestEndTurnTokens:
     ) -> None:
         _turn_span(tree_engine, 4, 0, None)
         too_big = transcript.Message(
-            "m1", _NOON + datetime.timedelta(minutes=5), transcript.Usage(output=2**70)
+            "m1",
+            _NOON + datetime.timedelta(minutes=5),
+            transcript.Usage(output=2**70),
+            "claude-opus-5-5",
         )
 
         def read(
