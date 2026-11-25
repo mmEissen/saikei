@@ -81,11 +81,11 @@ Interrupted turns (`Stop` does not fire) are lost: the open span is discarded, n
 
 Two sessions working at once each record their own spans on the focus; both count (agent time, like two engineers' hours add up).
 
-Hook speed: `prompt-submit` runs before every prompt. Opening the database must not run alembic upgrade on every call if that is slow; builder measures and, if needed, skips the upgrade when the schema is current. Target: well under 0.5 s.
+Hook speed: `prompt-submit` runs before every prompt. Measured: CLI startup 0.41 s, opening the database with alembic upgrade adds ~0.02 s, so hooks open it normally.
 
 ### Splitting at status changes
 
-Core helper `_resplit_spans(session)`: if any span is open, close each at now and, if there is a focus after the change, open a new span on it with the same `session_id`. Called inside the same session after any write that may change statuses. Spans are not tracked by `history`, so undo of the status change does not undo the split (fine: the split is a fact about when work happened).
+`spans.follow_focus(session)`, a `before_commit` listener registered in `db.locked_session` (every write commits through it: CLI, web, undo/redo): each open span not on the current focus is closed at now and, if there is a focus, reopened on it with the same `session_id`. Span writes are Core statements on the connection, so `history` never records them. After a leaf is done, its parent is usually the focus, so the rest of that turn counts on the parent. Spans are not tracked by `history`, so undo of the status change does not undo the split (fine: the split is a fact about when work happened).
 
 ### Totals
 
@@ -94,7 +94,7 @@ Core helper `_resplit_spans(session)`: if any span is open, close each at now an
 ### Display
 
 - `bonsai show`: line `Worked: 1h 23m` after `Estimate:`; `-` when zero. Format: `<1m`, `Nm`, `Nh Nm`. Total includes sub-branches; no separate own-time figure.
-- Branch panel: same value next to the estimate trigger in the header, same format, `title` explains "Agent time, including sub-branches".
+- Branch panel: same value next to the estimate trigger in the header, same format, `title` explains "Agent time, including sub-branches". Hidden when zero.
 - Not in `bonsai list`, not on tree labels.
 
 ### Docs and release
@@ -112,5 +112,4 @@ Core helper `_resplit_spans(session)`: if any span is open, close each at now an
 ## Left to the builder
 
 - Exact placement and styling in the panel header.
-- Whether to skip alembic in hooks (measure first).
 - Helper and function names.
