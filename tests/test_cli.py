@@ -320,13 +320,14 @@ class TestShow:
                     confirmed=True,
                     started_at=started,
                     ended_at=started + datetime.timedelta(minutes=65),
+                    output_tokens=1_400_000,
                 )
             )
         engine.dispose()
 
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
 
-        assert "Estimate: -\nWorked: 1h 5m\nParent: -\n" in result.output
+        assert "Estimate: -\nWorked: 1h 5m · 1.4M tokens\nParent: -\n" in result.output
 
     def test_omits_empty_details(self, project: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
@@ -1235,6 +1236,41 @@ class TestHookTurns:
 
         assert (result.exit_code, result.output) == (0, "")
         assert _span_rows(project) == []
+
+    def test_stop_records_tokens(
+        self, project: pathlib.Path, tmp_path: pathlib.Path
+    ) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = {"session_id": "s1", "cwd": str(project)}
+        runner.invoke(cli.main, ["hook", "prompt-submit"], input=json.dumps(payload))
+        transcript = tmp_path / "session.jsonl"
+        transcript.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+                    "message": {"id": "m1", "usage": {"output_tokens": 42}},
+                }
+            )
+            + "\n"
+        )
+
+        result = runner.invoke(
+            cli.main,
+            ["hook", "stop"],
+            input=json.dumps({**payload, "transcript_path": str(transcript)}),
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+        engine = core.open_project(project)
+        with sqlalchemy.orm.Session(engine) as session:
+            tokens = session.scalars(
+                sqlalchemy.select(models.WorkSpan.output_tokens)
+            ).all()
+        engine.dispose()
+        assert tokens == [42]
 
 
 class TestPluginInstall:

@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0011"
+        assert _current_revision(engine) == _head(engine) == "0012"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -200,6 +200,36 @@ class TestOpenDatabase:
             )
             columns = sqlalchemy.inspect(connection).get_columns("thread")
         assert "awaiting_pid" in {column["name"] for column in columns}
+
+    def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0011")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (title, goal, status, rank, created_at, updated_at)"
+                " VALUES ('Root', '', 'todo', 0, '2026-11-25', '2026-11-25')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO work_span (branch_id, session_id, started_at, confirmed)"
+                " VALUES (1, 's', '2026-11-25', 1)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT input_tokens, cache_creation_tokens, cache_read_tokens,"
+                " output_tokens FROM work_span"
+            ).one() == (None, None, None, None)
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
 
     def test_upgrade_renames_goal_table_to_branch(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"

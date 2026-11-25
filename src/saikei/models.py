@@ -196,3 +196,9 @@ class WorkSpan(Base):
     confirmed: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
         default=False, server_default=sqlalchemy.false()
     )
+    input_tokens: sqlalchemy.orm.Mapped[int | None]
+    """Tokens of the main session's messages in this span (see ``transcript.Usage``);
+    ``None`` when not measured, e.g. spans recorded before token tracking."""
+    cache_creation_tokens: sqlalchemy.orm.Mapped[int | None]
+    cache_read_tokens: sqlalchemy.orm.Mapped[int | None]
+    output_tokens: sqlalchemy.orm.Mapped[int | None]

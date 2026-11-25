@@ -890,6 +890,7 @@ def test_panel_shows_worked(
                 confirmed=True,
                 started_at=started,
                 ended_at=started + datetime.timedelta(minutes=45),
+                output_tokens=12_345,
             )
         )
     engine.dispose()
@@ -897,9 +898,17 @@ def test_panel_shows_worked(
 
     page.locator('a.branch[data-branch-id="2"]').click()
     worked = page.locator(".branch-panel .worked")
-    expect(worked).to_have_text("45m")
-    expect(worked).to_have_attribute("title", "Agent time, including sub-branches")
-    expect(worked.locator("svg.clock")).to_have_count(1)
+    time = worked.locator(".time")
+    expect(time).to_have_text("45m")
+    expect(time).to_have_attribute("title", "Agent time, including sub-branches")
+    expect(time.locator("svg.clock")).to_have_count(1)
+    tokens = worked.locator(".tokens")
+    expect(tokens).to_have_text("12k")
+    expect(tokens).to_have_attribute("title", "Output tokens, including sub-branches")
+    expect(tokens.locator("svg.coins")).to_have_count(1)
+    time_box, tokens_box = time.bounding_box(), tokens.bounding_box()
+    assert time_box is not None and tokens_box is not None
+    assert tokens_box["x"] > time_box["x"] + time_box["width"]
     title_box = page.locator(".branch-panel .title-field").bounding_box()
     worked_box = worked.bounding_box()
     assert title_box is not None and worked_box is not None

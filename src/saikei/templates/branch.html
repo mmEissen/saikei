@@ -18,8 +18,11 @@
     <span class="id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
-  {%- if branch.worked %}
-  <p class="worked" title="Agent time, including sub-branches"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>{{ branch.worked|worked }}</p>
+  {%- if branch.worked or branch.tokens %}
+  <p class="worked">
+    {%- if branch.worked %}<span class="time" title="Agent time, including sub-branches"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>{{ format_worked(branch.worked) }}</span>{% endif %}
+    {%- if branch.tokens %}<span class="tokens" title="Output tokens, including sub-branches"><svg class="coins" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4"/><path d="M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/></svg>{{ format_tokens(branch.tokens) }}</span>{% endif %}
+  </p>
   {%- endif %}
   <div id="status-menu" class="panel-menu" popover role="menu" aria-label="Status">
     {%- for value in ('todo', 'doing', 'done') %}

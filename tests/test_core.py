@@ -1,5 +1,6 @@
 import concurrent.futures
 import datetime
+import json
 import multiprocessing
 import os
 import pathlib
@@ -15,7 +16,7 @@ import sqlalchemy.orm
 from conftest import make_project, wait_for
 
 import saikei
-from saikei import core, db, history, models
+from saikei import core, db, history, models, transcript
 
 
 class TestVersion:
@@ -2520,6 +2521,7 @@ def _add_span(
     minutes: float,
     *,
     ended: bool = True,
+    output_tokens: int | None = None,
 ) -> None:
     started = datetime.datetime(2026, 1, 1, 12, 0)
     with engine.begin() as connection:
@@ -2532,23 +2534,58 @@ def _add_span(
                 if ended
                 else None,
                 confirmed=ended,
+                output_tokens=output_tokens,
             )
         )
 
 
 class TestWorked:
     @pytest.mark.parametrize(
-        ("worked", "expected"),
+        ("worked", "tokens", "expected"),
         [
-            pytest.param(datetime.timedelta(), "-", id="zero"),
-            pytest.param(datetime.timedelta(seconds=30), "<1m", id="seconds"),
-            pytest.param(datetime.timedelta(minutes=45), "45m", id="minutes"),
-            pytest.param(datetime.timedelta(minutes=65), "1h 5m", id="hours"),
-            pytest.param(datetime.timedelta(hours=26), "26h 0m", id="over_a_day"),
+            pytest.param(datetime.timedelta(), 0, "-", id="zero"),
+            pytest.param(datetime.timedelta(seconds=30), 0, "<1m", id="seconds"),
+            pytest.param(datetime.timedelta(minutes=45), 0, "45m", id="minutes"),
+            pytest.param(datetime.timedelta(minutes=65), 0, "1h 5m", id="hours"),
+            pytest.param(datetime.timedelta(hours=26), 0, "26h 0m", id="over_a_day"),
+            pytest.param(
+                datetime.timedelta(minutes=65),
+                1_400_000,
+                "1h 5m · 1.4M tokens",
+                id="time_and_tokens",
+            ),
+            pytest.param(datetime.timedelta(), 500, "<1k tokens", id="tokens_only"),
         ],
     )
-    def test_format_worked(self, worked: datetime.timedelta, expected: str) -> None:
-        assert core.format_worked(worked) == expected
+    def test_format_work(
+        self, worked: datetime.timedelta, tokens: int, expected: str
+    ) -> None:
+        assert core.format_work(worked, tokens) == expected
+
+    @pytest.mark.parametrize(
+        ("tokens", "expected"),
+        [
+            pytest.param(500, "<1k", id="under_1k"),
+            pytest.param(1_000, "1k", id="1k"),
+            pytest.param(12_345, "12k", id="thousands"),
+            pytest.param(999_499, "999k", id="just_under_1M"),
+            pytest.param(999_500, "1.0M", id="rounds_to_1M"),
+            pytest.param(1_400_000, "1.4M", id="millions"),
+            pytest.param(12_340_000, "12.3M", id="tens_of_millions"),
+        ],
+    )
+    def test_format_tokens(self, tokens: int, expected: str) -> None:
+        assert core.format_tokens(tokens) == expected
+
+    def test_tokens_sum_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, output_tokens=100)
+        _add_span(tree_engine, 2, 5, output_tokens=50)
+        _add_span(tree_engine, 4, 5, ended=False, output_tokens=1000)
+        _add_span(tree_engine, 3, 5)
+
+        tokens = {i: core.get_branch(tree_engine, i).tokens for i in (1, 2, 3, 4)}
+
+        assert tokens == {1: 150, 2: 150, 3: 0, 4: 100}
 
     def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
         _add_span(tree_engine, 4, 10)
@@ -2584,3 +2621,198 @@ class TestWorked:
         core.undo(tree_engine)
 
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
+
+
+def _usage_line(message_id: str, at: datetime.datetime, **usage: int) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": f"{at.isoformat()}Z",
+            "message": {"id": message_id, "usage": usage},
+        }
+    )
+
+
+def _transcript(tmp_path: pathlib.Path, *lines: str) -> pathlib.Path:
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(f"{line}\n" for line in lines))
+    return path
+
+
+_NOON = datetime.datetime(2026, 1, 1, 12, 0)
+
+
+def _turn_span(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    start_minute: int,
+    end_minute: int | None,
+    session_id: str = "s",
+) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.insert(models.WorkSpan).values(
+                branch_id=branch_id,
+                session_id=session_id,
+                started_at=_NOON + datetime.timedelta(minutes=start_minute),
+                ended_at=None
+                if end_minute is None
+                else _NOON + datetime.timedelta(minutes=end_minute),
+            )
+        )
+
+
+def _counts(engine: sqlalchemy.Engine) -> dict[int, tuple[int | None, ...]]:
+    return {
+        span.branch_id: (
+            span.input_tokens,
+            span.cache_creation_tokens,
+            span.cache_read_tokens,
+            span.output_tokens,
+        )
+        for span in _spans(engine)
+    }
+
+
+class TestEndTurnTokens:
+    def test_records_counts_per_span(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line(
+                "m1",
+                _NOON + datetime.timedelta(minutes=5),
+                input_tokens=1,
+                output_tokens=3,
+            ),
+            _usage_line("m2", _NOON + datetime.timedelta(minutes=15), output_tokens=5),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (1, 0, 0, 3), 2: (0, 0, 0, 5)}
+        assert all(span.confirmed for span in _spans(tree_engine))
+
+    def test_span_without_messages_gets_zero(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=5), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine)[2] == (0, 0, 0, 0)
+
+    def test_boundary_message_counted_once(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10)
+        _turn_span(tree_engine, 2, 10, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=10), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (0, 0, 0, 3), 2: (0, 0, 0, 0)}
+
+    def test_ignores_messages_before_turn(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON - datetime.timedelta(hours=1), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (0, 0, 0, 0)}
+
+    def test_missing_transcript_still_confirms(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        core.end_turn(tree_engine, "s", tmp_path / "missing.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_no_transcript_path(self, tree_engine: sqlalchemy.Engine) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        core.end_turn(tree_engine, "s")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_other_session_untouched(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None, session_id="t")
+        path = _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=5), output_tokens=3),
+        )
+
+        core.end_turn(tree_engine, "s", path)
+
+        [span] = _spans(tree_engine)
+        assert not span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_unexpected_read_error_still_confirms(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+
+        def fail(
+            path: pathlib.Path, since: datetime.datetime
+        ) -> list[transcript.Message]:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(transcript, "read_messages", fail)
+
+        core.end_turn(tree_engine, "s", tmp_path / "session.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
+
+    def test_failed_write_still_confirms(
+        self,
+        tree_engine: sqlalchemy.Engine,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, None)
+        too_big = transcript.Message(
+            "m1", _NOON + datetime.timedelta(minutes=5), transcript.Usage(output=2**70)
+        )
+
+        def read(
+            path: pathlib.Path, since: datetime.datetime
+        ) -> list[transcript.Message]:
+            return [too_big]
+
+        monkeypatch.setattr(transcript, "read_messages", read)
+
+        core.end_turn(tree_engine, "s", tmp_path / "session.jsonl")
+
+        [span] = _spans(tree_engine)
+        assert span.confirmed
+        assert _counts(tree_engine) == {4: (None, None, None, None)}
