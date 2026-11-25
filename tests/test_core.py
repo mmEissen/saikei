@@ -488,6 +488,23 @@ class TestTreeNodes:
 
         assert sorted(n.title for n in nodes) == ["B", "Root"]
 
+    def test_awaiting(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        live = core.start_thread(project_engine, tree["A"], "Q?")
+        dead = core.start_thread(project_engine, tree["B"], "Q?")
+        core.start_thread(project_engine, tree["B"], "idle")
+        _set_pid(project_engine, live, os.getpid())
+        _set_pid(project_engine, dead, _dead_pid())
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
 
 class TestEditTitle:
     def test_happy_path(

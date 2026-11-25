@@ -1088,9 +1088,20 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
             branch.id: branch
             for branch in session.scalars(sqlalchemy.select(models.Branch))
         }
+        waiting = session.execute(
+            sqlalchemy.select(
+                models.Thread.branch_id, models.Thread.awaiting_pid
+            ).where(models.Thread.awaiting_pid.is_not(None))
+        )
+        awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
     return [
         layout.Node(
-            id=g.id, parent_id=g.parent_id, title=g.title, status=g.status, rank=g.rank
+            id=g.id,
+            parent_id=g.parent_id,
+            title=g.title,
+            status=g.status,
+            rank=g.rank,
+            awaiting=g.id in awaiting,
         )
         for g in _visible(branches)
     ]

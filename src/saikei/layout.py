@@ -33,6 +33,8 @@ class Node:
     title: str
     status: models.Status
     rank: int
+    awaiting: bool = False
+    """Whether the agent waits for the user's reply on one of the branch's threads."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -49,6 +51,7 @@ class PlacedBranch:
     """Title and id, as shown: ``Title #id``."""
     status: models.Status
     is_root: bool
+    awaiting: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -226,6 +229,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             label=_label(node),
             status=node.status,
             is_root=node.parent_id is None,
+            awaiting=node.awaiting,
         )
         for node in nodes
     )

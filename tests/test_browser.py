@@ -1,7 +1,9 @@
+import os
 import pathlib
 import re
 
 import playwright.sync_api
+import sqlalchemy
 from conftest import wait_for
 from playwright.sync_api import expect
 
@@ -772,3 +774,29 @@ def test_comment_draft_survives_sending_in_other_thread(
     expect(page.locator(f'.thread[data-thread-id="{second}"]')).to_contain_text("sent")
     expect(page.get_by_label(f"Reply to thread #{first}")).to_have_value("draft")
     expect(page.get_by_label(f"Reply to thread #{second}")).to_have_value("")
+
+
+def _set_awaiting(database: pathlib.Path, thread_id: int, pid: int | None) -> None:
+    engine = core.open_project(database.parent.parent)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Thread)
+            .where(models.Thread.id == thread_id)
+            .values(awaiting_pid=pid)
+        )
+    engine.dispose()
+
+
+def test_tree_dot_follows_await(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    thread_id = _start_thread(database, 4, "Q?")
+    page.goto(live_url)
+    dot = page.locator('.branch[data-branch-id="4"] .awaiting-dot')
+    expect(dot).to_have_count(0)
+
+    _set_awaiting(database, thread_id, os.getpid())
+    expect(dot).to_have_count(1)
+
+    _set_awaiting(database, thread_id, None)
+    expect(dot).to_have_count(0)

@@ -1,9 +1,11 @@
 import datetime
 import html
 import html.parser
+import os
 import pathlib
 import re
 import subprocess
+import sys
 import threading
 
 import flask
@@ -424,6 +426,54 @@ def _threads(database: pathlib.Path, branch_id: int) -> tuple[core.ThreadView, .
         return core.get_branch(engine, branch_id).threads
     finally:
         engine.dispose()
+
+
+def _set_awaiting(database: pathlib.Path, thread_id: int, pid: int | None) -> None:
+    engine = core.open_project(database.parent.parent)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Thread)
+            .where(models.Thread.id == thread_id)
+            .values(awaiting_pid=pid)
+        )
+    engine.dispose()
+
+
+def _dead_pid() -> int:
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+class TestAwaitingDot:
+    DOT = 'class="awaiting-dot"'
+
+    def test_live_pid(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        _set_awaiting(database, thread_id, os.getpid())
+        client = web.create_app(database).test_client()
+
+        panel = client.get("/branches/2").get_data(as_text=True)
+        tree = client.get("/tree").get_data(as_text=True)
+
+        assert self.DOT in panel
+        assert 'aria-label="AI is waiting for a reply"' in panel
+        [branch] = re.findall(r'<a [^>]*data-branch-id="2".*?</a>', tree)
+        assert self.DOT in branch
+        assert tree.count(self.DOT) == 1
+
+    @pytest.mark.parametrize("dead", [True, False])
+    def test_no_dot(self, database: pathlib.Path, dead: bool) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        if dead:
+            _set_awaiting(database, thread_id, _dead_pid())
+        client = web.create_app(database).test_client()
+
+        panel = client.get("/branches/2").get_data(as_text=True)
+        tree = client.get("/tree").get_data(as_text=True)
+
+        assert self.DOT not in panel
+        assert self.DOT not in tree
 
 
 class TestComments:

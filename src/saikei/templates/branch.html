@@ -60,6 +60,9 @@
     <h3>Comments</h3>
     {%- for thread in branch.threads %}
     <article class="thread" data-thread-id="{{ thread.id }}" aria-label="Thread #{{ thread.id }}">
+      {%- if thread.awaiting %}
+      <span class="awaiting-dot" role="img" aria-label="AI is waiting for a reply"></span>
+      {%- endif %}
       {%- for comment in thread.comments %}
       {%- set when = comment.created_at | local_time %}
       <div class="comment">
