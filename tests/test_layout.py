@@ -1,3 +1,4 @@
+import math
 import re
 
 import pytest
@@ -186,3 +187,19 @@ def _assert_layout_rules(tree: layout.Tree, nodes: list[layout.Node]) -> None:
         top = min(branches[k].row for k in kids)
         for g in branches.values():
             assert not (g.col == p.col and top <= g.row < p.row and g.id != parent_id)
+
+
+def test_label_width_counts_estimate_slot() -> None:
+    assert layout.label_columns("") == math.ceil(
+        (14 + layout.ESTIMATE_SLOT) / layout.COL
+    )
+    tree = layout.layout_tree([layout.Node(1, None, "Root", models.Status.TODO, 0)])
+    branch = tree.branches[0]
+    assert tree.width == (
+        branch.x
+        + layout.ROOT_NODE / 2
+        + 5
+        + layout.ESTIMATE_SLOT
+        + len(branch.label) * layout.CHAR_WIDTH
+        + layout.PAD
+    )

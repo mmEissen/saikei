@@ -89,6 +89,9 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
   vertical-align: -1px;
 }
+/* Estimate: a fixed slot (layout.ESTIMATE_SLOT), so pies and the dash keep titles aligned. */
+.estimate { display: inline-block; width: 12px; text-align: center; }
+.estimate.none { color: var(--muted); }
 .n-done { background: var(--done); }
 .n-doing { background: var(--doing); }
 .n-todo { background: var(--todo); }

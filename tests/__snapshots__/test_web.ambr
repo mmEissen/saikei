@@ -15,10 +15,10 @@
     </div>
     <dl>
       <dt>Parent</dt>
-      <dd><a class="ref" href="#branch-1" hx-get="/branches/1" hx-target="#panel"><span class="square n-todo"></span>Root <span class="id">#1</span></a></dd>
+      <dd><a class="ref" href="#branch-1" hx-get="/branches/1" hx-target="#panel"><span class="square n-todo"></span><span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>Root <span class="id">#1</span></a></dd>
       <dt>Children</dt>
       <dd class="children">
-        <div><a class="ref" href="#branch-4" hx-get="/branches/4" hx-target="#panel"><span class="square n-todo"></span>C <span class="id">#4</span></a></div>
+        <div><a class="ref" href="#branch-4" hx-get="/branches/4" hx-target="#panel"><span class="square n-todo"></span><span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>C <span class="id">#4</span></a></div>
         <button type="button" class="add-child">+ Add child</button>
         <div class="new-child" hidden>
           <div class="new-child-line"><span class="square n-todo"></span><input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"></div>

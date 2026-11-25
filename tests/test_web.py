@@ -37,18 +37,22 @@ class _Texts(html.parser.HTMLParser):
         super().__init__()
         self.labels: list[str] = []
         self._text: list[str] | None = None
+        self._in_icon = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a" and "branch" in (dict(attrs).get("class") or "").split():
             self._text = []
+        # Icons (the estimate pie) carry their own aria-label: not part of the label text.
+        self._in_icon = dict(attrs).get("role") == "img"
 
     def handle_endtag(self, tag: str) -> None:
+        self._in_icon = False
         if tag == "a" and self._text is not None:
             self.labels.append(" ".join("".join(self._text).split()))
             self._text = None
 
     def handle_data(self, data: str) -> None:
-        if self._text is not None:
+        if self._text is not None and not self._in_icon:
             self._text.append(data)
 
 
@@ -1034,7 +1038,8 @@ class TestBranchLabels:
         body = client.get("/tree").get_data(as_text=True)
 
         assert (
-            '<span class="square n-todo"></span>A <span class="id">#2</span></a>'
+            '<span class="square n-todo"></span>'
+            '<span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>A <span class="id">#2</span></a>'
             in body
         )
 
@@ -1044,11 +1049,13 @@ class TestBranchLabels:
         body = client.get("/branches/2").get_data(as_text=True)
 
         assert (
-            '<span class="square n-todo"></span>Root <span class="id">#1</span></a>'
+            '<span class="square n-todo"></span>'
+            '<span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>Root <span class="id">#1</span></a>'
             in body
         )
         assert (
-            '<span class="square n-todo"></span>C <span class="id">#4</span></a>'
+            '<span class="square n-todo"></span>'
+            '<span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>C <span class="id">#4</span></a>'
             in _children_entry(body)
         )
 
@@ -1064,7 +1071,11 @@ class TestBranchLabels:
         assert '<span class="square n-done"></span>' in _children_entry(panel)
         assert re.search(r'<header class="done">', own)
         assert 'class="ref branch done"' in tree
-        assert '<span class="square n-done"></span>C <span class="id">#4</span>' in tree
+        assert (
+            '<span class="square n-done"></span>'
+            '<span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>C <span class="id">#4</span>'
+            in tree
+        )
 
     def test_done_trunk(self, database: pathlib.Path) -> None:
         for branch in (4, 2, 3, 1):

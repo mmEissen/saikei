@@ -1,4 +1,10 @@
-{#- A branch label as in the tree and the panel: status square, title, grey id. -#}
+{#- A branch label as in the tree and the panel: status square, estimate pie, title, grey id. -#}
 {%- macro label(ref) -%}
-<span class="square n-{{ ref.status.value }}"></span>{{ ref.title }} <span class="id">#{{ ref.id }}</span>
+<span class="square n-{{ ref.status.value }}"></span>
+{%- if ref.estimate -%}
+<span class="estimate" role="img" aria-label="Estimate: {{ ref.estimate.label }} {{ ref.estimate.time }}" title="{{ ref.estimate.label }} · {{ ref.estimate.time }}">{{ ref.estimate.pie }}</span>
+{%- else -%}
+<span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>
+{%- endif -%}
+{{ ref.title }} <span class="id">#{{ ref.id }}</span>
 {%- endmacro -%}

@@ -18,6 +18,8 @@ PAD = 20
 RADIUS = 4
 CHAR_WIDTH = 5.6
 TIE_RISE_OFFSET = 5
+ESTIMATE_SLOT = 12
+"""Fixed width of the estimate pie (or dash) between square and title."""
 
 # Grid cell markers.
 _SQUARE = "S"
@@ -75,7 +77,7 @@ class Tree:
 
 def label_columns(label: str) -> int:
     """Grid columns a branch's label occupies to the right of its square."""
-    return math.ceil((14 + len(label) * CHAR_WIDTH) / COL)
+    return math.ceil((14 + ESTIMATE_SLOT + len(label) * CHAR_WIDTH) / COL)
 
 
 def _label(node: Node) -> str:
@@ -244,7 +246,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
 
     def label_end(branch: PlacedBranch) -> float:
         size = ROOT_NODE if branch.is_root else NODE
-        return branch.x + size / 2 + 5 + len(branch.label) * CHAR_WIDTH
+        return branch.x + size / 2 + 5 + ESTIMATE_SLOT + len(branch.label) * CHAR_WIDTH
 
     width_px = max(label_end(branch) for branch in branches) + PAD
     height_px = PAD * 2 + len(rows) * ROW

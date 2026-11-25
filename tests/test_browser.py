@@ -800,3 +800,22 @@ def test_tree_dot_follows_await(
 
     _set_awaiting(database, thread_id, None)
     expect(dot).to_have_count(0)
+
+
+def test_estimate_slot_same_width_set_or_not(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    engine = core.open_project(database.parent.parent)
+    core.edit_estimate(engine, 4, models.Size.XL)
+    engine.dispose()
+
+    page.goto(live_url)
+
+    pie = page.locator('a.branch[data-branch-id="4"] .estimate')
+    dash = page.locator('a.branch[data-branch-id="3"] .estimate')
+    expect(pie).to_have_text("●")
+    expect(dash).to_have_text("–")
+    expect(pie).to_have_attribute("title", "XL · ≫1 week")
+    pie_box, dash_box = pie.bounding_box(), dash.bounding_box()
+    assert pie_box is not None and dash_box is not None
+    assert pie_box["width"] == dash_box["width"] == 12
