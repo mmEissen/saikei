@@ -615,21 +615,44 @@ def hook_session_start() -> None:
 @hook.command(name="prompt-submit")
 def hook_prompt_submit() -> None:
     """Start timing the agent's turn on the focus branch (UserPromptSubmit hook)."""
-    _record_turn(lambda engine, session_id, _: core.start_turn(engine, session_id))
+    _run_hook(lambda engine, session_id, _: core.start_turn(engine, session_id))
 
 
 @hook.command(name="stop")
 def hook_stop() -> None:
     """Stop timing the agent's turn and record its tokens (Stop hook)."""
-    _record_turn(core.end_turn)
+    _run_hook(
+        lambda engine, session_id, payload: core.end_turn(
+            engine, session_id, _path(payload, "transcript_path")
+        )
+    )
 
 
-def _record_turn(
-    record: collections.abc.Callable[
-        [sqlalchemy.Engine, str, pathlib.Path | None], None
-    ],
+@hook.command(name="subagent-stop")
+def hook_subagent_stop() -> None:
+    """Record a finished subagent's tokens on the branch it was spawned for
+    (SubagentStop hook)."""
+
+    def record(
+        engine: sqlalchemy.Engine, session_id: str, payload: dict[str, object]
+    ) -> None:
+        agent_id = payload.get("agent_id")
+        transcript_path = _path(payload, "agent_transcript_path")
+        if isinstance(agent_id, str) and transcript_path is not None:
+            core.record_agent(engine, session_id, agent_id, transcript_path)
+
+    _run_hook(record)
+
+
+def _path(payload: dict[str, object], key: str) -> pathlib.Path | None:
+    value = payload.get(key)
+    return pathlib.Path(value) if isinstance(value, str) else None
+
+
+def _run_hook(
+    record: collections.abc.Callable[[sqlalchemy.Engine, str, dict[str, object]], None],
 ) -> None:
-    """Run ``record`` for the session and transcript in the hook input on stdin.
+    """Run ``record`` with the project, session id and hook input read from stdin.
 
     Silent and never fails: a hook error must not get in the way of the user's prompt.
     """
@@ -641,10 +664,6 @@ def _record_turn(
         session_id = payload.get("session_id")
         if not isinstance(session_id, str):
             return
-        transcript = payload.get("transcript_path")
-        transcript_path = (
-            pathlib.Path(transcript) if isinstance(transcript, str) else None
-        )
         cwd = payload.get("cwd")
         folder = pathlib.Path(cwd) if isinstance(cwd, str) else pathlib.Path.cwd()
         engine = core.open_project(folder)
@@ -654,7 +673,7 @@ def _record_turn(
         _logger.exception("hook could not open the project")
         return
     try:
-        record(engine, session_id, transcript_path)
+        record(engine, session_id, payload)
     except Exception:
         _logger.exception("hook could not record the turn")
     finally:

@@ -65,6 +65,7 @@ class TestPackageData:
         for event, command in [
             ("UserPromptSubmit", "prompt-submit"),
             ("Stop", "stop"),
+            ("SubagentStop", "subagent-stop"),
         ]:
             [entry] = hooks[event]
             [hook] = entry["hooks"]
