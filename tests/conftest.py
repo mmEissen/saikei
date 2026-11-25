@@ -1,5 +1,8 @@
 import collections.abc
+import functools
 import pathlib
+import shutil
+import tempfile
 import threading
 import time
 
@@ -9,7 +12,7 @@ import syrupy.assertion
 import syrupy.extensions.single_file
 import werkzeug.serving
 
-from saikei import core, web
+from saikei import core, db, web
 
 
 class HTMLSnapshotExtension(syrupy.extensions.single_file.SingleFileSnapshotExtension):
@@ -51,14 +54,32 @@ def no_fixed_browser_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(playwright.sync_api.Page, "wait_for_timeout", fail)
 
 
-def make_project(folder: pathlib.Path, *branches: tuple[int, str]) -> pathlib.Path:
-    """Project with root "Root" (id 1) and the given (parent_id, title) branches (ids 2, 3, ...)."""
-    database = core.init_project(folder, "Root")
+_TEMPLATES = tempfile.TemporaryDirectory(prefix="saikei-templates-")
+
+
+@functools.cache
+def _template(branches: tuple[tuple[int, str], ...]) -> pathlib.Path:
+    """The ``.bonsai`` folder of a project built once per process for ``branches``."""
+    folder = pathlib.Path(tempfile.mkdtemp(dir=_TEMPLATES.name))
+    core.init_project(folder, "Root")
     engine = core.open_project(folder)
     for parent_id, title in branches:
         core.create_branch(engine, parent_id, title)
+    with engine.connect() as connection:
+        # Fold the WAL into the main file so copying the file copies everything.
+        connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
     engine.dispose()
-    return database
+    return folder / db.DATABASE_PATH.parent
+
+
+def make_project(folder: pathlib.Path, *branches: tuple[int, str]) -> pathlib.Path:
+    """Project with root "Root" (id 1) and the given (parent_id, title) branches (ids 2, 3, ...).
+
+    Copied from a template built once per process: migrating and creating branches
+    for every test was the biggest share of the suite's time.
+    """
+    shutil.copytree(_template(branches), folder / db.DATABASE_PATH.parent)
+    return folder / db.DATABASE_PATH
 
 
 @pytest.fixture
