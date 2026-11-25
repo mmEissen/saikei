@@ -899,6 +899,11 @@ def test_panel_shows_worked(
     worked = page.locator(".branch-panel .worked")
     expect(worked).to_have_text("45m")
     expect(worked).to_have_attribute("title", "Agent time, including sub-branches")
+    expect(worked.locator("svg.clock")).to_have_count(1)
+    title_box = page.locator(".branch-panel .title-field").bounding_box()
+    worked_box = worked.bounding_box()
+    assert title_box is not None and worked_box is not None
+    assert worked_box["y"] >= title_box["y"] + title_box["height"]
     page.locator('a.branch[data-branch-id="3"]').click()
     expect(page.locator('.branch-panel[data-branch-id="3"]')).to_be_visible()
     expect(page.locator(".branch-panel .worked")).to_have_count(0)

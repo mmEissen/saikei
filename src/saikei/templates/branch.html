@@ -14,13 +14,13 @@
   <header{% if branch.status.value == 'done' %} class="done"{% endif %}>
     <button type="button" class="status-trigger" popovertarget="status-menu" aria-haspopup="menu" aria-label="Status: {{ branch.status.value }}"><span class="square n-{{ branch.status.value }}"></span></button>
     <button type="button" class="estimate-trigger{{ ' none' if not branch.estimate }}" popovertarget="estimate-menu" aria-haspopup="menu" aria-label="Estimate: {{ branch.estimate.label if branch.estimate else 'none' }}" title="{{ '%s · %s' % (branch.estimate.label, branch.estimate.time) if branch.estimate else 'Not estimated' }}">{{ pie(branch.estimate) }}</button>
-    {%- if branch.worked %}
-    <span class="worked" title="Agent time, including sub-branches">{{ branch.worked|worked }}</span>
-    {%- endif %}
     <input class="title-field" name="title" value="{{ branch.title }}" aria-label="Title" autocomplete="off" hx-post="/branches/{{ branch.id }}/title" hx-trigger="{{ autosave }}, keydown[key=='Enter']" hx-target="#save-status">
     <span class="id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
+  {%- if branch.worked %}
+  <p class="worked" title="Agent time, including sub-branches"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>{{ branch.worked|worked }}</p>
+  {%- endif %}
   <div id="status-menu" class="panel-menu" popover role="menu" aria-label="Status">
     {%- for value in ('todo', 'doing', 'done') %}
     <button type="button" role="menuitemradio" aria-checked="{{ 'true' if branch.status.value == value else 'false' }}" hx-post="/branches/{{ branch.id }}/status" hx-vals='{"status": "{{ value }}"}' hx-target="#panel"><span class="square n-{{ value }}"></span>{{ value }}</button>
