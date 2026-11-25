@@ -38,7 +38,7 @@ Know the expected effort of a branch at a glance, while prioritising and before 
 - **Model:** `Size` enum (`xs`, `s`, `m`, `l`, `xl`); `branch.estimate` nullable. Migration 0009 adds the column and changes no rows, so the undo history stays. Estimate edits are undoable like other plan edits.
 - **CLI:**
   - `bonsai edit estimate ID XS|S|M|L|XL|-` (`-` clears; case-insensitive).
-  - `bonsai branch PARENT TITLE --estimate SIZE`.
+  - No `--estimate` on `bonsai branch`: estimates are set with the explicit command only.
   - `bonsai list`: an `EST` column (`XS`…`XL`, `-` when unset).
   - `bonsai show`: `Estimate: M (~1 day)` line, `Estimate: -` when unset.
 - **UI:**
@@ -47,7 +47,7 @@ Know the expected effort of a branch at a glance, while prioritising and before 
   - Panel: an Estimate row with five size buttons and clear, like the status buttons.
 - **Skills:**
   - `using-bonsai`: the estimation guideline (size as one engineer doing all of it: code, tests, migration, UI, docs; the table above) and `edit estimate` in the free list.
-  - `split`, `capture`: estimate each new branch (`--estimate`).
+  - `split`, `capture`: estimate each new branch (`bonsai edit estimate` after creating it).
   - `split`: XL is too big to start.
   - `next-task`: estimate the branch before starting if it has none.
 
