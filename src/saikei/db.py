@@ -13,7 +13,7 @@ import sqlalchemy.event
 import sqlalchemy.exc
 import sqlalchemy.orm
 
-from saikei import history, models
+from saikei import history, models, spans
 
 DATABASE_PATH = pathlib.PurePath(".bonsai", "bonsai.db")
 
@@ -113,7 +113,10 @@ def locked_session(
     Without it, SQLite takes the lock only at the first write, so values read before that
     may already be stale when the write happens (e.g. the CLI and UI changing ranks at the
     same time). Other writers wait (busy timeout) until the caller commits or leaves the block.
+
+    Each commit first moves running agent turns to the current focus (``spans.follow_focus``).
     """
     with sqlalchemy.orm.Session(engine) as session:
+        sqlalchemy.event.listen(session, "before_commit", spans.follow_focus)
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         yield session

@@ -67,3 +67,37 @@ def end_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
         .where(_open(session_id))
         .values(ended_at=models.utc_now())
     )
+
+
+def follow_focus(session: sqlalchemy.orm.Session) -> None:
+    """Move running turns to the current focus: close each open span on another branch and,
+    if there is a focus, continue the turn there.
+
+    Registered before each commit of a locked session, so every write that changes statuses
+    (CLI, web, undo and redo) credits the rest of the turn to the right branch.
+    """
+    session.flush()
+    connection = session.connection()
+    focus = focus_id(session)
+    moved = connection.execute(
+        sqlalchemy.select(_span.c.id, _span.c.session_id).where(
+            _span.c.ended_at.is_(None),
+            sqlalchemy.true() if focus is None else _span.c.branch_id != focus,
+        )
+    ).all()
+    if not moved:
+        return
+    now = models.utc_now()
+    connection.execute(
+        sqlalchemy.update(_span)
+        .where(_span.c.id.in_([row.id for row in moved]))
+        .values(ended_at=now)
+    )
+    if focus is not None:
+        connection.execute(
+            sqlalchemy.insert(_span),
+            [
+                {"branch_id": focus, "session_id": row.session_id, "started_at": now}
+                for row in moved
+            ],
+        )

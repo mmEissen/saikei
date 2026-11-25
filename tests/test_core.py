@@ -2392,3 +2392,83 @@ class TestTurns:
         core.end_turn(tree_engine, "s1")
 
         assert _change_count(tree_engine) == before
+
+
+def _open_spans(engine: sqlalchemy.Engine) -> list[tuple[str, int]]:
+    return sorted(
+        (s.session_id, s.branch_id) for s in _spans(engine) if s.ended_at is None
+    )
+
+
+class TestSpanFollowsFocus:
+    """Each test starts with C (4, under A) doing and a turn of session s1 running."""
+
+    @pytest.fixture
+    def engine(self, tree_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        return tree_engine
+
+    def test_done_moves_span_to_parent(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, DONE)
+
+        first, second = _spans(engine)
+        assert (first.branch_id, first.ended_at is not None) == (4, True)
+        assert (second.branch_id, second.session_id, second.ended_at) == (2, "s1", None)
+        assert second.started_at == first.ended_at
+
+    def test_switch_focus_splits_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        _set_status(engine, 3, DOING)
+
+        assert _open_spans(engine) == [("s1", 3)]
+        assert {s.session_id for s in _spans(engine)} == {"s1"}
+        assert all(s.ended_at is not None for s in _spans(engine)[:-1])
+
+    def test_no_focus_closes_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        _set_status(engine, 2, TODO)
+
+        assert _open_spans(engine) == []
+        assert all(s.ended_at is not None for s in _spans(engine))
+
+    def test_unchanged_focus_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
+        [before] = _spans(engine)
+
+        core.edit_title(engine, 4, "x")
+
+        [after] = _spans(engine)
+        assert (after.id, after.ended_at) == (before.id, None)
+
+    def test_undo_moves_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        assert _open_spans(engine) == [("s1", 2)]
+
+        core.undo(engine)
+
+        assert _open_spans(engine) == [("s1", 4)]
+
+    def test_two_sessions_both_move(self, engine: sqlalchemy.Engine) -> None:
+        core.start_turn(engine, "s2")
+
+        _set_status(engine, 4, TODO)
+
+        assert _open_spans(engine) == [("s1", 2), ("s2", 2)]
+
+    def test_prune_moves_span(self, engine: sqlalchemy.Engine) -> None:
+        try:
+            core.prune_branch(engine, 4)
+        except core.PruneConfirmationNeededError as error:
+            core.prune_branch(engine, 4, confirmed=error.prune.token)
+
+        assert ("s1", 4) not in _open_spans(engine)
+
+    def test_split_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+
+        with sqlalchemy.orm.Session(engine) as session:
+            change = session.scalars(
+                sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+            ).first()
+            assert change is not None
+            assert {row["table"] for row in change.rows} == {"branch"}
