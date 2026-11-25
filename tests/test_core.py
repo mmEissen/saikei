@@ -3063,6 +3063,18 @@ class TestRecordAgent:
 
         assert _agent_spans(tree_engine) == []
 
+    def test_spawned_without_focus_records_nothing(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _turn_span(tree_engine, 4, 0, 10, confirmed=True)
+        path = _agent_transcript(
+            tmp_path, "a1", _usage_line("m1", _minute(15), output_tokens=3)
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        assert _agent_spans(tree_engine) == []
+
     def test_other_session_span_ignored(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:

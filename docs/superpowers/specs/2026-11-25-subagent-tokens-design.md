@@ -52,11 +52,14 @@ subagent usage is lost.
   - Reads all of the agent's messages, and its spawn time `t`: the transcript's first
     timestamp (its prompt). Not the first assistant message: a background agent spawned
     at the end of a turn answers after that turn's Stop (seen in a real session).
-  - Finds the session's latest turn span (no `agent_id`) with `started_at <= t`.
+  - Finds the session's turn span (no `agent_id`) holding `t` (`started_at <= t`, and
+    `ended_at >= t` or still open; the later one on a split boundary).
   - Upserts one agent span on that span's branch: `started_at = ended_at = t` (zero
     duration), `confirmed = true`, usage and cost summed as in `_record_tokens` (shared
     helper).
-  - No messages, or no span started by `t` (no focus at spawn): records nothing.
+  - No messages, or no span holds `t` (no focus at spawn): records nothing.
+  - Known limitation: an agent of an interrupted turn is not recorded. The next prompt
+    drops that turn's spans, as it drops the turn's own time and tokens.
   - Unreadable transcript: logs a warning and records nothing.
 - Turn-span code ignores agent spans:
   - `start_turn`'s delete and `end_turn`'s updates only touch unconfirmed rows, and agent

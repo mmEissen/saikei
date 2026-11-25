@@ -171,12 +171,14 @@ def record_agent(
     """Store the tokens and cost of subagent ``agent_id`` of ``session_id`` from its
     transcript, on the branch it was spawned for.
 
-    That is the branch of the session's latest turn span started by the time the agent got
-    its prompt (the transcript's first timestamp), even if the turn has ended or the focus
-    moved since: a background agent spawned at the end of a turn answers after its Stop.
+    That is the branch of the session's turn span holding the time the agent got its
+    prompt (the transcript's first timestamp; the later span on a split boundary), even if
+    the turn has ended or the focus moved since: a background agent spawned at the end of a
+    turn answers after its Stop. An agent of an interrupted turn, whose spans were dropped,
+    is not recorded, like the turn itself.
     The agent span has zero duration, so it adds no time, and counts at once. Recording the
     same agent again replaces its span. Nothing is recorded without messages, without such
-    a turn span, or if the transcript cannot be read.
+    a turn span (no focus at spawn), or if the transcript cannot be read.
     """
     try:
         spawned_at = transcript.started_at(transcript_path)
@@ -193,6 +195,7 @@ def record_agent(
             _span.c.session_id == session_id,
             _span.c.agent_id.is_(None),
             _span.c.started_at <= spawned_at,
+            sqlalchemy.or_(_span.c.ended_at.is_(None), _span.c.ended_at >= spawned_at),
         )
         .order_by(_span.c.started_at.desc(), _span.c.id.desc())
         .limit(1)
