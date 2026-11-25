@@ -37,7 +37,11 @@ only with their OK.
   the plan: undo never touches them and they cannot be edited or deleted.
   When a decision is the user's, ask in a thread on the branch and keep
   working on what does not depend on it; read replies with `bonsai show`
-  (the user may also start threads for you).
+  (the user may also start threads for you). When you need the answer to go
+  on, run `bonsai await THREAD` in the background (`run_in_background`: it
+  blocks without timeout and foreground Bash times out after 10 minutes); it
+  prints the reply when the user answers, and the user sees a dot on the
+  branch while it runs.
 
 ## Commands
 
@@ -53,6 +57,7 @@ bonsai edit goal ID TEXT
 bonsai edit details ID TEXT [--append]   # --append adds after a blank line
 bonsai comment ID TEXT                    # start a thread on branch ID; prints the thread id
 bonsai reply THREAD TEXT                  # add a comment to a thread
+bonsai await THREAD                       # wait for the user's reply on a thread and print it
 bonsai prune ID [--confirm TOKEN]
 bonsai compost                            # pruned branches, newest first, sub-branches indented
 bonsai restore ID PARENT                  # back from the compost, directly above PARENT
@@ -64,7 +69,7 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
 ## What you may do without asking
 
 - Free: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`,
-  `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai comment`, `bonsai reply`, and `bonsai undo` / `bonsai redo` of your own
+  `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai comment`, `bonsai reply`, `bonsai await`, and `bonsai undo` / `bonsai redo` of your own
   changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
   `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`,
