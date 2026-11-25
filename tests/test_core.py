@@ -2998,6 +2998,25 @@ class TestRecordAgent:
         [span] = _agent_spans(tree_engine)
         assert (span.branch_id, span.output_tokens) == (4, 8)
 
+    def test_reply_after_turn_ended_counts_on_spawn_branch(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        # A background agent spawned at the end of a turn answers after its Stop.
+        _turn_span(tree_engine, 4, 0, 10, confirmed=True)
+        _turn_span(tree_engine, 2, 15, None)
+        path = _agent_transcript(
+            tmp_path,
+            "a1",
+            json.dumps({"type": "user", "timestamp": f"{_minute(9).isoformat()}Z"}),
+            _usage_line("m1", _minute(12), output_tokens=3),
+        )
+
+        core.record_agent(tree_engine, "s", "a1", path)
+
+        [span] = _agent_spans(tree_engine)
+        assert (span.branch_id, span.output_tokens) == (4, 3)
+        assert span.started_at == span.ended_at == _minute(9)
+
     def test_refire_replaces_row(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:

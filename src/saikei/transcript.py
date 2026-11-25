@@ -78,6 +78,28 @@ def read_messages(path: pathlib.Path, since: datetime.datetime) -> list[Message]
     return list(messages.values())
 
 
+def started_at(path: pathlib.Path) -> datetime.datetime | None:
+    """The timestamp of the transcript's first line that has one: when its agent was given
+    its prompt. ``None`` if no line has one.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be read.
+    """
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                loaded: object = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(loaded, dict):
+                stamp = typing.cast("dict[str, object]", loaded).get("timestamp")
+                if isinstance(stamp, str) and (parsed := _naive_utc(stamp)) is not None:
+                    return parsed
+    return None
+
+
 def _parse(line: str) -> Message | None:
     try:
         loaded: object = json.loads(line)

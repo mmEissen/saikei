@@ -31,8 +31,8 @@ subagent usage is lost.
 - Subagent transcripts live at `<session>/subagents/agent-<id>.jsonl`, same line format as the
   main transcript; the main transcript has no subagent assistant lines.
 - Claude Code's `SubagentStop` hook fires when an agent ends (foreground or background) with
-  `session_id`, `agent_id`, `agent_transcript_path` and `cwd`. Verify the payload in a real
-  session.
+  `session_id`, `agent_id`, `agent_transcript_path` and `cwd` (verified in a real session).
+  It can fire more than once for one agent.
 
 ## Approaches
 
@@ -49,13 +49,14 @@ subagent usage is lost.
 - New `bonsai hook subagent-stop` in `hooks.json`, run like the other hooks (silent, never
   fails).
 - `spans.record_agent(session, session_id, agent_id, transcript_path)`:
-  - Reads all of the agent's messages.
-  - Finds the session's turn span (no `agent_id`) whose window holds the first message
-    (`started_at <= t <= ended_at`, or still open).
-  - Upserts one agent span on that span's branch: `started_at = ended_at` = first message
-    time (zero duration), `confirmed = true`, usage and cost summed as in `_record_tokens`
-    (shared helper).
-  - No messages, or no span holds the first one (no focus at spawn): records nothing.
+  - Reads all of the agent's messages, and its spawn time `t`: the transcript's first
+    timestamp (its prompt). Not the first assistant message: a background agent spawned
+    at the end of a turn answers after that turn's Stop (seen in a real session).
+  - Finds the session's latest turn span (no `agent_id`) with `started_at <= t`.
+  - Upserts one agent span on that span's branch: `started_at = ended_at = t` (zero
+    duration), `confirmed = true`, usage and cost summed as in `_record_tokens` (shared
+    helper).
+  - No messages, or no span started by `t` (no focus at spawn): records nothing.
   - Unreadable transcript: logs a warning and records nothing.
 - Turn-span code ignores agent spans:
   - `start_turn`'s delete and `end_turn`'s updates only touch unconfirmed rows, and agent

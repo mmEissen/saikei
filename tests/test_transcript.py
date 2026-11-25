@@ -239,3 +239,22 @@ class TestUsage:
         total = transcript.Usage(1, 2, 3, 4, 1) + transcript.Usage(1, 1, 1, 1, 1)
 
         assert total == transcript.Usage(2, 3, 4, 5, 2)
+
+
+class TestStartedAt:
+    def test_first_timestamped_line(self, tmp_path: pathlib.Path) -> None:
+        path = _write(
+            tmp_path,
+            "not json",
+            json.dumps({"type": "user"}),
+            json.dumps({"type": "user", "timestamp": "nope"}),
+            json.dumps({"type": "user", "timestamp": "2026-11-25T14:46:55.233Z"}),
+            _line("m1", "2026-11-25T14:46:57.000Z"),
+        )
+
+        assert transcript.started_at(path) == datetime.datetime(
+            2026, 11, 25, 14, 46, 55, 233000
+        )
+
+    def test_no_timestamp(self, tmp_path: pathlib.Path) -> None:
+        assert transcript.started_at(_write(tmp_path, "[]")) is None

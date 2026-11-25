@@ -171,20 +171,21 @@ def record_agent(
     """Store the tokens and cost of subagent ``agent_id`` of ``session_id`` from its
     transcript, on the branch it was spawned for.
 
-    That is the branch of the session's turn span holding the agent's first message (the
-    earlier one on a split boundary), even if the turn has ended or the focus moved since.
+    That is the branch of the session's latest turn span started by the time the agent got
+    its prompt (the transcript's first timestamp), even if the turn has ended or the focus
+    moved since: a background agent spawned at the end of a turn answers after its Stop.
     The agent span has zero duration, so it adds no time, and counts at once. Recording the
     same agent again replaces its span. Nothing is recorded without messages, without such
     a turn span, or if the transcript cannot be read.
     """
     try:
+        spawned_at = transcript.started_at(transcript_path)
         messages = transcript.read_messages(transcript_path, datetime.datetime.min)
     except OSError:
         _logger.warning("could not read transcript path=%s", transcript_path)
         return
-    if not messages:
+    if spawned_at is None or not messages:
         return
-    spawned_at = min(message.timestamp for message in messages)
     connection = session.connection()
     branch_id = connection.scalar(
         sqlalchemy.select(_span.c.branch_id)
@@ -192,9 +193,8 @@ def record_agent(
             _span.c.session_id == session_id,
             _span.c.agent_id.is_(None),
             _span.c.started_at <= spawned_at,
-            sqlalchemy.or_(_span.c.ended_at.is_(None), _span.c.ended_at >= spawned_at),
         )
-        .order_by(_span.c.started_at, _span.c.id)
+        .order_by(_span.c.started_at.desc(), _span.c.id.desc())
         .limit(1)
     )
     if branch_id is None:
