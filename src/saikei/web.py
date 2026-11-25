@@ -10,7 +10,7 @@ import urllib.parse
 import flask
 import sqlalchemy
 
-from saikei import core, db, history, layout, models
+from saikei import core, db, history, layout, markdown, models
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -21,6 +21,7 @@ HEARTBEAT_SECONDS = 15.0
 def create_app(database: pathlib.Path) -> flask.Flask:
     """Build the web UI for the project whose database is at ``database``."""
     app = flask.Flask(__name__)
+    app.add_template_filter(markdown.render, "markdown")
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:

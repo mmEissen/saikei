@@ -1,0 +1,70 @@
+"""Markdown for branch details, rendered for the web UI.
+
+Raw HTML in the text is escaped. Links to repo files (relative paths) become htmx posts to
+``/open``, which opens the file in the editor; web links open in a new tab; any other link
+is shown as its text only.
+"""
+
+import json
+import urllib.parse
+
+import markdown_it
+import markdown_it.renderer
+import markdown_it.rules_core
+import markdown_it.token
+import markdown_it.utils
+import markupsafe
+
+_WEB_SCHEMES = frozenset({"http", "https", "mailto"})
+
+
+def render(text: str) -> markupsafe.Markup:
+    """``text`` as HTML (see the module docstring for links)."""
+    return markupsafe.Markup(_md.render(text))
+
+
+def _rewrite_links(state: markdown_it.rules_core.StateCore) -> None:
+    for block in state.tokens:
+        dropping = False  # links do not nest: a link_close ends the last link_open
+        for token in block.children or ():
+            if token.type == "link_close":
+                token.meta["drop"] = dropping
+            elif token.type == "link_open":
+                dropping = not _rewrite_link(token)
+                token.meta["drop"] = dropping
+
+
+def _rewrite_link(token: markdown_it.token.Token) -> bool:
+    """Set the attributes of a ``link_open`` token; False if the link is not shown."""
+    link = urllib.parse.urlsplit(str(token.attrGet("href") or ""))
+    if link.scheme in _WEB_SCHEMES:
+        token.attrSet("target", "_blank")
+        token.attrSet("rel", "noopener")
+        return True
+    if not link.scheme and link.path and not link.path.startswith("/"):
+        token.attrSet("href", link.path)
+        token.attrSet("hx-post", "/open")
+        token.attrSet("hx-vals", json.dumps({"path": link.path}))
+        token.attrSet("hx-swap", "none")
+        return True
+    return False
+
+
+def _link_tag(
+    self: markdown_it.renderer.RendererHTML,
+    tokens: list[markdown_it.token.Token],
+    idx: int,
+    options: markdown_it.utils.OptionsDict,
+    env: dict[str, object],
+) -> str:
+    return (
+        ""
+        if tokens[idx].meta.get("drop")
+        else self.renderToken(tokens, idx, options, env)
+    )
+
+
+_md = markdown_it.MarkdownIt("commonmark", {"html": False})
+_md.core.ruler.push("rewrite_links", _rewrite_links)
+_md.add_render_rule("link_open", _link_tag)
+_md.add_render_rule("link_close", _link_tag)
