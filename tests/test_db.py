@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0007"
+        assert _current_revision(engine) == _head(engine) == "0008"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -153,6 +153,26 @@ class TestOpenDatabase:
             assert (
                 connection.exec_driver_sql("SELECT count(*) FROM comment").scalar() == 0
             )
+
+    def test_upgrade_to_awaiting_keeps_history(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0007")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
+            columns = sqlalchemy.inspect(connection).get_columns("thread")
+        assert "awaiting_pid" in {column["name"] for column in columns}
 
     def test_upgrade_renames_goal_table_to_branch(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
