@@ -1,6 +1,7 @@
 """Command line entrypoint, used by the agent."""
 
 import collections.abc
+import datetime
 import logging
 import pathlib
 
@@ -431,7 +432,28 @@ def _format_branch(details: core.BranchDetails) -> str:
         "\n"
         f"{details.goal or '(none)'}"
         + (f"\n\n## Details\n\n{details.details}" if details.details else "")
+        + (
+            f"\n\n## Threads\n\n{_format_threads(details.threads)}"
+            if details.threads
+            else ""
+        )
     )
+
+
+def _format_threads(threads: tuple[core.ThreadView, ...]) -> str:
+    return "\n\n".join(
+        f"### Thread #{thread.id}\n\n"
+        + "\n\n".join(
+            f"**{comment.author.value}** ({_local_time(comment.created_at)}): {comment.text}"
+            for comment in thread.comments
+        )
+        for thread in threads
+    )
+
+
+def _local_time(utc: datetime.datetime) -> str:
+    """Naive UTC as stored, in the local time zone, to the minute."""
+    return utc.replace(tzinfo=datetime.UTC).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 @main.group()
@@ -483,6 +505,43 @@ def edit_details(branch_id: int, text: str, append: bool) -> None:
     try:
         core.edit_details(engine, branch_id, text, append=append)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@main.command()
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("text")
+def comment(branch_id: int, text: str) -> None:
+    """Start a thread on branch ID with comment TEXT (markdown); prints the thread id."""
+    engine = _open_project()
+    try:
+        thread_id = core.start_thread(engine, branch_id, text)
+    except (
+        core.EmptyCommentError,
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    click.echo(thread_id)
+
+
+@main.command()
+@click.argument("thread_id", metavar="THREAD", type=int)
+@click.argument("text")
+def reply(thread_id: int, text: str) -> None:
+    """Add comment TEXT (markdown) to thread THREAD."""
+    engine = _open_project()
+    try:
+        core.reply(engine, thread_id, text)
+    except (
+        core.EmptyCommentError,
+        core.ThreadNotFoundError,
+        core.BranchPrunedError,
+    ) as error:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
