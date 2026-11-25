@@ -234,7 +234,7 @@
   // and the catch-up reload on leaving the panel would replace the just-opened field.
   // The same holds for the status square and menu items: the reload would eat the click.
   document.addEventListener("mousedown", (event) => {
-    const pressed = ".branch-panel .add-child, .branch-panel .status-trigger, #status-menu button";
+    const pressed = ".branch-panel .add-child, .branch-panel .edit-details, .branch-panel .status-trigger, #status-menu button";
     if (event.target.closest && event.target.closest(pressed)) event.preventDefault();
   });
   document.addEventListener("click", (event) => {
@@ -272,7 +272,7 @@
   // out (keepalive outlives the page; HX-Request passes the server's request guard).
   window.addEventListener("pagehide", () => {
     const field = document.activeElement;
-    if (!field || !field.matches || !field.matches(".branch-panel .title-field, .branch-panel .goal-field")) return;
+    if (!field || !field.matches || !field.matches(".branch-panel .title-field, .branch-panel .goal-field, .branch-panel .details-field")) return;
     fetch(field.getAttribute("hx-post"), {
       method: "POST",
       keepalive: true,
@@ -289,14 +289,40 @@
     }
   });
 
+  // Details show rendered; ✎ swaps in the text area (so rendered text can be selected
+  // without editing). Leaving the text area saves it and shows the rendered result.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest && event.target.closest(".branch-panel .edit-details");
+    if (!button) return;
+    const section = button.closest(".details");
+    const field = section.querySelector(".details-field");
+    button.hidden = true;
+    section.querySelector(".details-view").hidden = true;
+    field.hidden = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    if (!CSS.supports("field-sizing", "content")) grow(field);
+  });
+  document.addEventListener("focusout", (event) => {
+    const field = event.target;
+    if (!field.matches || !field.matches(".branch-panel .details-field") || field.hidden) return;
+    const id = openBranchId();
+    // Unchanged text records nothing (no history entry), so always saving is harmless.
+    htmx.ajax("POST", field.getAttribute("hx-post"), {
+      source: field, target: "#save-status", swap: "innerHTML", values: { details: field.value },
+    }).then(() => {
+      if (openBranchId() === id) htmx.ajax("GET", `/branches/${id}`, { target: "#panel", swap: "innerHTML" });
+    });
+  });
+
   // The goal text area grows with its content (CSS field-sizing where supported).
+  function grow(area) {
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+  }
   if (!CSS.supports("field-sizing", "content")) {
-    const grow = (area) => {
-      area.style.height = "auto";
-      area.style.height = `${area.scrollHeight}px`;
-    };
     document.addEventListener("input", (event) => {
-      if (event.target.matches && event.target.matches(".goal-field")) grow(event.target);
+      if (event.target.matches && event.target.matches(".goal-field, .details-field")) grow(event.target);
     });
     document.body.addEventListener("htmx:afterSwap", () => {
       document.querySelectorAll(".goal-field").forEach(grow);

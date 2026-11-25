@@ -93,6 +93,13 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         )
         return flask.render_template("save_status.html", error=None), 200
 
+    @app.post("/branches/<int:branch_id>/details")
+    def save_details(branch_id: int) -> tuple[str, int]:
+        core.edit_details(
+            engine, branch_id, require_shown_branch_and_field(branch_id, "details")
+        )
+        return flask.render_template("save_status.html", error=None), 200
+
     project_root = database.resolve().parent.parent
 
     @app.post("/open")

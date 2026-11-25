@@ -230,7 +230,10 @@ class TestBranchPanel:
             in body
         )
         assert body.count('hx-trigger="input changed delay:5s, blur changed"') == 1
-        assert body.count('hx-target="#save-status"') == 2
+        assert body.count('hx-target="#save-status"') == 3  # title, goal, details
+        assert (
+            'hx-trigger="input changed delay:5s"' in body
+        )  # details: page.js saves on blur
         assert 'id="save-status"' in body
 
     def test_live_reload_pauses_while_editing(self, database: pathlib.Path) -> None:
@@ -381,6 +384,30 @@ class TestHostCheck:
         client = web.create_app(database).test_client()
 
         assert client.get("/", base_url=base_url).status_code == 200
+
+
+class TestDetails:
+    def test_rendered(self, database: pathlib.Path) -> None:
+        _set(database, 2, details="**b** [s](docs/x.md)")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert "<strong>b</strong>" in page
+        assert 'hx-post="/open"' in page
+        assert ">**b** [s](docs/x.md)</textarea>" in page
+
+    def test_save(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/details", data={"details": "ctx"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).details == "ctx"
+        engine.dispose()
 
 
 class TestSaveGoal:

@@ -548,3 +548,91 @@ def test_compost_entries_sit_close(
 
     # B (one branch) on top, then A's tree with C above A: B's label to C's is one gap.
     assert 0 < older["y"] - newer["y"] <= 34
+
+
+def _details(database: pathlib.Path, branch_id: int) -> str:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_branch(engine, branch_id).details
+    finally:
+        engine.dispose()
+
+
+def _set_details(database: pathlib.Path, branch_id: int, details: str) -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        core.edit_details(engine, branch_id, details)
+    finally:
+        engine.dispose()
+
+
+def test_edit_details(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    field = page.locator(".branch-panel .details-field")
+    expect(field).to_be_hidden()
+
+    page.locator(".branch-panel .edit-details").click()
+    expect(field).to_be_focused()
+    field.press_sequentially("**hi**")
+    field.press("Tab")
+
+    assert wait_for(lambda: _details(database, 4) == "**hi**")
+    expect(page.locator(".branch-panel .details-view strong")).to_have_text("hi")
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+
+
+def test_details_blur_without_change_renders(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "*x*")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    page.locator(".branch-panel .edit-details").click()
+    expect(page.locator(".branch-panel .details-field")).to_be_focused()
+    page.keyboard.press("Escape")
+
+    expect(page.locator(".branch-panel .details-view em")).to_be_visible()
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+
+
+def test_select_details_text_stays_rendered(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "some words")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    page.locator(".branch-panel .details-view p").click(click_count=3)
+
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+    assert page.evaluate("getSelection().toString()").strip() == "some words"
+
+
+def test_details_repo_link_posts_open(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "[s](docs/x.md)")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/open")):
+        page.locator(".branch-panel .details-view a").click()
+
+    expect(page.locator(".branch-panel")).to_have_attribute("data-branch-id", "4")
+
+
+def test_details_saved_on_reload(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .edit-details").click()
+    page.locator(".branch-panel .details-field").press_sequentially("x")
+
+    page.reload()
+
+    assert wait_for(lambda: _details(database, 4) == "x")
