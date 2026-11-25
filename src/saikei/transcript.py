@@ -99,10 +99,12 @@ def _parse(line: str) -> Message | None:
     if not isinstance(model, str) or not isinstance(usage, dict):
         return None
     usage = typing.cast("dict[str, object]", usage)
-    speed = usage.get("speed", "standard")
+    speed = usage.get("speed")
+    if not isinstance(speed, str):
+        speed = "standard"  # extra, like the 1h split: never drop the tokens over it
     counts = _counts(usage)
     timestamp = _naive_utc(stamp)
-    if counts is None or timestamp is None or not isinstance(speed, str):
+    if counts is None or timestamp is None:
         return None
     return Message(message_id, timestamp, counts, model, speed)
 
@@ -116,15 +118,18 @@ def _counts(usage: dict[str, object]) -> Usage | None:
         if not 0 <= value <= _MAX_COUNT:
             return None
         counts[field] = value
-    split = usage.get("cache_creation", {})
+    return Usage(**counts, cache_creation_1h=_one_hour(usage, counts["cache_creation"]))
+
+
+def _one_hour(usage: dict[str, object], cache_creation: int) -> int:
+    """The 1-hour part of the cache writes; 0 (all 5-minute) if the split is not usable."""
+    split = usage.get("cache_creation")
     if not isinstance(split, dict):
-        return None
-    one_hour = typing.cast("dict[str, object]", split).get(
-        "ephemeral_1h_input_tokens", 0
-    )
-    if type(one_hour) is not int or not 0 <= one_hour <= counts["cache_creation"]:
-        return None
-    return Usage(**counts, cache_creation_1h=one_hour)
+        return 0
+    one_hour = typing.cast("dict[str, object]", split).get("ephemeral_1h_input_tokens")
+    if type(one_hour) is not int or not 0 <= one_hour <= cache_creation:
+        return 0
+    return one_hour
 
 
 def _naive_utc(stamp: str) -> datetime.datetime | None:

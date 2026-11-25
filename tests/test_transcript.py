@@ -177,27 +177,6 @@ class TestReadMessages:
                 _line("x", "0001-01-01T00:30:00+01:00"), id="timestamp_out_of_range"
             ),
             pytest.param(_line("x", "2026-11-25T13:00:00Z", model=7), id="int_model"),
-            pytest.param(
-                _line("x", "2026-11-25T13:00:00Z", speed=1), id="non_str_speed"
-            ),
-            pytest.param(
-                _line(
-                    "x",
-                    "2026-11-25T13:00:00Z",
-                    cache_creation_input_tokens=1,
-                    cache_creation={"ephemeral_1h_input_tokens": 2},
-                ),
-                id="one_hour_above_total",
-            ),
-            pytest.param(
-                _line(
-                    "x",
-                    "2026-11-25T13:00:00Z",
-                    cache_creation_input_tokens=1,
-                    cache_creation={"ephemeral_1h_input_tokens": "1"},
-                ),
-                id="str_one_hour",
-            ),
         ],
     )
     def test_skips_malformed_assistant_lines(
@@ -208,6 +187,40 @@ class TestReadMessages:
         messages = transcript.read_messages(path, _SINCE)
 
         assert [m.id for m in messages] == ["ok"]
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            pytest.param({"speed": None}, id="null_speed"),
+            pytest.param({"speed": 1}, id="int_speed"),
+            pytest.param({"cache_creation": None}, id="null_split"),
+            pytest.param(
+                {"cache_creation": {"ephemeral_1h_input_tokens": "1"}}, id="str_1h"
+            ),
+            pytest.param(
+                {"cache_creation": {"ephemeral_1h_input_tokens": 21}},
+                id="1h_above_total",
+            ),
+        ],
+    )
+    def test_odd_speed_or_split_keeps_tokens(
+        self, tmp_path: pathlib.Path, extra: dict[str, object]
+    ) -> None:
+        path = _write(
+            tmp_path,
+            _line(
+                "m1",
+                "2026-11-25T13:00:00Z",
+                cache_creation_input_tokens=20,
+                output_tokens=7,
+                **extra,
+            ),
+        )
+
+        [message] = transcript.read_messages(path, _SINCE)
+
+        assert message.usage == transcript.Usage(cache_creation=20, output=7)
+        assert message.speed == "standard"
 
     def test_timestamp_to_naive_utc(self, tmp_path: pathlib.Path) -> None:
         path = _write(tmp_path, _line("m1", "2026-11-25T14:00:00+01:00"))
