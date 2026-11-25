@@ -89,12 +89,14 @@ Hook speed: `prompt-submit` runs before every prompt. Measured: CLI startup 0.41
 
 ### Totals
 
-`worked(branch)` = sum of `ended_at - started_at` over closed spans of the branch and all its descendants (pruned included: work happened). Open spans not counted.
+A turn's spans count only once its `Stop` confirms them (`confirmed` column, migration `0011`): spans of a turn that ended without one are dropped at the session's next prompt, so an interrupted turn never adds idle time. Undo refuses to delete a branch that has spans.
+
+`worked(branch)` = sum of `ended_at - started_at` over confirmed spans of the branch and all its descendants (pruned included: work happened). Open spans not counted.
 
 ### Display
 
 - `bonsai show`: line `Worked: 1h 23m` after `Estimate:`; `-` when zero. Format: `<1m`, `Nm`, `Nh Nm`. Total includes sub-branches; no separate own-time figure.
-- Branch panel: same value next to the estimate trigger in the header, same format, `title` explains "Agent time, including sub-branches". Hidden when zero.
+- Branch panel: same value on its own line under the title, after a small clock (inline SVG), `title` explains "Agent time, including sub-branches". Hidden when zero.
 - Not in `bonsai list`, not on tree labels.
 
 ### Docs and release
