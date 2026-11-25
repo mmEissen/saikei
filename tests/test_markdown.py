@@ -22,7 +22,7 @@ def test_repo_link_posts_to_open() -> None:
 
     assert (
         '<a href="docs/x.md" hx-post="/open"'
-        ' hx-vals="{&quot;path&quot;: &quot;docs/x.md&quot;}" hx-swap="none">s</a>'
+        ' hx-vals="{&quot;path&quot;: &quot;docs/x.md&quot;}" hx-target="#save-status">s</a>'
     ) in html
 
 

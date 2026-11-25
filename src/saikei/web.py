@@ -3,7 +3,9 @@
 import collections.abc
 import ipaddress
 import pathlib
+import shutil
 import sqlite3
+import subprocess
 import time
 import urllib.parse
 
@@ -90,6 +92,26 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             engine, branch_id, require_shown_branch_and_field(branch_id, "goal")
         )
         return flask.render_template("save_status.html", error=None), 200
+
+    project_root = database.resolve().parent.parent
+
+    @app.post("/open")
+    def open_in_editor() -> tuple[str, int]:
+        """Open a project file (a repo link in details) in VS Code."""
+        file = (project_root / flask.request.form.get("path", "")).resolve()
+        if not file.is_relative_to(project_root) or not file.is_file():
+            flask.abort(404)
+        code = shutil.which("code")
+        if code is None:
+            error = "VS Code `code` command not found"
+            return flask.render_template("save_status.html", error=error), 422
+        result = subprocess.run(
+            [code, str(file)], capture_output=True, text=True, timeout=10, check=False
+        )
+        if result.returncode != 0:
+            error = result.stderr.strip() or f"`code` failed ({result.returncode})"
+            return flask.render_template("save_status.html", error=error), 422
+        return "", 204
 
     @app.post("/branches/<int:branch_id>/children")
     def create_child(branch_id: int) -> flask.Response:

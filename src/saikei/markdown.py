@@ -1,8 +1,8 @@
 """Markdown for branch details, rendered for the web UI.
 
 Raw HTML in the text is escaped. Links to repo files (relative paths) become htmx posts to
-``/open``, which opens the file in the editor; web links open in a new tab; any other link
-is shown as its text only.
+``/open``, which opens the file in the editor (errors go to the panel's status line); web
+links open in a new tab; any other link is shown as its text only.
 """
 
 import json
@@ -45,7 +45,7 @@ def _rewrite_link(token: markdown_it.token.Token) -> bool:
         token.attrSet("href", link.path)
         token.attrSet("hx-post", "/open")
         token.attrSet("hx-vals", json.dumps({"path": link.path}))
-        token.attrSet("hx-swap", "none")
+        token.attrSet("hx-target", "#save-status")
         return True
     return False
 

@@ -3,6 +3,7 @@ import html
 import html.parser
 import pathlib
 import re
+import subprocess
 import threading
 
 import flask
@@ -1733,3 +1734,128 @@ class TestCompost:
         response = client.post("/compost/2/restore", data={"parent": "3"})
 
         assert response.status_code == 403
+
+
+class _FakeCode:
+    """Stands in for ``shutil.which`` and ``subprocess.run`` in ``web``."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, path: str | None = "/bin/code"
+    ) -> None:
+        self.calls: list[list[str]] = []
+        self.returncode = 0
+        self.stderr = ""
+        self._path = path
+        monkeypatch.setattr(web.shutil, "which", self._which)
+        monkeypatch.setattr(web.subprocess, "run", self._run)
+
+    def _which(self, name: str) -> str | None:
+        return self._path
+
+    def _run(
+        self, args: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(args)
+        return subprocess.CompletedProcess(args, self.returncode, "", self.stderr)
+
+
+class TestOpen:
+    def test_opens_file(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = _FakeCode(monkeypatch)
+        file = database.parent.parent / "docs" / "x.md"
+        file.parent.mkdir()
+        file.write_text("x")
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": "docs/x.md"}, headers=HTMX)
+        )
+
+        assert response.status_code == 204
+        assert code.calls == [["/bin/code", str(file.resolve())]]
+
+    @pytest.mark.parametrize("path", ["../outside.md", "link.md"])
+    def test_refuses_path_outside_root(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        code = _FakeCode(monkeypatch)
+        root = database.parent.parent
+        outside = root.parent / "outside.md"
+        outside.write_text("x")
+        (root / "link.md").symlink_to(outside)
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": path}, headers=HTMX)
+        )
+
+        assert response.status_code == 404
+        assert code.calls == []
+
+    @pytest.mark.parametrize("path", ["nope.md", "docs", ""])
+    def test_refuses_missing_and_directory(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        code = _FakeCode(monkeypatch)
+        (database.parent.parent / "docs").mkdir()
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": path}, headers=HTMX)
+        )
+
+        assert response.status_code == 404
+        assert code.calls == []
+
+    def test_get_not_allowed(self, database: pathlib.Path) -> None:
+        response = web.create_app(database).test_client().get("/open?path=x.md")
+
+        assert response.status_code == 405
+
+    def test_needs_htmx(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = _FakeCode(monkeypatch)
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": ".bonsai/bonsai.db"})
+        )
+
+        assert response.status_code == 403
+        assert code.calls == []
+
+    def test_code_missing(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _FakeCode(monkeypatch, path=None)
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": ".bonsai/bonsai.db"}, headers=HTMX)
+        )
+
+        assert response.status_code == 422
+        assert "VS Code `code` command not found" in response.text
+
+    def test_code_fails(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = _FakeCode(monkeypatch)
+        code.returncode, code.stderr = 1, "boom"
+
+        response = (
+            web.create_app(database)
+            .test_client()
+            .post("/open", data={"path": ".bonsai/bonsai.db"}, headers=HTMX)
+        )
+
+        assert response.status_code == 422
+        assert "boom" in response.text
