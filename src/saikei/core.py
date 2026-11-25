@@ -855,6 +855,7 @@ class BranchDetails:
     id: int
     title: str
     goal: str
+    details: str
     status: models.Status
     parent: BranchRef | None
     children: tuple[BranchRef, ...]
@@ -986,6 +987,7 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             id=branch.id,
             title=branch.title,
             goal=branch.goal,
+            details=branch.details,
             status=branch.status,
             parent=None
             if parent is None
@@ -1038,6 +1040,27 @@ def edit_goal(engine: sqlalchemy.Engine, branch_id: int, goal: str) -> None:
     """
     with db.write_session(engine, f"goal #{branch_id}") as session:
         _editable_branch(session, branch_id).goal = goal
+        session.commit()
+
+
+def edit_details(
+    engine: sqlalchemy.Engine, branch_id: int, details: str, *, append: bool = False
+) -> None:
+    """Change a branch's details (markdown, any text, including empty).
+
+    With ``append``, ``details`` goes after the existing details, separated by a blank
+    line.
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    with db.write_session(engine, f"details #{branch_id}") as session:
+        branch = _editable_branch(session, branch_id)
+        if append and branch.details:
+            details = f"{branch.details}\n\n{details}"
+        branch.details = details
         session.commit()
 
 

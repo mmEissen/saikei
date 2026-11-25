@@ -175,10 +175,29 @@ _ACTIONS: dict[str, collections.abc.Callable[[sqlalchemy.Engine], object]] = {
     "prune": lambda engine: _prune(engine, 2),
     "title": lambda engine: core.edit_title(engine, 2, "A2"),
     "goal": lambda engine: core.edit_goal(engine, 2, "why"),
+    "details": lambda engine: core.edit_details(engine, 2, "ctx"),
 }
 
 
 class TestUndoRedo:
+    def test_undo_of_change_recorded_before_a_column_existed(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        # Entries recorded before migration 0006 have images without ``details``.
+        core.edit_goal(engine, 2, "why")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE change SET rows = (SELECT json_group_array(json_set(value,"
+                " '$.before', json_remove(json_extract(value, '$.before'), '$.details'),"
+                " '$.after', json_remove(json_extract(value, '$.after'), '$.details')))"
+                " FROM json_each(change.rows))"
+            )
+
+        core.undo(engine)
+
+        branch = core.get_branch(engine, 2)
+        assert (branch.goal, branch.details) == ("", "")
+
     @pytest.mark.parametrize("action", list(_ACTIONS))
     def test_round_trip(self, engine: sqlalchemy.Engine, action: str) -> None:
         original = _rows(engine)

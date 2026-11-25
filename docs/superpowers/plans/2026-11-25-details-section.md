@@ -49,21 +49,26 @@ def test_happy_path(self, project_engine, tree):
     core.edit_details(project_engine, tree["A"], "line 1\nline 2")
     assert core.get_branch(project_engine, tree["A"]).details == "line 1\nline 2"
 
+
 def test_default_empty(self, project_engine, tree):
     assert core.get_branch(project_engine, tree["A"]).details == ""
+
 
 def test_append_to_empty(self, project_engine, tree):
     core.edit_details(project_engine, tree["A"], "first", append=True)
     assert core.get_branch(project_engine, tree["A"]).details == "first"
+
 
 def test_append_adds_blank_line(self, project_engine, tree):
     core.edit_details(project_engine, tree["A"], "first")
     core.edit_details(project_engine, tree["A"], "second", append=True)
     assert core.get_branch(project_engine, tree["A"]).details == "first\n\nsecond"
 
+
 def test_refuses_missing(self, project_engine):
     with pytest.raises(core.BranchNotFoundError):
         core.edit_details(project_engine, 999, "X")
+
 
 def test_refuses_pruned(self, project_engine, tree):
     _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))

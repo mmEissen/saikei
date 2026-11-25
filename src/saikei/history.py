@@ -264,7 +264,9 @@ def run(
     current = [
         _read(session, tables[str(row["table"])], _key(tables, row)) for row in rows
     ]
-    if any(now != row[expected] for now, row in zip(current, rows, strict=True)):
+    if any(
+        not _matches(now, row[expected]) for now, row in zip(current, rows, strict=True)
+    ):
         raise HistoryMismatchError(step)
 
     connection = session.connection()
@@ -292,6 +294,17 @@ def run(
     change.undone = undo
     session.commit()
     return step
+
+
+def _matches(now: Image | None, recorded: object) -> bool:
+    """Whether the row is as the entry recorded it.
+
+    Only the columns the recorded image has count: entries recorded before a migration
+    added a column have no value for it.
+    """
+    if now is None or recorded is None:
+        return now is recorded
+    return {name: now[name] for name in _image(recorded)} == recorded
 
 
 def _image(value: object) -> Image:
