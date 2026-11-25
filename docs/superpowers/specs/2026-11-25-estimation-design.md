@@ -44,7 +44,7 @@ Know the expected effort of a branch at a glance, while prioritising and before 
 - **UI:**
   - Label: `■ ◑ Title #id` — the pie between status square and title, everywhere the label macro is used. Unestimated: `–` in a slot of the same fixed width as the pies, so titles align. Tooltip: `M · ~1 day`.
   - Layout counts the slot in the label width, so edges keep clear of labels.
-  - Panel: an Estimate row with five size buttons and clear, like the status buttons.
+  - Panel header: `[■][◑] Title #id ×`. The pie (or `–`) is a second trigger next to the status square, built like the status dropdown (#48): `<button popovertarget aria-haspopup="menu" aria-label="Estimate: M">` opening a `popover` `role="menu"` with `menuitemradio` items `○ XS ≪1h`, `◔ S ~1h`, `◑ M ~1 day`, `◕ L ~1 week`, `● XL ≫1 week`, `– none`; current one checked. Choosing POSTs `/branches/ID/estimate` (no confirm) and the panel reloads. The status menu's placement and arrow-key JS is shared, not copied.
 - **Skills:**
   - `using-bonsai`: the estimation guideline (size as one engineer doing all of it: code, tests, migration, UI, docs; the table above) and `edit estimate` in the free list.
   - `split`, `capture`: estimate each new branch (`bonsai edit estimate` after creating it).
