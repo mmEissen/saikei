@@ -26,7 +26,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app = flask.Flask(__name__)
     app.add_template_filter(markdown.render, "markdown")
     app.add_template_filter(core.local_time, "local_time")
-    app.add_template_global(list(models.Size), "sizes")
+    app.jinja_env.globals["sizes"] = list(models.Size)
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
