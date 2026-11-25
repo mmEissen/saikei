@@ -930,3 +930,28 @@ def test_panel_shows_worked(
     page.locator('a.branch[data-branch-id="3"]').click()
     expect(page.locator('.branch-panel[data-branch-id="3"]')).to_be_visible()
     expect(page.locator(".branch-panel .worked")).to_have_count(0)
+
+
+@pytest.mark.parametrize("details", ["", "line\n\n" * 200])
+def test_panel_footer_at_bottom_edge(
+    page: playwright.sync_api.Page,
+    live_url: str,
+    database: pathlib.Path,
+    details: str,
+) -> None:
+    # prune is always in reach: short branch or long, the footer sits on the panel's edge
+    engine = core.open_project(database.parent.parent)
+    core.edit_details(engine, 2, details)
+    engine.dispose()
+    page.goto(live_url)
+
+    _open_panel(page, 2)
+
+    panel = page.locator("#panel").bounding_box()
+    footer = page.locator(".branch-panel .panel-footer").bounding_box()
+    assert panel is not None and footer is not None
+    assert footer["y"] + footer["height"] == pytest.approx(
+        panel["y"] + panel["height"] - 1,
+        abs=1,  # inside the 1px border
+    )
+    expect(page.locator(".branch-panel .prune")).to_be_in_viewport()
