@@ -1157,6 +1157,18 @@ def reply(engine: sqlalchemy.Engine, thread_id: int, text: str) -> int:
         return comment.id
 
 
+def local_time(utc: datetime.datetime) -> datetime.datetime:
+    """A stored (naive UTC) time in the local time zone."""
+    return utc.replace(tzinfo=datetime.UTC).astimezone()
+
+
+def thread_branch(engine: sqlalchemy.Engine, thread_id: int) -> int | None:
+    """The id of the branch a thread is on, or None if there is no such thread."""
+    with sqlalchemy.orm.Session(engine) as session:
+        thread = session.get(models.Thread, thread_id)
+        return None if thread is None else thread.branch_id
+
+
 def _require_comment(text: str) -> None:
     if not text.strip():
         raise EmptyCommentError

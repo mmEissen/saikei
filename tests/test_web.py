@@ -410,6 +410,115 @@ class TestDetails:
         engine.dispose()
 
 
+def _thread(database: pathlib.Path, branch_id: int, text: str) -> int:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.start_thread(engine, branch_id, text)
+    finally:
+        engine.dispose()
+
+
+def _threads(database: pathlib.Path, branch_id: int) -> tuple[core.ThreadView, ...]:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_branch(engine, branch_id).threads
+    finally:
+        engine.dispose()
+
+
+class TestComments:
+    def test_shown_in_panel(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "**Q?**")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert f'data-thread-id="{thread_id}"' in page
+        assert "<strong>Q?</strong>" in page
+        assert f'aria-label="Reply to thread #{thread_id}"' in page
+        assert 'aria-label="New thread"' in page
+
+    def test_comment_escapes_raw_html(self, database: pathlib.Path) -> None:
+        _thread(database, 2, "<script>alert(1)</script>")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert "<script>alert(1)</script>" not in page
+        assert "&lt;script&gt;" in page
+
+    def test_start_thread_route(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/threads", data={"text": "note"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        assert 'data-branch-id="2"' in response.text
+        assert "note" in response.text
+        [thread] = _threads(database, 2)
+        assert [(c.author, c.text) for c in thread.comments] == [
+            (models.Actor.USER, "note")
+        ]
+
+    def test_reply_route(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            f"/threads/{thread_id}/comments", data={"text": "A!"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        assert 'data-branch-id="2"' in response.text
+        [thread] = _threads(database, 2)
+        assert [(c.author, c.text) for c in thread.comments] == [
+            (models.Actor.AGENT, "Q?"),
+            (models.Actor.USER, "A!"),
+        ]
+
+    def test_comment_route_empty_422(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            f"/threads/{thread_id}/comments", data={"text": " "}, headers=HTMX
+        )
+
+        assert response.status_code == 422
+        assert "comment is empty" in response.text
+        assert response.headers["HX-Retarget"] == "#save-status"
+
+    def test_comment_route_missing_thread_404(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post("/threads/99/comments", data={"text": "x"}, headers=HTMX)
+
+        assert response.status_code == 404
+
+    def test_comment_route_pruned_branch_404(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        _set(database, 2, pruned_at=sqlalchemy.func.now())
+        client = web.create_app(database).test_client()
+
+        threads = client.post("/branches/2/threads", data={"text": "x"}, headers=HTMX)
+        comments = client.post(
+            f"/threads/{thread_id}/comments", data={"text": "x"}, headers=HTMX
+        )
+
+        assert (threads.status_code, comments.status_code) == (404, 404)
+
+    def test_routes_need_htmx(self, database: pathlib.Path) -> None:
+        thread_id = _thread(database, 2, "Q?")
+        client = web.create_app(database).test_client()
+
+        threads = client.post("/branches/2/threads", data={"text": "x"})
+        comments = client.post(f"/threads/{thread_id}/comments", data={"text": "x"})
+
+        assert (threads.status_code, comments.status_code) == (403, 403)
+
+
 class TestRenderedDetails:
     def test_happy_path(self, database: pathlib.Path) -> None:
         _set(database, 2, details="*x*")

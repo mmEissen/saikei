@@ -1,7 +1,6 @@
 """Command line entrypoint, used by the agent."""
 
 import collections.abc
-import datetime
 import logging
 import pathlib
 
@@ -444,16 +443,11 @@ def _format_threads(threads: tuple[core.ThreadView, ...]) -> str:
     return "\n\n".join(
         f"### Thread #{thread.id}\n\n"
         + "\n\n".join(
-            f"**{comment.author.value}** ({_local_time(comment.created_at)}): {comment.text}"
+            f"**{comment.author.value}** ({core.local_time(comment.created_at):%Y-%m-%d %H:%M}): {comment.text}"
             for comment in thread.comments
         )
         for thread in threads
     )
-
-
-def _local_time(utc: datetime.datetime) -> str:
-    """Naive UTC as stored, in the local time zone, to the minute."""
-    return utc.replace(tzinfo=datetime.UTC).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 @main.group()

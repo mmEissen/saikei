@@ -53,8 +53,24 @@
   </section>
   <section class="details">
     <h3>Details <button type="button" class="edit-details" aria-label="Edit details">✎</button></h3>
-    <div class="details-view">{{ branch.details | markdown }}</div>
+    <div class="details-view markdown">{{ branch.details | markdown }}</div>
     <textarea class="details-field" name="details" rows="3" aria-label="Details" hidden hx-post="/branches/{{ branch.id }}/details" hx-trigger="input changed delay:5s" hx-target="#save-status">{{ branch.details }}</textarea>
+  </section>
+  <section class="comments">
+    <h3>Comments</h3>
+    {%- for thread in branch.threads %}
+    <article class="thread" data-thread-id="{{ thread.id }}" aria-label="Thread #{{ thread.id }}">
+      {%- for comment in thread.comments %}
+      {%- set when = comment.created_at | local_time %}
+      <div class="comment">
+        <div class="comment-meta">{{ 'you' if comment.author.value == 'user' else 'agent' }} · <time datetime="{{ when.isoformat() }}" title="{{ when.strftime('%Y-%m-%d %H:%M') }}">{{ when.strftime('%H:%M') }}</time></div>
+        <div class="comment-text markdown">{{ comment.text | markdown }}</div>
+      </div>
+      {%- endfor %}
+      <textarea class="comment-field" name="text" rows="1" aria-label="Reply to thread #{{ thread.id }}" placeholder="Reply…" hx-post="/threads/{{ thread.id }}/comments" hx-trigger="send" hx-target="#panel"></textarea>
+    </article>
+    {%- endfor %}
+    <textarea class="comment-field" name="text" rows="1" aria-label="New thread" placeholder="New thread…" hx-post="/branches/{{ branch.id }}/threads" hx-trigger="send" hx-target="#panel"></textarea>
   </section>
   <div class="panel-footer">
     <p id="save-status" class="save-status" aria-live="polite">{% if message %}<span class="saved">{{ message }}</span>{% endif %}</p>

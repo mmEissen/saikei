@@ -25,6 +25,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     """Build the web UI for the project whose database is at ``database``."""
     app = flask.Flask(__name__)
     app.add_template_filter(markdown.render, "markdown")
+    app.add_template_filter(core.local_time, "local_time")
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
@@ -105,6 +106,31 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             engine, branch_id, require_shown_branch_and_field(branch_id, "details")
         )
         return flask.render_template("save_status.html", error=None), 200
+
+    @app.post("/branches/<int:branch_id>/threads")
+    def start_thread(branch_id: int) -> str | flask.Response:
+        text = require_shown_branch_and_field(branch_id, "text")
+        try:
+            core.start_thread(engine, branch_id, text)
+        except core.EmptyCommentError as error:
+            return status_line_error(str(error))
+        return flask.render_template(
+            "branch.html", branch=core.get_branch(engine, branch_id)
+        )
+
+    @app.post("/threads/<int:thread_id>/comments")
+    def reply(thread_id: int) -> str | flask.Response:
+        branch_id = core.thread_branch(engine, thread_id)
+        if branch_id is None:
+            flask.abort(404)
+        text = require_shown_branch_and_field(branch_id, "text")
+        try:
+            core.reply(engine, thread_id, text)
+        except core.EmptyCommentError as error:
+            return status_line_error(str(error))
+        return flask.render_template(
+            "branch.html", branch=core.get_branch(engine, branch_id)
+        )
 
     project_root = database.resolve().parent.parent
 
