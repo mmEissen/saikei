@@ -53,11 +53,24 @@ def _unconfirmed(session_id: str) -> sqlalchemy.ColumnElement[bool]:
 def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
     """Open a span on the focus for a new turn of ``session_id``.
 
-    Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): its end is
-    unknown, so they are dropped rather than counted.
+    Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): discarded
+    work is still work, so they are confirmed, the open one ending at its last measurement
+    (``progress``). An open span never measured has no known end and is dropped.
     """
     connection = session.connection()
-    connection.execute(sqlalchemy.delete(_span).where(_unconfirmed(session_id)))
+    connection.execute(
+        sqlalchemy.update(_span)
+        .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
+        .values(ended_at=_span.c.measured_until)
+    )
+    connection.execute(
+        sqlalchemy.delete(_span).where(
+            _unconfirmed(session_id), _span.c.ended_at.is_(None)
+        )
+    )
+    connection.execute(
+        sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
+    )
     focus = focus_id(session)
     if focus is not None:
         connection.execute(
@@ -208,8 +221,8 @@ def record_agent(
     That is the branch of the session's turn span holding the time the agent got its
     prompt (the transcript's first timestamp; the later span on a split boundary), even if
     the turn has ended or the focus moved since: a background agent spawned at the end of a
-    turn answers after its Stop. An agent of an interrupted turn, whose spans were dropped,
-    is not recorded, like the turn itself.
+    turn answers after its Stop. An agent spawned in a span that was dropped (interrupted
+    before its first measurement) is not recorded, like that span itself.
     The agent span has zero duration, so it adds no time, and counts at once. Recording the
     same agent again replaces its span. Nothing is recorded without messages, without such
     a turn span (no focus at spawn), or if the transcript cannot be read.

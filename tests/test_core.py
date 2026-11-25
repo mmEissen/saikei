@@ -2415,18 +2415,32 @@ class TestTurns:
 
         assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=5)
 
-    def test_interrupted_turn_dropped_at_next_prompt(
+    def test_interrupted_turn_kept_at_last_progress(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
         _set_status(tree_engine, 4, DOING)
-        core.start_turn(tree_engine, "s1")
-        _backdate_spans(tree_engine, 5)
-        _set_status(tree_engine, 4, DONE)
+        _turn_span(tree_engine, 4, 0, None, "s1", measured_until=5)
 
         core.start_turn(tree_engine, "s1")
-        core.end_turn(tree_engine, "s1")
 
-        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+        kept = _spans(tree_engine)[0]
+        assert kept.confirmed
+        assert kept.ended_at == _NOON + datetime.timedelta(minutes=5)
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=5)
+
+    def test_interrupted_unmeasured_span_dropped(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 2, DOING)
+        _turn_span(tree_engine, 4, 0, 10, "s1")
+        _turn_span(tree_engine, 2, 10, None, "s1")
+
+        core.start_turn(tree_engine, "s1")
+
+        kept, new = _spans(tree_engine)
+        assert (kept.branch_id, kept.confirmed) == (4, True)
+        assert (new.branch_id, new.confirmed, new.ended_at) == (2, False, None)
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
 
     def test_spans_not_in_undo_history(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 4, DOING)
@@ -2706,6 +2720,7 @@ def _turn_span(
     session_id: str = "s",
     *,
     confirmed: bool = False,
+    measured_until: int | None = None,
 ) -> None:
     with engine.begin() as connection:
         connection.execute(
@@ -2713,6 +2728,9 @@ def _turn_span(
                 branch_id=branch_id,
                 session_id=session_id,
                 confirmed=confirmed,
+                measured_until=None
+                if measured_until is None
+                else _NOON + datetime.timedelta(minutes=measured_until),
                 started_at=_NOON + datetime.timedelta(minutes=start_minute),
                 ended_at=None
                 if end_minute is None
