@@ -48,6 +48,10 @@ class Branch(Base):
     )
     title: sqlalchemy.orm.Mapped[str]
     goal: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
+    details: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(
+        default="", server_default=""
+    )
+    """Markdown context that expands on the goal (design notes, links to documents)."""
     status: sqlalchemy.orm.Mapped[Status] = sqlalchemy.orm.mapped_column(
         sqlalchemy.Enum(Status, native_enum=False, values_callable=_enum_values),
         default=Status.TODO,

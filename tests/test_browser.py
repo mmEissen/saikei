@@ -548,3 +548,141 @@ def test_compost_entries_sit_close(
 
     # B (one branch) on top, then A's tree with C above A: B's label to C's is one gap.
     assert 0 < older["y"] - newer["y"] <= 34
+
+
+def _details(database: pathlib.Path, branch_id: int) -> str:
+    engine = core.open_project(database.parent.parent)
+    try:
+        return core.get_branch(engine, branch_id).details
+    finally:
+        engine.dispose()
+
+
+def _set_details(database: pathlib.Path, branch_id: int, details: str) -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        core.edit_details(engine, branch_id, details)
+    finally:
+        engine.dispose()
+
+
+def test_edit_details(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    field = page.locator(".branch-panel .details-field")
+    expect(field).to_be_hidden()
+
+    page.locator(".branch-panel .edit-details").click()
+    expect(field).to_be_focused()
+    field.press_sequentially("**hi**")
+    field.press("Tab")
+
+    assert wait_for(lambda: _details(database, 4) == "**hi**")
+    expect(page.locator(".branch-panel .details-view strong")).to_have_text("hi")
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+
+
+def test_details_blur_without_change_renders(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "*x*")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    page.locator(".branch-panel .edit-details").click()
+    expect(page.locator(".branch-panel .details-field")).to_be_focused()
+    page.keyboard.press("Escape")
+
+    expect(page.locator(".branch-panel .details-view em")).to_be_visible()
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+
+
+def test_select_details_text_stays_rendered(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "some words")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    page.locator(".branch-panel .details-view p").click(click_count=3)
+
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+    assert page.evaluate("getSelection().toString()").strip() == "some words"
+
+
+def test_details_repo_link_posts_open(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "[s](docs/x.md)")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/open")):
+        page.locator(".branch-panel .details-view a").click()
+
+    expect(page.locator(".branch-panel")).to_have_attribute("data-branch-id", "4")
+    expect(page.locator("#save-status")).to_contain_text("File not found")
+
+
+def test_click_out_of_details_lands(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    # Leaving the field saves and re-renders the details; the element pressed to leave it
+    # must still be there when the mouse comes up.
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .edit-details").click()
+    page.locator(".branch-panel .details-field").press_sequentially("x")
+    parent = page.locator(".branch-panel a.ref").first.bounding_box()
+    assert parent is not None
+
+    page.mouse.move(parent["x"] + 5, parent["y"] + parent["height"] / 2)
+    with page.expect_response(
+        lambda r: r.request.method == "GET" and "/branches/4" in r.url
+    ):
+        page.mouse.down()
+    _wait_for_panel_settled(page)
+    page.mouse.up()
+
+    expect(page.locator(".branch-panel")).to_have_attribute("data-branch-id", "2")
+
+
+def test_details_stay_in_edit_when_window_loses_focus(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .edit-details").click()
+    field = page.locator(".branch-panel .details-field")
+    expect(field).to_be_focused()
+
+    posts = _record_posts(page)
+
+    # The window goes to the background: focus leaves the field, the page has no focus.
+    page.evaluate(
+        "() => { const own = document.hasFocus; document.hasFocus = () => false;"
+        " document.activeElement.blur(); document.hasFocus = own; }"
+    )
+    expect(field).to_be_visible()
+    field.focus()
+    page.keyboard.press("Escape")
+
+    expect(page.locator(".branch-panel .details-field")).to_be_hidden()
+    assert [url for url in posts if url.endswith("/details")] == [
+        f"{live_url}/branches/4/details"
+    ]
+
+
+def test_details_saved_on_reload(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _open_panel(page, 4)
+    page.locator(".branch-panel .edit-details").click()
+    page.locator(".branch-panel .details-field").press_sequentially("x")
+
+    page.reload()
+
+    assert wait_for(lambda: _details(database, 4) == "x")

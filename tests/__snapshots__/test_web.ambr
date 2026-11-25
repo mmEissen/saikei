@@ -30,6 +30,11 @@
       <h3>Goal</h3>
       <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/2/goal" hx-trigger="input changed delay:5s, blur changed" hx-target="#save-status">Make *A* happen</textarea>
     </section>
+    <section class="details">
+      <h3>Details <button type="button" class="edit-details" aria-label="Edit details">✎</button></h3>
+      <div class="details-view"></div>
+      <textarea class="details-field" name="details" rows="3" aria-label="Details" hidden hx-post="/branches/2/details" hx-trigger="input changed delay:5s" hx-target="#save-status"></textarea>
+    </section>
     <div class="panel-footer">
       <p id="save-status" class="save-status" aria-live="polite"></p>
       <button type="button" class="prune" hx-post="/branches/2/prune" hx-target="#panel">✂ prune</button>

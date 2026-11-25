@@ -3,14 +3,17 @@
 import collections.abc
 import ipaddress
 import pathlib
+import shutil
 import sqlite3
+import subprocess
 import time
 import urllib.parse
 
 import flask
+import markupsafe
 import sqlalchemy
 
-from saikei import core, db, history, layout, models
+from saikei import core, db, history, layout, markdown, models
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -21,6 +24,7 @@ HEARTBEAT_SECONDS = 15.0
 def create_app(database: pathlib.Path) -> flask.Flask:
     """Build the web UI for the project whose database is at ``database``."""
     app = flask.Flask(__name__)
+    app.add_template_filter(markdown.render, "markdown")
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
@@ -89,6 +93,39 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             engine, branch_id, require_shown_branch_and_field(branch_id, "goal")
         )
         return flask.render_template("save_status.html", error=None), 200
+
+    @app.get("/branches/<int:branch_id>/details")
+    def rendered_details(branch_id: int) -> markupsafe.Markup:
+        require_shown_branch(branch_id)
+        return markdown.render(core.get_branch(engine, branch_id).details)
+
+    @app.post("/branches/<int:branch_id>/details")
+    def save_details(branch_id: int) -> tuple[str, int]:
+        core.edit_details(
+            engine, branch_id, require_shown_branch_and_field(branch_id, "details")
+        )
+        return flask.render_template("save_status.html", error=None), 200
+
+    project_root = database.resolve().parent.parent
+
+    @app.post("/open")
+    def open_in_editor() -> tuple[str, int]:
+        """Open a project file (a repo link in details) in VS Code."""
+        file = (project_root / flask.request.form.get("path", "")).resolve()
+        if not file.is_relative_to(project_root) or not file.is_file():
+            error = f"File not found: {flask.request.form.get('path', '')}"
+            return flask.render_template("save_status.html", error=error), 422
+        code = shutil.which("code")
+        if code is None:
+            error = "VS Code `code` command not found"
+            return flask.render_template("save_status.html", error=error), 422
+        result = subprocess.run(
+            [code, str(file)], capture_output=True, text=True, timeout=10, check=False
+        )
+        if result.returncode != 0:
+            error = result.stderr.strip() or f"`code` failed ({result.returncode})"
+            return flask.render_template("save_status.html", error=error), 422
+        return "", 204
 
     @app.post("/branches/<int:branch_id>/children")
     def create_child(branch_id: int) -> flask.Response:

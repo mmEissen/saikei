@@ -51,6 +51,11 @@
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal" placeholder="What this branch sets out to achieve" hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
   </section>
+  <section class="details">
+    <h3>Details <button type="button" class="edit-details" aria-label="Edit details">✎</button></h3>
+    <div class="details-view">{{ branch.details | markdown }}</div>
+    <textarea class="details-field" name="details" rows="3" aria-label="Details" hidden hx-post="/branches/{{ branch.id }}/details" hx-trigger="input changed delay:5s" hx-target="#save-status">{{ branch.details }}</textarea>
+  </section>
   <div class="panel-footer">
     <p id="save-status" class="save-status" aria-live="polite">{% if message %}<span class="saved">{{ message }}</span>{% endif %}</p>
     {%- if branch.parent %}

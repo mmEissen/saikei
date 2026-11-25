@@ -384,6 +384,7 @@ class TestGetGoal:
             id=c_id,
             title="C",
             goal="Do C",
+            details="",
             status=models.Status.TODO,
             parent=core.BranchRef(tree["A"], "A", models.Status.TODO),
             children=(),
@@ -538,6 +539,49 @@ class TestEditTitle:
         core.edit_title(project_engine, tree["A"], "Finished A")
 
         assert core.get_branch(project_engine, tree["A"]).title == "Finished A"
+
+
+class TestEditDetails:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_details(project_engine, tree["A"], "line 1\nline 2")
+
+        assert core.get_branch(project_engine, tree["A"]).details == "line 1\nline 2"
+
+    def test_default_empty(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        assert core.get_branch(project_engine, tree["A"]).details == ""
+
+    def test_append_to_empty(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_details(project_engine, tree["A"], "first", append=True)
+
+        assert core.get_branch(project_engine, tree["A"]).details == "first"
+
+    def test_append_adds_blank_line(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.edit_details(project_engine, tree["A"], "first")
+
+        core.edit_details(project_engine, tree["A"], "second", append=True)
+
+        assert core.get_branch(project_engine, tree["A"]).details == "first\n\nsecond"
+
+    def test_refuses_missing(self, project_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.BranchNotFoundError):
+            core.edit_details(project_engine, 999, "X")
+
+    def test_refuses_pruned(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        with pytest.raises(core.BranchPrunedError):
+            core.edit_details(project_engine, tree["A"], "X")
+        assert core.get_branch(project_engine, tree["A"]).details == ""
 
 
 class TestEditGoal:
