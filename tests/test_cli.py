@@ -305,6 +305,11 @@ class TestShow:
         assert "Children: #2, #3\n" in result.output
         assert result.output.endswith("## Goal\n\n(none)\n")
 
+    def test_omits_empty_details(self, project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
+
+        assert "## Details" not in result.output
+
     def test_missing_goal(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
 
@@ -413,6 +418,38 @@ class TestEditGoal:
         runner = click.testing.CliRunner()
 
         result = runner.invoke(cli.main, ["edit", "goal", "99", "X"])
+
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+
+
+class TestEditDetails:
+    def test_sets_details(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "details", "1", "ctx"])
+
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
+            "## Goal\n\n(none)\n\n## Details\n\nctx\n"
+        )
+
+    def test_append(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "details", "1", "a"])
+
+        result = runner.invoke(cli.main, ["edit", "details", "1", "b", "--append"])
+
+        assert result.exit_code == 0
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
+            "## Details\n\na\n\nb\n"
+        )
+
+    def test_missing_branch(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "details", "99", "x"])
 
         assert result.exit_code == 1
         assert "does not exist" in result.output

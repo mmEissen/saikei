@@ -15,6 +15,9 @@ only with their OK.
 - **Trunk:** the root, the project as a whole and its goal.
 - **Branch:** a node with one deliverable goal that contributes to its
   parent's goal. Leaves are the actual work items.
+- **Goal and details:** the goal says why, in a line or two. Details hold
+  context, decisions and links to documents (repo-relative paths such as
+  `docs/superpowers/specs/…`), as markdown.
 - **Status:** `todo`, `doing`, `done`. Only one subtree is doing (the focus),
   plus the path from it up to the trunk. A branch can only be done when all
   its sub-branches are done.
@@ -34,13 +37,14 @@ only with their OK.
 
 ```
 bonsai list [--all]                       # to-do and doing by priority (--all adds done)
-bonsai show ID                            # one branch as markdown: status, parent, children, goal
+bonsai show ID                            # one branch as markdown: status, parent, children, goal, details
 bonsai status ID todo|doing|done [--confirm TOKEN]
 bonsai branch PARENT_ID TITLE [--goal TEXT]   # prints the new id
 bonsai move ID --above|--below|--tie OTHER
 bonsai reparent ID PARENT [--confirm TOKEN]   # moves directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
+bonsai edit details ID TEXT [--append]   # --append adds after a blank line
 bonsai prune ID [--confirm TOKEN]
 bonsai compost                            # pruned branches, newest first, sub-branches indented
 bonsai restore ID PARENT                  # back from the compost, directly above PARENT
@@ -52,10 +56,11 @@ bonsai ui                                 # web UI for the user, http://127.0.0.
 ## What you may do without asking
 
 - Free: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`,
-  `bonsai status ID done`, and `bonsai undo` / `bonsai redo` of your own
+  `bonsai status ID done`, `bonsai edit details ID TEXT --append`, and `bonsai undo` / `bonsai redo` of your own
   changes.
 - Ask the user first: `bonsai status ID todo`, `bonsai branch`,
   `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`,
+  `bonsai edit details` without `--append`,
   and `bonsai undo` / `bonsai redo` of a change the user made (the command
   asks for a token then).
   Propose the exact change (titles, goals, positions), apply it after they

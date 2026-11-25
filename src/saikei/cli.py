@@ -430,12 +430,13 @@ def _format_branch(details: core.BranchDetails) -> str:
         "## Goal\n"
         "\n"
         f"{details.goal or '(none)'}"
+        + (f"\n\n## Details\n\n{details.details}" if details.details else "")
     )
 
 
 @main.group()
 def edit() -> None:
-    """Change a branch's title or goal text."""
+    """Change a branch's title, goal or details text."""
 
 
 @edit.command(name="title")
@@ -462,6 +463,25 @@ def edit_goal(branch_id: int, text: str) -> None:
     engine = _open_project()
     try:
         core.edit_goal(engine, branch_id, text)
+    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@edit.command(name="details")
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("text")
+@click.option(
+    "--append",
+    is_flag=True,
+    help="Add TEXT after the existing details, separated by a blank line.",
+)
+def edit_details(branch_id: int, text: str, append: bool) -> None:
+    """Set the details of branch ID to TEXT (markdown; may be empty or span lines)."""
+    engine = _open_project()
+    try:
+        core.edit_details(engine, branch_id, text, append=append)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
