@@ -1,0 +1,158 @@
+import datetime
+import json
+import pathlib
+
+import pytest
+
+from saikei import transcript
+
+
+def _line(message_id: str, timestamp: str, **usage: object) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": timestamp,
+            "message": {"id": message_id, "usage": {"output_tokens": 1, **usage}},
+        }
+    )
+
+
+def _write(tmp_path: pathlib.Path, *lines: str) -> pathlib.Path:
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(f"{line}\n" for line in lines))
+    return path
+
+
+_SINCE = datetime.datetime(2026, 11, 25, 0, 0)
+
+
+class TestReadMessages:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        path = _write(
+            tmp_path,
+            _line(
+                "m1",
+                "2026-11-25T13:00:00.500Z",
+                input_tokens=2,
+                cache_creation_input_tokens=20,
+                cache_read_input_tokens=30,
+                output_tokens=7,
+            ),
+        )
+
+        messages = transcript.read_messages(path, _SINCE)
+
+        assert messages == [
+            transcript.Message(
+                "m1",
+                datetime.datetime(2026, 11, 25, 13, 0, 0, 500000),
+                transcript.Usage(input=2, cache_creation=20, cache_read=30, output=7),
+            )
+        ]
+
+    def test_dedupes_by_message_id(self, tmp_path: pathlib.Path) -> None:
+        path = _write(
+            tmp_path,
+            _line("m1", "2026-11-25T13:00:00Z", output_tokens=5),
+            _line("m1", "2026-11-25T13:00:01Z", output_tokens=5),
+            _line("m2", "2026-11-25T13:00:02Z"),
+        )
+
+        messages = transcript.read_messages(path, _SINCE)
+
+        assert [m.id for m in messages] == ["m1", "m2"]
+        assert messages[0].usage.output == 5
+
+    def test_skips_other_types(self, tmp_path: pathlib.Path) -> None:
+        user = json.dumps(
+            {
+                "type": "user",
+                "timestamp": "2026-11-25T13:00:00Z",
+                "message": {"id": "u", "usage": {"output_tokens": 9}},
+            }
+        )
+        path = _write(tmp_path, user)
+
+        assert transcript.read_messages(path, _SINCE) == []
+
+    def test_since_filter(self, tmp_path: pathlib.Path) -> None:
+        path = _write(
+            tmp_path,
+            _line("early", "2026-11-25T12:59:00Z"),
+            _line("late", "2026-11-25T13:01:00Z"),
+        )
+
+        messages = transcript.read_messages(
+            path, datetime.datetime(2026, 11, 25, 13, 0)
+        )
+
+        assert [m.id for m in messages] == ["late"]
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            pytest.param("not json", id="not_json"),
+            pytest.param('"assistant"', id="not_object"),
+            pytest.param(
+                json.dumps({"type": "assistant", "timestamp": "2026-11-25T13:00:00Z"}),
+                id="no_message",
+            ),
+            pytest.param(
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "timestamp": "2026-11-25T13:00:00Z",
+                        "message": {"id": "x"},
+                    }
+                ),
+                id="no_usage",
+            ),
+            pytest.param(
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "timestamp": "2026-11-25T13:00:00Z",
+                        "message": {"usage": {"output_tokens": 1}},
+                    }
+                ),
+                id="no_id",
+            ),
+            pytest.param(
+                json.dumps({"type": "assistant", "message": {"id": "x", "usage": {}}}),
+                id="no_timestamp",
+            ),
+            pytest.param(_line("x", "yesterday"), id="bad_timestamp"),
+            pytest.param(
+                _line("x", "2026-11-25T13:00:00Z", output_tokens="7"), id="str_count"
+            ),
+            pytest.param(
+                _line("x", "2026-11-25T13:00:00Z", output_tokens=True), id="bool_count"
+            ),
+        ],
+    )
+    def test_skips_malformed_assistant_lines(
+        self, tmp_path: pathlib.Path, bad: str
+    ) -> None:
+        path = _write(tmp_path, bad, _line("ok", "2026-11-25T13:00:00Z"))
+
+        messages = transcript.read_messages(path, _SINCE)
+
+        assert [m.id for m in messages] == ["ok"]
+
+    def test_timestamp_to_naive_utc(self, tmp_path: pathlib.Path) -> None:
+        path = _write(tmp_path, _line("m1", "2026-11-25T14:00:00+01:00"))
+
+        [message] = transcript.read_messages(path, _SINCE)
+
+        assert message.timestamp == datetime.datetime(2026, 11, 25, 13, 0)
+
+    def test_missing_file_raises(self, tmp_path: pathlib.Path) -> None:
+        with pytest.raises(OSError):
+            transcript.read_messages(tmp_path / "missing.jsonl", _SINCE)
+
+
+class TestUsage:
+    def test_add(self) -> None:
+        total = transcript.Usage(1, 2, 3, 4) + transcript.Usage(1, 1, 1, 1)
+
+        assert total == transcript.Usage(2, 3, 4, 5)
