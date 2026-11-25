@@ -1380,6 +1380,16 @@ def end_turn(
         session.commit()
 
 
+def progress(
+    engine: sqlalchemy.Engine, session_id: str, transcript_path: pathlib.Path
+) -> None:
+    """Record the tokens of the running turn of ``session_id`` so far from
+    ``transcript_path`` (see ``spans.progress``)."""
+    with db.locked_session(engine) as session:
+        spans.progress(session, session_id, transcript_path)
+        session.commit()
+
+
 def record_agent(
     engine: sqlalchemy.Engine,
     session_id: str,

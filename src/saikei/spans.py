@@ -79,34 +79,68 @@ def end_turn(
     measured).
     """
     connection = session.connection()
+    now = models.utc_now()
     connection.execute(
         sqlalchemy.update(_span)
         .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
-        .values(ended_at=models.utc_now())
+        .values(ended_at=now)
     )
     if transcript_path is not None:
-        # Tokens are extra: if recording them fails, the turn's time still counts.
-        savepoint = connection.begin_nested()
-        try:
-            _record_tokens(connection, session_id, transcript_path)
-        except OSError:
-            savepoint.rollback()
-            _logger.warning("could not read transcript path=%s", transcript_path)
-        except Exception:
-            savepoint.rollback()
-            _logger.exception("could not record tokens path=%s", transcript_path)
-        else:
-            savepoint.commit()
+        _try_record_tokens(connection, session_id, transcript_path, now)
     connection.execute(
         sqlalchemy.update(_span).where(_unconfirmed(session_id)).values(confirmed=True)
     )
 
 
-def _record_tokens(
-    connection: sqlalchemy.Connection, session_id: str, transcript_path: pathlib.Path
+def progress(
+    session: sqlalchemy.orm.Session, session_id: str, transcript_path: pathlib.Path
 ) -> None:
-    """Give each message of the turn to the span whose window holds its timestamp (the
-    earlier one on a split boundary) and store each span's sums."""
+    """Measure the running turn of ``session_id`` so far: each of its spans gets the token
+    counts and cost of the transcript's messages in it, and its open span is measured until
+    now. A finished turn (confirmed by its Stop) is left as it is. If the transcript cannot
+    be read, nothing changes."""
+    connection = session.connection()
+    now = models.utc_now()
+    if _try_record_tokens(connection, session_id, transcript_path, now):
+        connection.execute(
+            sqlalchemy.update(_span)
+            .where(_unconfirmed(session_id), _span.c.ended_at.is_(None))
+            .values(measured_until=now)
+        )
+
+
+def _try_record_tokens(
+    connection: sqlalchemy.Connection,
+    session_id: str,
+    transcript_path: pathlib.Path,
+    until: datetime.datetime,
+) -> bool:
+    """``_record_tokens`` in a savepoint; whether it succeeded. Tokens are extra: if
+    recording them fails, it is logged and the turn's time still counts."""
+    savepoint = connection.begin_nested()
+    try:
+        _record_tokens(connection, session_id, transcript_path, until)
+    except OSError:
+        savepoint.rollback()
+        _logger.warning("could not read transcript path=%s", transcript_path)
+    except Exception:
+        savepoint.rollback()
+        _logger.exception("could not record tokens path=%s", transcript_path)
+    else:
+        savepoint.commit()
+        return True
+    return False
+
+
+def _record_tokens(
+    connection: sqlalchemy.Connection,
+    session_id: str,
+    transcript_path: pathlib.Path,
+    until: datetime.datetime,
+) -> None:
+    """Give each message of the unconfirmed turn to the span whose window holds its
+    timestamp (the earlier one on a split boundary; the open span's window ends at
+    ``until``) and store each span's sums."""
     turn = connection.execute(
         sqlalchemy.select(_span.c.id, _span.c.started_at, _span.c.ended_at)
         .where(_unconfirmed(session_id))
@@ -118,7 +152,7 @@ def _record_tokens(
     held: dict[int, list[transcript.Message]] = {span.id: [] for span in turn}
     for message in messages:
         for span in turn:
-            if span.started_at <= message.timestamp <= span.ended_at:
+            if span.started_at <= message.timestamp <= (span.ended_at or until):
                 held[span.id].append(message)
                 break
     unpriced = set[str]()
@@ -248,24 +282,25 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
 
 
 def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelta:
-    """Agent time on ``branch_id`` and every branch below it, pruned ones included: confirmed
-    spans only."""
+    """Agent time on ``branch_id`` and every branch below it, pruned ones included. The open
+    span of a running turn counts until its last measurement, nothing before one."""
     connection = session.connection()
+    end = sqlalchemy.func.coalesce(_span.c.ended_at, _span.c.measured_until)
     rows = connection.execute(
-        sqlalchemy.select(_span.c.started_at, _span.c.ended_at).where(
-            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+        sqlalchemy.select(_span.c.started_at, end.label("end")).where(
+            _span.c.branch_id.in_(_subtree(connection, branch_id)), end.is_not(None)
         )
     )
-    return sum((row.ended_at - row.started_at for row in rows), datetime.timedelta())
+    return sum((row.end - row.started_at for row in rows), datetime.timedelta())
 
 
 def output_tokens(session: sqlalchemy.orm.Session, branch_id: int) -> int:
     """Output tokens on ``branch_id`` and every branch below it, pruned ones included:
-    confirmed spans only, unmeasured spans count as 0."""
+    a running turn's as measured so far, unmeasured spans count as 0."""
     connection = session.connection()
     total = connection.scalar(
         sqlalchemy.select(sqlalchemy.func.sum(_span.c.output_tokens)).where(
-            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+            _span.c.branch_id.in_(_subtree(connection, branch_id))
         )
     )
     return total or 0
@@ -273,11 +308,11 @@ def output_tokens(session: sqlalchemy.orm.Session, branch_id: int) -> int:
 
 def cost(session: sqlalchemy.orm.Session, branch_id: int) -> float:
     """API-equivalent dollars on ``branch_id`` and every branch below it, pruned ones
-    included: confirmed spans only, spans without a cost count as 0."""
+    included: a running turn's as measured so far, spans without a cost count as 0."""
     connection = session.connection()
     total = connection.scalar(
         sqlalchemy.select(sqlalchemy.func.sum(_span.c.cost)).where(
-            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+            _span.c.branch_id.in_(_subtree(connection, branch_id))
         )
     )
     return total or 0.0

@@ -2404,14 +2404,16 @@ class TestTurns:
 
         assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=1)
 
-    def test_unfinished_turn_not_counted(self, tree_engine: sqlalchemy.Engine) -> None:
+    def test_running_turn_counts_closed_segments(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
         _set_status(tree_engine, 4, DOING)
         core.start_turn(tree_engine, "s1")
         _backdate_spans(tree_engine, 5)
 
         _set_status(tree_engine, 4, DONE)
 
-        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+        assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=5)
 
     def test_interrupted_turn_dropped_at_next_prompt(
         self, tree_engine: sqlalchemy.Engine
@@ -2621,7 +2623,7 @@ class TestWorked:
 
         tokens = {i: core.get_branch(tree_engine, i).tokens for i in (1, 2, 3, 4)}
 
-        assert tokens == {1: 150, 2: 150, 3: 0, 4: 100}
+        assert tokens == {1: 1150, 2: 1150, 3: 0, 4: 1100}  # running turn included
 
     def test_cost_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
         _add_span(tree_engine, 4, 10, cost=1.5)
@@ -2632,7 +2634,7 @@ class TestWorked:
         with sqlalchemy.orm.Session(tree_engine) as session:
             cost = {i: spans.cost(session, i) for i in (1, 2, 3, 4)}
 
-        assert cost == {1: 1.75, 2: 1.75, 3: 0.0, 4: 1.5}
+        assert cost == {1: 101.75, 2: 101.75, 3: 0.0, 4: 101.5}  # running turn included
 
     def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
         _add_span(tree_engine, 4, 10)
@@ -2656,7 +2658,9 @@ class TestWorked:
 
         assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=10)
 
-    def test_ignores_open_spans(self, tree_engine: sqlalchemy.Engine) -> None:
+    def test_unmeasured_open_span_counts_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
         _add_span(tree_engine, 4, 10, ended=False)
 
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
@@ -3165,3 +3169,88 @@ class TestRecordAgent:
         with sqlalchemy.orm.Session(tree_engine) as session:
             assert spans.output_tokens(session, 2) == 8
             assert spans.worked(session, 2) == worked_before
+
+
+def _open_span(engine: sqlalchemy.Engine) -> models.WorkSpan:
+    [span] = [span for span in _spans(engine) if span.ended_at is None]
+    return span
+
+
+class TestProgress:
+    def _running_turn(
+        self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> pathlib.Path:
+        _set_status(engine, 2, DOING)  # the open span stays on the focus
+        _turn_span(engine, 4, 0, 10)
+        _turn_span(engine, 2, 10, None)
+        return _transcript(
+            tmp_path,
+            _usage_line("m1", _NOON + datetime.timedelta(minutes=5), output_tokens=3),
+            _usage_line("m2", _NOON + datetime.timedelta(minutes=15), output_tokens=5),
+        )
+
+    def test_records_running_turn(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._running_turn(tree_engine, tmp_path)
+
+        core.progress(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == {4: (0, 0, 0, 3), 2: (0, 0, 0, 5)}
+        assert not any(span.confirmed for span in _spans(tree_engine))
+        assert _open_span(tree_engine).measured_until is not None
+
+    def test_totals_include_running_turn(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._running_turn(tree_engine, tmp_path)
+
+        core.progress(tree_engine, "s", path)
+
+        span = _open_span(tree_engine)
+        assert span.measured_until is not None
+        running = span.measured_until - span.started_at
+        assert core.get_branch(tree_engine, 4).tokens == 3
+        assert core.get_branch(tree_engine, 1).tokens == 8
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)
+        assert core.get_branch(tree_engine, 2).worked == (
+            datetime.timedelta(minutes=10) + running
+        )
+
+    def test_after_stop_changes_nothing(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._running_turn(tree_engine, tmp_path)
+        core.end_turn(tree_engine, "s", path)
+        stopped = _counts(tree_engine)
+        later = _usage_line("m3", models.utc_now(), output_tokens=100)
+        path.write_text(path.read_text() + later + "\n")
+
+        core.progress(tree_engine, "s", path)
+
+        assert _counts(tree_engine) == stopped
+        assert all(span.measured_until is None for span in _spans(tree_engine))
+
+    def test_unreadable_transcript_keeps_counts(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _set_status(tree_engine, 2, DOING)
+        _turn_span(tree_engine, 2, 0, None)
+
+        core.progress(tree_engine, "s", tmp_path / "missing.jsonl")
+
+        assert _counts(tree_engine) == {2: (None, None, None, None)}
+        assert _open_span(tree_engine).measured_until is None
+
+    def test_time_stops_at_last_progress(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._running_turn(tree_engine, tmp_path)
+        core.progress(tree_engine, "s", path)
+
+        first = core.get_branch(tree_engine, 2).worked
+        measured_until = _open_span(tree_engine).measured_until
+        assert measured_until is not None
+        assert wait_for(lambda: models.utc_now() > measured_until)
+
+        assert core.get_branch(tree_engine, 2).worked == first
