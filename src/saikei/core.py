@@ -896,6 +896,8 @@ class BranchDetails:
     estimate: models.Size | None = None
     worked: datetime.timedelta = datetime.timedelta()
     """Agent time on the branch and its sub-branches (see ``spans.worked``)."""
+    tokens: int = 0
+    """Output tokens on the branch and its sub-branches (see ``spans.output_tokens``)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1040,6 +1042,7 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             threads=_threads(session, branch_id),
             estimate=branch.estimate,
             worked=spans.worked(session, branch_id),
+            tokens=spans.output_tokens(session, branch_id),
         )
 
 
@@ -1374,10 +1377,26 @@ def end_turn(
         session.commit()
 
 
-def format_worked(worked: datetime.timedelta) -> str:
-    """Agent time as ``<1m``, ``45m`` or ``1h 5m``; ``-`` when none."""
-    if not worked:
-        return "-"
+def format_work(worked: datetime.timedelta, tokens: int) -> str:
+    """Agent time and output tokens, e.g. ``1h 5m · 1.4M tokens``; parts that are zero are
+    left out, ``-`` when both are."""
+    parts = [_format_worked(worked)] if worked else []
+    if tokens:
+        parts.append(f"{format_tokens(tokens)} tokens")
+    return " · ".join(parts) or "-"
+
+
+def format_tokens(tokens: int) -> str:
+    """A token count as ``<1k``, ``12k`` or ``1.4M`` (rounded half up)."""
+    if tokens < 1_000:
+        return "<1k"
+    if tokens < 999_500:
+        return f"{(tokens + 500) // 1_000}k"
+    return f"{tokens / 1_000_000:.1f}M"
+
+
+def _format_worked(worked: datetime.timedelta) -> str:
+    """Agent time as ``<1m``, ``45m`` or ``1h 5m``."""
     minutes = int(worked.total_seconds() // 60)
     if minutes == 0:
         return "<1m"

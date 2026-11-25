@@ -1,6 +1,6 @@
 [project]
 name = "saikei"
-version = "0.4.0"
+version = "0.5.0"
 description = "Project management tool for working with coding agents."
 readme = "README.md"
 license = "MIT"

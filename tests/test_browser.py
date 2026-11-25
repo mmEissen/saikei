@@ -890,6 +890,7 @@ def test_panel_shows_worked(
                 confirmed=True,
                 started_at=started,
                 ended_at=started + datetime.timedelta(minutes=45),
+                output_tokens=12_345,
             )
         )
     engine.dispose()
@@ -897,8 +898,10 @@ def test_panel_shows_worked(
 
     page.locator('a.branch[data-branch-id="2"]').click()
     worked = page.locator(".branch-panel .worked")
-    expect(worked).to_have_text("45m")
-    expect(worked).to_have_attribute("title", "Agent time, including sub-branches")
+    expect(worked).to_have_text("45m · 12k tokens")
+    expect(worked).to_have_attribute(
+        "title", "Agent time and output tokens, including sub-branches"
+    )
     expect(worked.locator("svg.clock")).to_have_count(1)
     title_box = page.locator(".branch-panel .title-field").bounding_box()
     worked_box = worked.bounding_box()

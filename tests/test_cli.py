@@ -320,13 +320,14 @@ class TestShow:
                     confirmed=True,
                     started_at=started,
                     ended_at=started + datetime.timedelta(minutes=65),
+                    output_tokens=1_400_000,
                 )
             )
         engine.dispose()
 
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
 
-        assert "Estimate: -\nWorked: 1h 5m\nParent: -\n" in result.output
+        assert "Estimate: -\nWorked: 1h 5m · 1.4M tokens\nParent: -\n" in result.output
 
     def test_omits_empty_details(self, project: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])

@@ -162,6 +162,27 @@ def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelt
     """Agent time on ``branch_id`` and every branch below it, pruned ones included: confirmed
     spans only."""
     connection = session.connection()
+    rows = connection.execute(
+        sqlalchemy.select(_span.c.started_at, _span.c.ended_at).where(
+            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+        )
+    )
+    return sum((row.ended_at - row.started_at for row in rows), datetime.timedelta())
+
+
+def output_tokens(session: sqlalchemy.orm.Session, branch_id: int) -> int:
+    """Output tokens on ``branch_id`` and every branch below it, pruned ones included:
+    confirmed spans only, unmeasured spans count as 0."""
+    connection = session.connection()
+    total = connection.scalar(
+        sqlalchemy.select(sqlalchemy.func.sum(_span.c.output_tokens)).where(
+            _span.c.branch_id.in_(_subtree(connection, branch_id)), _span.c.confirmed
+        )
+    )
+    return total or 0
+
+
+def _subtree(connection: sqlalchemy.Connection, branch_id: int) -> set[int]:
     children: dict[int, list[int]] = {}
     for row in connection.execute(sqlalchemy.select(_branch.c.id, _branch.c.parent_id)):
         if row.parent_id is not None:
@@ -171,9 +192,4 @@ def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelt
         current = pending.pop()
         subtree.add(current)
         pending.extend(children.get(current, []))
-    rows = connection.execute(
-        sqlalchemy.select(_span.c.started_at, _span.c.ended_at).where(
-            _span.c.branch_id.in_(subtree), _span.c.confirmed
-        )
-    )
-    return sum((row.ended_at - row.started_at for row in rows), datetime.timedelta())
+    return subtree

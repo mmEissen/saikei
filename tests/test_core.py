@@ -2521,6 +2521,7 @@ def _add_span(
     minutes: float,
     *,
     ended: bool = True,
+    output_tokens: int | None = None,
 ) -> None:
     started = datetime.datetime(2026, 1, 1, 12, 0)
     with engine.begin() as connection:
@@ -2533,23 +2534,58 @@ def _add_span(
                 if ended
                 else None,
                 confirmed=ended,
+                output_tokens=output_tokens,
             )
         )
 
 
 class TestWorked:
     @pytest.mark.parametrize(
-        ("worked", "expected"),
+        ("worked", "tokens", "expected"),
         [
-            pytest.param(datetime.timedelta(), "-", id="zero"),
-            pytest.param(datetime.timedelta(seconds=30), "<1m", id="seconds"),
-            pytest.param(datetime.timedelta(minutes=45), "45m", id="minutes"),
-            pytest.param(datetime.timedelta(minutes=65), "1h 5m", id="hours"),
-            pytest.param(datetime.timedelta(hours=26), "26h 0m", id="over_a_day"),
+            pytest.param(datetime.timedelta(), 0, "-", id="zero"),
+            pytest.param(datetime.timedelta(seconds=30), 0, "<1m", id="seconds"),
+            pytest.param(datetime.timedelta(minutes=45), 0, "45m", id="minutes"),
+            pytest.param(datetime.timedelta(minutes=65), 0, "1h 5m", id="hours"),
+            pytest.param(datetime.timedelta(hours=26), 0, "26h 0m", id="over_a_day"),
+            pytest.param(
+                datetime.timedelta(minutes=65),
+                1_400_000,
+                "1h 5m · 1.4M tokens",
+                id="time_and_tokens",
+            ),
+            pytest.param(datetime.timedelta(), 500, "<1k tokens", id="tokens_only"),
         ],
     )
-    def test_format_worked(self, worked: datetime.timedelta, expected: str) -> None:
-        assert core.format_worked(worked) == expected
+    def test_format_work(
+        self, worked: datetime.timedelta, tokens: int, expected: str
+    ) -> None:
+        assert core.format_work(worked, tokens) == expected
+
+    @pytest.mark.parametrize(
+        ("tokens", "expected"),
+        [
+            pytest.param(500, "<1k", id="under_1k"),
+            pytest.param(1_000, "1k", id="1k"),
+            pytest.param(12_345, "12k", id="thousands"),
+            pytest.param(999_499, "999k", id="just_under_1M"),
+            pytest.param(999_500, "1.0M", id="rounds_to_1M"),
+            pytest.param(1_400_000, "1.4M", id="millions"),
+            pytest.param(12_340_000, "12.3M", id="tens_of_millions"),
+        ],
+    )
+    def test_format_tokens(self, tokens: int, expected: str) -> None:
+        assert core.format_tokens(tokens) == expected
+
+    def test_tokens_sum_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, output_tokens=100)
+        _add_span(tree_engine, 2, 5, output_tokens=50)
+        _add_span(tree_engine, 4, 5, ended=False, output_tokens=1000)
+        _add_span(tree_engine, 3, 5)
+
+        tokens = {i: core.get_branch(tree_engine, i).tokens for i in (1, 2, 3, 4)}
+
+        assert tokens == {1: 150, 2: 150, 3: 0, 4: 100}
 
     def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
         _add_span(tree_engine, 4, 10)
