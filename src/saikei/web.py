@@ -26,7 +26,8 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app = flask.Flask(__name__)
     app.add_template_filter(markdown.render, "markdown")
     app.add_template_filter(core.local_time, "local_time")
-    app.add_template_global(core.format_work, "format_work")
+    app.add_template_global(core.format_worked, "format_worked")
+    app.add_template_global(core.format_tokens, "format_tokens")
     app.context_processor(lambda: {"sizes": list(models.Size)})
     engine = db.open_database(database, actor=models.Actor.USER)
 

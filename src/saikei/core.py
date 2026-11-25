@@ -1380,7 +1380,7 @@ def end_turn(
 def format_work(worked: datetime.timedelta, tokens: int) -> str:
     """Agent time and output tokens, e.g. ``1h 5m · 1.4M tokens``; parts that are zero are
     left out, ``-`` when both are."""
-    parts = [_format_worked(worked)] if worked else []
+    parts = [format_worked(worked)] if worked else []
     if tokens:
         parts.append(f"{format_tokens(tokens)} tokens")
     return " · ".join(parts) or "-"
@@ -1395,7 +1395,7 @@ def format_tokens(tokens: int) -> str:
     return f"{tokens / 1_000_000:.1f}M"
 
 
-def _format_worked(worked: datetime.timedelta) -> str:
+def format_worked(worked: datetime.timedelta) -> str:
     """Agent time as ``<1m``, ``45m`` or ``1h 5m``."""
     minutes = int(worked.total_seconds() // 60)
     if minutes == 0:
