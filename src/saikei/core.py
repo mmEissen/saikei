@@ -13,7 +13,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, history, layout, models
+from saikei import db, history, layout, models, spans
 
 
 def version() -> str:
@@ -1350,3 +1350,17 @@ def _editable_branch(session: sqlalchemy.orm.Session, branch_id: int) -> models.
     if not any(branch in row for row in _rows(session)):
         raise BranchPrunedError(branch_id)
     return branch
+
+
+def start_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
+    """Start timing an agent turn of ``session_id`` on the focus (see ``spans.start_turn``)."""
+    with db.locked_session(engine) as session:
+        spans.start_turn(session, session_id)
+        session.commit()
+
+
+def end_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
+    """Stop timing the agent turn of ``session_id``."""
+    with db.locked_session(engine) as session:
+        spans.end_turn(session, session_id)
+        session.commit()

@@ -2302,3 +2302,93 @@ class TestCompostLayoutNodes:
         nodes = core.compost_layout_nodes(entry)
 
         assert [n.title for n in nodes] == ["B", "c2"]
+
+
+@pytest.fixture
+def tree_engine(database: pathlib.Path) -> sqlalchemy.Engine:
+    """Root (1) with A (2) and B (3) under it, and C (4) under A."""
+    return core.open_project(database.parent.parent)
+
+
+def _set_status(
+    engine: sqlalchemy.Engine, branch_id: int, status: models.Status
+) -> None:
+    try:
+        core.set_status(engine, branch_id, status)
+    except core.ConfirmationNeededError as error:
+        core.set_status(engine, branch_id, status, confirmed=error.change.token)
+
+
+def _spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
+    with sqlalchemy.orm.Session(engine, expire_on_commit=False) as session:
+        return list(
+            session.scalars(
+                sqlalchemy.select(models.WorkSpan).order_by(models.WorkSpan.id)
+            )
+        )
+
+
+class TestTurns:
+    def test_start_opens_span_on_focus(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert (span.branch_id, span.session_id, span.ended_at) == (4, "s1", None)
+
+    def test_start_without_focus_records_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        core.start_turn(tree_engine, "s1")
+
+        assert _spans(tree_engine) == []
+
+    def test_end_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        core.end_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert span.ended_at is not None
+        assert span.ended_at >= span.started_at
+
+    def test_start_drops_leftover_open_span(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        core.start_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert span.ended_at is None
+
+    def test_end_only_closes_own_session(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        core.start_turn(tree_engine, "s2")
+
+        core.end_turn(tree_engine, "s1")
+
+        ended = {s.session_id: s.ended_at for s in _spans(tree_engine)}
+        assert ended["s1"] is not None
+        assert ended["s2"] is None
+
+    def test_focus_is_deepest_doing(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 4, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        assert [s.branch_id for s in _spans(tree_engine)] == [4]
+
+    def test_spans_not_in_undo_history(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        before = _change_count(tree_engine)
+
+        core.start_turn(tree_engine, "s1")
+        core.end_turn(tree_engine, "s1")
+
+        assert _change_count(tree_engine) == before
