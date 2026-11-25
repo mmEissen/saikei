@@ -139,6 +139,25 @@
       htmx.ajax("GET", `/branches/${id}`, { target: "#panel", swap: "innerHTML", headers: { "X-Catch-Up": "1" } });
     }
   });
+  // Comment boxes are never auto-saved: carry unsent text over any re-render of the panel
+  // (live reload, sending in another thread). The box that was just sent starts empty.
+  let drafts = new Map();
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id !== "panel") return;
+    const sent = event.detail.requestConfig && event.detail.requestConfig.elt;
+    drafts = new Map();
+    panel.querySelectorAll(".comment-field").forEach((field) => {
+      if (field !== sent && field.value.trim()) drafts.set(field.getAttribute("hx-post"), field.value);
+    });
+  });
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id !== "panel") return;
+    panel.querySelectorAll(".comment-field").forEach((field) => {
+      const draft = drafts.get(field.getAttribute("hx-post"));
+      if (draft !== undefined) field.value = draft;
+    });
+    drafts = new Map();
+  });
   // A catch-up that arrives after the panel was closed must not reopen it.
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     const headers = event.detail.requestConfig && event.detail.requestConfig.headers;
@@ -321,6 +340,15 @@
     }).then(() => htmx.ajax("GET", url, { target: view, swap: "innerHTML" }));
   });
 
+  // Comment boxes send as in Claude for VS Code: Enter sends, Shift+Enter starts a new line.
+  document.addEventListener("keydown", (event) => {
+    const field = event.target;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (!field.matches || !field.matches(".branch-panel .comment-field")) return;
+    event.preventDefault();
+    if (field.value.trim()) htmx.trigger(field, "send");
+  });
+
   // The goal text area grows with its content (CSS field-sizing where supported).
   function grow(area) {
     area.style.height = "auto";
@@ -328,7 +356,7 @@
   }
   if (!CSS.supports("field-sizing", "content")) {
     document.addEventListener("input", (event) => {
-      if (event.target.matches && event.target.matches(".goal-field, .details-field")) grow(event.target);
+      if (event.target.matches && event.target.matches(".goal-field, .details-field, .comment-field")) grow(event.target);
     });
     document.body.addEventListener("htmx:afterSwap", () => {
       document.querySelectorAll(".goal-field").forEach(grow);

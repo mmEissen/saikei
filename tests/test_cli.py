@@ -326,6 +326,136 @@ class TestShow:
         assert result.exit_code == 2
 
 
+def _prune_directly(project: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(project)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == branch_id)
+            .values(pruned_at=datetime.datetime(2026, 11, 25))
+        )
+    engine.dispose()
+
+
+class TestComment:
+    def test_prints_thread_id(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["comment", "1", "Q?"])
+
+        assert result.exit_code == 0
+        engine = core.open_project(project)
+        [thread] = core.get_branch(engine, 1).threads
+        engine.dispose()
+        assert result.output == f"{thread.id}\n"
+        assert [c.text for c in thread.comments] == ["Q?"]
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            (["99", "Q?"], "branch 99 does not exist"),
+            (["1", " "], "comment is empty"),
+        ],
+    )
+    def test_errors(self, project: pathlib.Path, args: list[str], message: str) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["comment", *args])
+
+        assert result.exit_code == 1
+        assert message in result.output
+
+    def test_pruned(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _prune_directly(project, 2)
+
+        result = runner.invoke(cli.main, ["comment", "2", "Q?"])
+
+        assert result.exit_code == 1
+        assert "branch 2 is pruned" in result.output
+
+
+class TestReply:
+    def test_adds_comment(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = runner.invoke(cli.main, ["comment", "1", "Q?"]).output.strip()
+
+        result = runner.invoke(cli.main, ["reply", thread_id, "more"])
+
+        assert result.exit_code == 0
+        assert result.output == ""
+        engine = core.open_project(project)
+        [thread] = core.get_branch(engine, 1).threads
+        engine.dispose()
+        assert [c.text for c in thread.comments] == ["Q?", "more"]
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            (["99", "R"], "thread 99 does not exist"),
+            (["1", ""], "comment is empty"),
+        ],
+    )
+    def test_errors(self, project: pathlib.Path, args: list[str], message: str) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["comment", "1", "Q?"])
+
+        result = runner.invoke(cli.main, ["reply", *args])
+
+        assert result.exit_code == 1
+        assert message in result.output
+
+    def test_pruned(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        thread_id = runner.invoke(cli.main, ["comment", "2", "Q?"]).output.strip()
+        _prune_directly(project, 2)
+
+        result = runner.invoke(cli.main, ["reply", thread_id, "R"])
+
+        assert result.exit_code == 1
+        assert "branch 2 is pruned" in result.output
+
+
+class TestShowThreads:
+    def test_threads(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = runner.invoke(cli.main, ["comment", "1", "Q?"]).output.strip()
+        engine = core.open_project(project)
+        core.reply(
+            engine.execution_options(**history.actor_option(models.Actor.USER)),
+            int(thread_id),
+            "line 1\nline 2",
+        )
+        utc = datetime.datetime(2026, 11, 25, 9, 42)
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.update(models.Comment).values(created_at=utc))
+        engine.dispose()
+        when = utc.replace(tzinfo=datetime.UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+
+        result = runner.invoke(cli.main, ["show", "1"])
+
+        assert result.output.endswith(
+            "## Goal\n\n(none)\n\n## Threads\n\n"
+            f"### Thread #{thread_id}\n\n"
+            f"**agent** ({when}): Q?\n\n"
+            f"**user** ({when}): line 1\nline 2\n"
+        )
+
+    def test_threads_after_details(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "details", "1", "ctx"])
+        runner.invoke(cli.main, ["comment", "1", "Q?"])
+
+        output = runner.invoke(cli.main, ["show", "1"]).output
+
+        assert output.index("## Details") < output.index("## Threads")
+
+    def test_omits_threads_when_none(self, project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
+
+        assert "## Threads" not in result.output
+
+
 class TestShowPruned:
     def test_marks_pruned_goal(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -787,6 +917,18 @@ class TestUndo:
 
         assert result.exit_code == 1
         assert result.output == "Error: nothing to undo\n"
+
+    def test_branch_with_comments(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        engine = core.open_project(move_project)
+        branch_id = core.create_branch(engine, 1, "D")
+        core.start_thread(engine, branch_id, "Q?")
+        engine.dispose()
+
+        result = runner.invoke(cli.main, ["undo"])
+
+        assert result.exit_code == 1
+        assert f"branch #{branch_id} has comments" in result.output
 
     def test_mismatch(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()

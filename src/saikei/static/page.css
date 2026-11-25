@@ -127,20 +127,29 @@ h1 { font-size: 1.4rem; margin: 0; }
   field-sizing: content; font-size: .9rem; line-height: 1.5;
 }
 .details-field[hidden] { display: none; }
-.details-view { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
-.details-view :is(h1, h2, h3, h4, h5, h6) { font-size: .95rem; margin: .8em 0 .3em; }
-.details-view > :first-child { margin-top: 0; }
-.details-view > :last-child { margin-bottom: 0; }
-.details-view a { color: var(--todo); }
-.details-view code { font-size: .85em; color: var(--code); background: var(--line); border-radius: 3px; padding: 1px 4px; }
-.details-view pre {
+.markdown { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { font-size: .95rem; margin: .8em 0 .3em; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown a { color: var(--todo); }
+.markdown code { font-size: .85em; color: var(--code); background: var(--line); border-radius: 3px; padding: 1px 4px; }
+.markdown pre {
   overflow-x: auto; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--bg);
 }
-.details-view pre code { color: inherit; background: none; padding: 0; }
+.markdown pre code { color: inherit; background: none; padding: 0; }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .edit-details:hover { color: inherit; }
+.comments .thread { margin: 0 0 .8rem; padding-left: 8px; border-left: 2px solid var(--line); }
+.comments .comment { margin: 0 0 .4rem; }
+.comments .comment-meta { font-size: .75rem; color: var(--muted); }
+.comment-field {
+  font: inherit; color: inherit; background: transparent; box-sizing: border-box;
+  display: block; width: 100%; resize: none; field-sizing: content; min-height: 1lh;
+  font-size: .9rem; line-height: 1.5; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px;
+}
+.comment-field:focus { border-color: var(--todo); outline: none; }
 .save-status { min-height: 1.2em; margin: 0; font-size: .8rem; color: var(--muted); }
 .save-status .error { color: var(--danger); }
 .new-child-line { display: flex; align-items: center; }

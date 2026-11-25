@@ -198,6 +198,33 @@ class TestUndoRedo:
         branch = core.get_branch(engine, 2)
         assert (branch.goal, branch.details) == ("", "")
 
+    def test_undo_create_of_branch_with_threads_refused(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        branch_id = core.create_branch(engine, 1, "D")
+        core.start_thread(engine, branch_id, "Q?")
+
+        with pytest.raises(history.BranchHasThreadsError) as raised:
+            core.undo(engine)
+
+        assert str(raised.value) == (
+            f"cannot undo “add “D” under #1”: branch #{branch_id} has comments"
+        )
+        assert core.get_branch(engine, branch_id).title == "D"
+        assert not _changes(engine)[-1].undone
+
+    def test_undo_create_of_branch_without_threads_still_works(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        with_thread = core.create_branch(engine, 1, "D")
+        core.start_thread(engine, with_thread, "Q?")
+        without = core.create_branch(engine, 1, "E")
+
+        core.undo(engine)
+
+        with pytest.raises(core.BranchNotFoundError):
+            core.get_branch(engine, without)
+
     @pytest.mark.parametrize("action", list(_ACTIONS))
     def test_round_trip(self, engine: sqlalchemy.Engine, action: str) -> None:
         original = _rows(engine)

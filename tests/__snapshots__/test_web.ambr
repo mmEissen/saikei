@@ -32,8 +32,12 @@
     </section>
     <section class="details">
       <h3>Details <button type="button" class="edit-details" aria-label="Edit details">✎</button></h3>
-      <div class="details-view"></div>
+      <div class="details-view markdown"></div>
       <textarea class="details-field" name="details" rows="3" aria-label="Details" hidden hx-post="/branches/2/details" hx-trigger="input changed delay:5s" hx-target="#save-status"></textarea>
+    </section>
+    <section class="comments">
+      <h3>Comments</h3>
+      <textarea class="comment-field" name="text" rows="1" aria-label="New thread" placeholder="New thread…" hx-post="/branches/2/threads" hx-trigger="send" hx-target="#panel"></textarea>
     </section>
     <div class="panel-footer">
       <p id="save-status" class="save-status" aria-live="polite"></p>

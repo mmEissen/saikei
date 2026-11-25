@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0006"
+        assert _current_revision(engine) == _head(engine) == "0007"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -129,6 +129,30 @@ class TestOpenDatabase:
         with engine.connect() as connection:
             row = connection.exec_driver_sql("SELECT goal, details FROM branch").one()
         assert tuple(row) == ("keep me", "")
+
+    def test_upgrade_to_threads_keeps_history(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0006")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
+            assert (
+                connection.exec_driver_sql("SELECT count(*) FROM thread").scalar() == 0
+            )
+            assert (
+                connection.exec_driver_sql("SELECT count(*) FROM comment").scalar() == 0
+            )
 
     def test_upgrade_renames_goal_table_to_branch(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"

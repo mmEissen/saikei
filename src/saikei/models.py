@@ -67,6 +67,46 @@ class Branch(Base):
     )
 
 
+class Thread(Base):
+    """A conversation between the user and the agent on a branch.
+
+    Threads and their comments are written outside the undo history: undo never takes back
+    what the other side may already have read.
+    """
+
+    __tablename__ = "thread"
+    # Ids are printed to the agent, which refers to the thread by them later.
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey("branch.id")
+    )
+    created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=_utc_now
+    )
+
+
+class Comment(Base):
+    """One message in a thread, by the user or the agent. Never changed after writing."""
+
+    __tablename__ = "comment"
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    thread_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey("thread.id")
+    )
+    author: sqlalchemy.orm.Mapped[Actor] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Enum(Actor, native_enum=False, values_callable=_enum_values)
+    )
+    text: sqlalchemy.orm.Mapped[str]
+    """Markdown."""
+    created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=_utc_now
+    )
+
+
 class Change(Base):
     """One undo step: the rows one write session changed, before and after.
 
