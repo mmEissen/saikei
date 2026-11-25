@@ -7,6 +7,7 @@ import click.testing
 import pytest
 import sqlalchemy
 import sqlalchemy.orm
+from conftest import make_project
 
 import saikei
 from saikei import cli, core, db, history, models, plugin, upgrade, web
@@ -49,7 +50,7 @@ def in_tmp_path(
 
 @pytest.fixture
 def project(in_tmp_path: pathlib.Path) -> pathlib.Path:
-    core.init_project(in_tmp_path, "Test")
+    make_project(in_tmp_path)
     return in_tmp_path
 
 
@@ -248,7 +249,7 @@ class TestList:
             "RANK  ID  STATUS  TITLE  PARENT\n"
             "   0   2  todo    A           1\n"
             "   1   3  todo    Bee         1\n"
-            "   2   1  todo    Test        -\n"
+            "   2   1  todo    Root        -\n"
         )
 
     def test_all_includes_done(self, project: pathlib.Path) -> None:
@@ -418,14 +419,10 @@ class TestEditGoal:
 
 
 @pytest.fixture
-def move_project(project: pathlib.Path) -> pathlib.Path:
+def move_project(in_tmp_path: pathlib.Path) -> pathlib.Path:
     """Rows top first: C (4, child of A), A (2), B (3), Root (1)."""
-    engine = core.open_project(project)
-    core.create_branch(engine, 1, "A")
-    core.create_branch(engine, 1, "B")
-    core.create_branch(engine, 2, "C")
-    engine.dispose()
-    return project
+    make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
+    return in_tmp_path
 
 
 def _order(project: pathlib.Path) -> list[tuple[int, int]]:
