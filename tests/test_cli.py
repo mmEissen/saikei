@@ -296,7 +296,7 @@ class TestShow:
 
         assert result.exit_code == 0
         assert result.output == (
-            "# C (#4)\n\nStatus: todo\nEstimate: -\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
+            "# C (#4)\n\nStatus: todo\nEstimate: -\nWorked: -\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
@@ -308,6 +308,24 @@ class TestShow:
         assert "Parent: -\n" in result.output
         assert "Children: #2, #3\n" in result.output
         assert result.output.endswith("## Goal\n\n(none)\n")
+
+    def test_worked_line(self, project: pathlib.Path) -> None:
+        engine = core.open_project(project)
+        started = datetime.datetime(2026, 1, 1, 12, 0)
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.insert(models.WorkSpan).values(
+                    branch_id=1,
+                    session_id="s",
+                    started_at=started,
+                    ended_at=started + datetime.timedelta(minutes=65),
+                )
+            )
+        engine.dispose()
+
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
+
+        assert "Estimate: -\nWorked: 1h 5m\nParent: -\n" in result.output
 
     def test_omits_empty_details(self, project: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])

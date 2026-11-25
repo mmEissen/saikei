@@ -4,6 +4,7 @@ Spans are written with Core statements on the session's connection, never as ORM
 ``history`` records only ORM changes, so undo never touches recorded time.
 """
 
+import datetime
 import typing
 
 import sqlalchemy
@@ -101,3 +102,24 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
                 for row in moved
             ],
         )
+
+
+def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelta:
+    """Agent time on ``branch_id`` and every branch below it, pruned ones included: finished
+    spans only."""
+    connection = session.connection()
+    children: dict[int, list[int]] = {}
+    for row in connection.execute(sqlalchemy.select(_branch.c.id, _branch.c.parent_id)):
+        if row.parent_id is not None:
+            children.setdefault(row.parent_id, []).append(row.id)
+    subtree, pending = set[int](), [branch_id]
+    while pending:
+        current = pending.pop()
+        subtree.add(current)
+        pending.extend(children.get(current, []))
+    rows = connection.execute(
+        sqlalchemy.select(_span.c.started_at, _span.c.ended_at).where(
+            _span.c.branch_id.in_(subtree), _span.c.ended_at.is_not(None)
+        )
+    )
+    return sum((row.ended_at - row.started_at for row in rows), datetime.timedelta())

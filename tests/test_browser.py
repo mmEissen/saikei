@@ -1,3 +1,4 @@
+import datetime
 import os
 import pathlib
 import re
@@ -874,3 +875,29 @@ def test_estimate_pies_same_size(
         assert len(sizes) == 1
         ((width, height),) = sizes
         assert width == height > 0
+
+
+def test_panel_shows_worked(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    engine = core.open_project(database.parent.parent)
+    started = datetime.datetime(2026, 1, 1, 12, 0)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.insert(models.WorkSpan).values(
+                branch_id=2,
+                session_id="s",
+                started_at=started,
+                ended_at=started + datetime.timedelta(minutes=45),
+            )
+        )
+    engine.dispose()
+    page.goto(live_url)
+
+    page.locator('a.branch[data-branch-id="2"]').click()
+    worked = page.locator(".branch-panel .worked")
+    expect(worked).to_have_text("45m")
+    expect(worked).to_have_attribute("title", "Agent time, including sub-branches")
+    page.locator('a.branch[data-branch-id="3"]').click()
+    expect(page.locator('.branch-panel[data-branch-id="3"]')).to_be_visible()
+    expect(page.locator(".branch-panel .worked")).to_have_count(0)

@@ -2456,10 +2456,9 @@ class TestSpanFollowsFocus:
         assert _open_spans(engine) == [("s1", 2), ("s2", 2)]
 
     def test_prune_moves_span(self, engine: sqlalchemy.Engine) -> None:
-        try:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, 4)
-        except core.PruneConfirmationNeededError as error:
-            core.prune_branch(engine, 4, confirmed=error.prune.token)
+        core.prune_branch(engine, 4, confirmed=error.value.prune.token)
 
         assert ("s1", 4) not in _open_spans(engine)
 
@@ -2472,3 +2471,74 @@ class TestSpanFollowsFocus:
             ).first()
             assert change is not None
             assert {row["table"] for row in change.rows} == {"branch"}
+
+
+def _add_span(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    minutes: float,
+    *,
+    ended: bool = True,
+) -> None:
+    started = datetime.datetime(2026, 1, 1, 12, 0)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.insert(models.WorkSpan).values(
+                branch_id=branch_id,
+                session_id="s",
+                started_at=started,
+                ended_at=started + datetime.timedelta(minutes=minutes)
+                if ended
+                else None,
+            )
+        )
+
+
+class TestWorked:
+    @pytest.mark.parametrize(
+        ("worked", "expected"),
+        [
+            pytest.param(datetime.timedelta(), "-", id="zero"),
+            pytest.param(datetime.timedelta(seconds=30), "<1m", id="seconds"),
+            pytest.param(datetime.timedelta(minutes=45), "45m", id="minutes"),
+            pytest.param(datetime.timedelta(minutes=65), "1h 5m", id="hours"),
+            pytest.param(datetime.timedelta(hours=26), "26h 0m", id="over_a_day"),
+        ],
+    )
+    def test_format_worked(self, worked: datetime.timedelta, expected: str) -> None:
+        assert core.format_worked(worked) == expected
+
+    def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        _add_span(tree_engine, 2, 5)
+
+        worked = {i: core.get_branch(tree_engine, i).worked for i in (1, 2, 3, 4)}
+
+        minutes = datetime.timedelta(minutes=1)
+        assert worked == {
+            1: 15 * minutes,
+            2: 15 * minutes,
+            3: 0 * minutes,
+            4: 10 * minutes,
+        }
+
+    def test_counts_pruned_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(tree_engine, 4)
+        core.prune_branch(tree_engine, 4, confirmed=error.value.prune.token)
+
+        assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=10)
+
+    def test_ignores_open_spans(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, ended=False)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+    def test_unchanged_by_undo(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        _set_status(tree_engine, 4, DOING)
+
+        core.undo(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)

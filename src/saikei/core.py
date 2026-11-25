@@ -894,6 +894,8 @@ class BranchDetails:
     threads: tuple[ThreadView, ...]
     """Oldest first."""
     estimate: models.Size | None = None
+    worked: datetime.timedelta = datetime.timedelta()
+    """Agent time on the branch and its sub-branches (see ``spans.worked``)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1037,6 +1039,7 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
             pruned=branch.pruned_at is not None,
             threads=_threads(session, branch_id),
             estimate=branch.estimate,
+            worked=spans.worked(session, branch_id),
         )
 
 
@@ -1364,3 +1367,14 @@ def end_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
     with db.locked_session(engine) as session:
         spans.end_turn(session, session_id)
         session.commit()
+
+
+def format_worked(worked: datetime.timedelta) -> str:
+    """Agent time as ``<1m``, ``45m`` or ``1h 5m``; ``-`` when none."""
+    if not worked:
+        return "-"
+    minutes = int(worked.total_seconds() // 60)
+    if minutes == 0:
+        return "<1m"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
