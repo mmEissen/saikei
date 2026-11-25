@@ -213,7 +213,11 @@ class NothingToRedoError(Exception):
         super().__init__("nothing to redo")
 
 
-class HistoryMismatchError(Exception):
+class StepRefusedError(Exception):
+    """The step cannot be taken; nothing is changed."""
+
+
+class HistoryMismatchError(StepRefusedError):
     """The rows are not as the entry left them: something wrote outside the history."""
 
     def __init__(self, step: Step) -> None:
@@ -221,6 +225,17 @@ class HistoryMismatchError(Exception):
             f"cannot {step.direction.value} “{step.label}”: the tree changed outside the history"
         )
         self.step = step
+
+
+class BranchHasThreadsError(StepRefusedError):
+    """The step would delete a branch that has threads; threads are never deleted."""
+
+    def __init__(self, step: Step, branch_id: int) -> None:
+        super().__init__(
+            f"cannot {step.direction.value} “{step.label}”: branch #{branch_id} has comments"
+        )
+        self.step = step
+        self.branch_id = branch_id
 
 
 class StepConfirmationNeededError(Exception):
@@ -268,6 +283,16 @@ def run(
         not _matches(now, row[expected]) for now, row in zip(current, rows, strict=True)
     ):
         raise HistoryMismatchError(step)
+    for row in rows:
+        if row["table"] == "branch" and row[target] is None:
+            branch_id = typing.cast("int", _key(tables, row)["id"])
+            has_threads = session.scalar(
+                sqlalchemy.select(models.Thread.id)
+                .where(models.Thread.branch_id == branch_id)
+                .limit(1)
+            )
+            if has_threads is not None:
+                raise BranchHasThreadsError(step, branch_id)
 
     connection = session.connection()
     # A row may point at one restored later in the same step.

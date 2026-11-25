@@ -299,7 +299,7 @@ def _step(
     except (
         history.NothingToUndoError,
         history.NothingToRedoError,
-        history.HistoryMismatchError,
+        history.StepRefusedError,
     ) as error:
         raise click.ClickException(str(error)) from error
     finally:

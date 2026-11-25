@@ -1633,6 +1633,18 @@ class TestUndoRedo:
         assert response.status_code == 200
         assert "Nothing to undo" in response.text
 
+    def test_branch_with_comments_is_422(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        branch_id = core.create_branch(engine, 1, "D")
+        core.start_thread(engine, branch_id, "Q?")
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        response = client.post("/undo", headers=HTMX)
+
+        assert response.status_code == 422
+        assert f"branch #{branch_id} has comments" in response.text
+
     def test_mismatch_is_422(self, database: pathlib.Path) -> None:
         engine = core.open_project(database.parent.parent)
         core.edit_title(engine, 2, "A2")

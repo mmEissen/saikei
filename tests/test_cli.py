@@ -788,6 +788,18 @@ class TestUndo:
         assert result.exit_code == 1
         assert result.output == "Error: nothing to undo\n"
 
+    def test_branch_with_comments(self, move_project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        engine = core.open_project(move_project)
+        branch_id = core.create_branch(engine, 1, "D")
+        core.start_thread(engine, branch_id, "Q?")
+        engine.dispose()
+
+        result = runner.invoke(cli.main, ["undo"])
+
+        assert result.exit_code == 1
+        assert f"branch #{branch_id} has comments" in result.output
+
     def test_mismatch(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["edit", "title", "2", "A2"])

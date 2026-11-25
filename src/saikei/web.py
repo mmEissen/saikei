@@ -273,7 +273,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             summary = step(engine).summary
         except history.NothingToUndoError, history.NothingToRedoError:
             return flask.render_template("save_status.html", message=nothing), 200
-        except history.HistoryMismatchError as error:
+        except history.StepRefusedError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
         message = summary[0].upper() + summary[1:]
         return flask.render_template("save_status.html", message=message), 200
