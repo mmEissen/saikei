@@ -7,7 +7,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 
-def _utc_now() -> datetime.datetime:
+def utc_now() -> datetime.datetime:
     # Naive UTC: SQLite drops time zones, so aware values would not round-trip.
     return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
@@ -96,10 +96,10 @@ class Branch(Base):
     """Priority: lower is higher priority, equal ranks are tied."""
     pruned_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        default=_utc_now
+        default=utc_now
     )
     updated_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        default=_utc_now, onupdate=_utc_now
+        default=utc_now, onupdate=utc_now
     )
 
 
@@ -121,7 +121,7 @@ class Thread(Base):
     awaiting_pid: sqlalchemy.orm.Mapped[int | None]
     """The pid of a ``bonsai await`` waiting for the user's reply; stale if it was killed."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        default=_utc_now
+        default=utc_now
     )
 
 
@@ -141,7 +141,7 @@ class Comment(Base):
     text: sqlalchemy.orm.Mapped[str]
     """Markdown."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        default=_utc_now
+        default=utc_now
     )
 
 
@@ -164,9 +164,35 @@ class Change(Base):
         sqlalchemy.Enum(Actor, native_enum=False, values_callable=_enum_values)
     )
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        default=_utc_now
+        default=utc_now
     )
     undone: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(default=False)
     rows: sqlalchemy.orm.Mapped[list[dict[str, object]]] = sqlalchemy.orm.mapped_column(
         sqlalchemy.JSON
+    )
+
+
+class WorkSpan(Base):
+    """A stretch of one agent turn spent on a branch (the focus at that time).
+
+    Written only by ``spans`` through Core statements, outside the undo history: undo never
+    changes recorded time. ``ended_at`` is ``None`` while the turn runs. A turn's spans count
+    only once its Stop confirms them: a turn interrupted without one has no known end.
+    """
+
+    __tablename__ = "work_span"
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey("branch.id")
+    )
+    session_id: sqlalchemy.orm.Mapped[str]
+    """The Claude Code session whose turn this is."""
+    started_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=utc_now
+    )
+    ended_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
+    confirmed: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        default=False, server_default=sqlalchemy.false()
     )

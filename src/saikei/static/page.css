@@ -135,6 +135,8 @@ h1 { font-size: 1.4rem; margin: 0; }
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1rem; font-weight: 700; }
 .branch-panel header .id { font-size: .85rem; }
+.branch-panel .worked { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; font-size: .85rem; color: var(--muted); }
+.branch-panel .worked .clock { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .goal-field, .details-field {
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9rem; line-height: 1.5;

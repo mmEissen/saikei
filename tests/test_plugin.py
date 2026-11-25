@@ -57,6 +57,20 @@ class TestPackageData:
         assert entry["name"] == "bonsai"
         assert entry["source"] == "./"
 
+    def test_hooks_registered(self) -> None:
+        hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())[
+            "hooks"
+        ]
+
+        for event, command in [
+            ("UserPromptSubmit", "prompt-submit"),
+            ("Stop", "stop"),
+        ]:
+            [entry] = hooks[event]
+            [hook] = entry["hooks"]
+            assert f"bonsai hook {command}" in hook["command"]
+            assert command in cli.main.commands["hook"].commands  # type: ignore[attr-defined]
+
     def test_commands_exist(self) -> None:
         # commands are written in code (`bonsai list` or a code line)
         mentions = [

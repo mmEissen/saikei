@@ -227,6 +227,18 @@ class HistoryMismatchError(StepRefusedError):
         self.step = step
 
 
+class BranchHasWorkError(StepRefusedError):
+    """The step would delete a branch with recorded work time; undo never changes time."""
+
+    def __init__(self, step: Step, branch_id: int) -> None:
+        super().__init__(
+            f"cannot {step.direction.value} “{step.label}”: branch #{branch_id} has recorded"
+            " work time"
+        )
+        self.step = step
+        self.branch_id = branch_id
+
+
 class BranchHasThreadsError(StepRefusedError):
     """The step would delete a branch that has threads; threads are never deleted."""
 
@@ -293,6 +305,13 @@ def run(
             )
             if has_threads is not None:
                 raise BranchHasThreadsError(step, branch_id)
+            has_work = session.scalar(
+                sqlalchemy.select(models.WorkSpan.id)
+                .where(models.WorkSpan.branch_id == branch_id)
+                .limit(1)
+            )
+            if has_work is not None:
+                raise BranchHasWorkError(step, branch_id)
 
     connection = session.connection()
     # A row may point at one restored later in the same step.

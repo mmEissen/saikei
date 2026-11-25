@@ -2174,3 +2174,21 @@ class TestOpen:
 
         assert response.status_code == 422
         assert "boom" in response.text
+
+
+def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
+    engine = core.open_project(database.parent.parent)
+    client = web.create_app(database).test_client()
+    client.post("/branches/4/status", data={"status": "doing"}, headers=HTMX)
+    core.start_turn(engine, "s1")
+
+    client.post("/branches/4/status", data={"status": "todo"}, headers=HTMX)
+
+    with sqlalchemy.orm.Session(engine) as session:
+        open_spans = session.scalars(
+            sqlalchemy.select(models.WorkSpan.branch_id).where(
+                models.WorkSpan.ended_at.is_(None)
+            )
+        ).all()
+    engine.dispose()
+    assert open_spans == [2]

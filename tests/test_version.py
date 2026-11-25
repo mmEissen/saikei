@@ -5,7 +5,7 @@ import saikei
 
 class TestVersion:
     def test_happy_path(self) -> None:
-        expected = "0.3.0"
+        expected = "0.4.0"
 
         actual = saikei.__version__
 

@@ -5,6 +5,16 @@
         "matcher": "startup|clear|compact",
         "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook session-start || true" }]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook prompt-submit || true" }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook stop || true" }]
+      }
     ]
   }
 }

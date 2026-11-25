@@ -1,9 +1,12 @@
 """Command line entrypoint, used by the agent."""
 
 import collections.abc
+import json
 import logging
 import pathlib
 import signal
+import sys
+import typing
 
 import click
 import sqlalchemy
@@ -427,6 +430,7 @@ def _format_branch(details: core.BranchDetails) -> str:
         "\n"
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Estimate: {_format_estimate(details.estimate)}\n"
+        f"Worked: {core.format_worked(details.worked)}\n"
         f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"
@@ -606,6 +610,49 @@ def hook_session_start() -> None:
     output = plugin.session_start_output(pathlib.Path.cwd())
     if output is not None:
         click.echo(output)
+
+
+@hook.command(name="prompt-submit")
+def hook_prompt_submit() -> None:
+    """Start timing the agent's turn on the focus branch (UserPromptSubmit hook)."""
+    _record_turn(core.start_turn)
+
+
+@hook.command(name="stop")
+def hook_stop() -> None:
+    """Stop timing the agent's turn (Stop hook)."""
+    _record_turn(core.end_turn)
+
+
+def _record_turn(
+    record: collections.abc.Callable[[sqlalchemy.Engine, str], None],
+) -> None:
+    """Run ``record`` for the session in the hook input on stdin.
+
+    Silent and never fails: a hook error must not get in the way of the user's prompt.
+    """
+    try:
+        loaded: object = json.loads(sys.stdin.read() or "null")
+        if not isinstance(loaded, dict):
+            return
+        payload = typing.cast("dict[str, object]", loaded)
+        session_id = payload.get("session_id")
+        if not isinstance(session_id, str):
+            return
+        cwd = payload.get("cwd")
+        folder = pathlib.Path(cwd) if isinstance(cwd, str) else pathlib.Path.cwd()
+        engine = core.open_project(folder)
+    except ValueError, db.ProjectNotFoundError:
+        return
+    except Exception:
+        _logger.exception("hook could not open the project")
+        return
+    try:
+        record(engine, session_id)
+    except Exception:
+        _logger.exception("hook could not record the turn")
+    finally:
+        engine.dispose()
 
 
 @main.group(name="plugin")

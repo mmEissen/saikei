@@ -2302,3 +2302,285 @@ class TestCompostLayoutNodes:
         nodes = core.compost_layout_nodes(entry)
 
         assert [n.title for n in nodes] == ["B", "c2"]
+
+
+@pytest.fixture
+def tree_engine(database: pathlib.Path) -> sqlalchemy.Engine:
+    """Root (1) with A (2) and B (3) under it, and C (4) under A."""
+    return core.open_project(database.parent.parent)
+
+
+def _set_status(
+    engine: sqlalchemy.Engine, branch_id: int, status: models.Status
+) -> None:
+    try:
+        core.set_status(engine, branch_id, status)
+    except core.ConfirmationNeededError as error:
+        core.set_status(engine, branch_id, status, confirmed=error.change.token)
+
+
+def _spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
+    with sqlalchemy.orm.Session(engine, expire_on_commit=False) as session:
+        return list(
+            session.scalars(
+                sqlalchemy.select(models.WorkSpan).order_by(models.WorkSpan.id)
+            )
+        )
+
+
+def _backdate_spans(engine: sqlalchemy.Engine, hours: int) -> None:
+    with sqlalchemy.orm.Session(engine) as session:
+        for span in session.scalars(sqlalchemy.select(models.WorkSpan)):
+            span.started_at -= datetime.timedelta(hours=hours)
+        session.commit()
+
+
+class TestTurns:
+    def test_start_opens_span_on_focus(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert (span.branch_id, span.session_id, span.ended_at) == (4, "s1", None)
+
+    def test_start_without_focus_records_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        core.start_turn(tree_engine, "s1")
+
+        assert _spans(tree_engine) == []
+
+    def test_end_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        core.end_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert span.ended_at is not None
+        assert span.ended_at >= span.started_at
+
+    def test_start_drops_leftover_open_span(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        core.start_turn(tree_engine, "s1")
+
+        [span] = _spans(tree_engine)
+        assert span.ended_at is None
+
+    def test_end_only_closes_own_session(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        core.start_turn(tree_engine, "s2")
+
+        core.end_turn(tree_engine, "s1")
+
+        ended = {s.session_id: s.ended_at for s in _spans(tree_engine)}
+        assert ended["s1"] is not None
+        assert ended["s2"] is None
+
+    def test_focus_is_deepest_doing(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 4, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        assert [s.branch_id for s in _spans(tree_engine)] == [4]
+
+    def test_finished_turn_counts_all_its_segments(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 1)
+        _set_status(tree_engine, 4, DONE)
+
+        core.end_turn(tree_engine, "s1")
+
+        assert core.get_branch(tree_engine, 4).worked >= datetime.timedelta(hours=1)
+
+    def test_unfinished_turn_not_counted(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 5)
+
+        _set_status(tree_engine, 4, DONE)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+    def test_interrupted_turn_dropped_at_next_prompt(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        _backdate_spans(tree_engine, 5)
+        _set_status(tree_engine, 4, DONE)
+
+        core.start_turn(tree_engine, "s1")
+        core.end_turn(tree_engine, "s1")
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+    def test_spans_not_in_undo_history(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
+        before = _change_count(tree_engine)
+
+        core.start_turn(tree_engine, "s1")
+        core.end_turn(tree_engine, "s1")
+
+        assert _change_count(tree_engine) == before
+
+
+def _open_spans(engine: sqlalchemy.Engine) -> list[tuple[str, int]]:
+    return sorted(
+        (s.session_id, s.branch_id) for s in _spans(engine) if s.ended_at is None
+    )
+
+
+class TestSpanFollowsFocus:
+    """Each test starts with C (4, under A) doing and a turn of session s1 running."""
+
+    @pytest.fixture
+    def engine(self, tree_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+        _set_status(tree_engine, 4, DOING)
+        core.start_turn(tree_engine, "s1")
+        return tree_engine
+
+    def test_done_moves_span_to_parent(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, DONE)
+
+        first, second = _spans(engine)
+        assert (first.branch_id, first.ended_at is not None) == (4, True)
+        assert (second.branch_id, second.session_id, second.ended_at) == (2, "s1", None)
+        assert second.started_at == first.ended_at
+
+    def test_switch_focus_splits_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        _set_status(engine, 3, DOING)
+
+        assert _open_spans(engine) == [("s1", 3)]
+        assert {s.session_id for s in _spans(engine)} == {"s1"}
+        assert all(s.ended_at is not None for s in _spans(engine)[:-1])
+
+    def test_no_focus_closes_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        _set_status(engine, 2, TODO)
+
+        assert _open_spans(engine) == []
+        assert all(s.ended_at is not None for s in _spans(engine))
+
+    def test_unchanged_focus_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
+        [before] = _spans(engine)
+
+        core.edit_title(engine, 4, "x")
+
+        [after] = _spans(engine)
+        assert (after.id, after.ended_at) == (before.id, None)
+
+    def test_undo_moves_span(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+        assert _open_spans(engine) == [("s1", 2)]
+
+        core.undo(engine)
+
+        assert _open_spans(engine) == [("s1", 4)]
+
+    def test_two_sessions_both_move(self, engine: sqlalchemy.Engine) -> None:
+        core.start_turn(engine, "s2")
+
+        _set_status(engine, 4, TODO)
+
+        assert _open_spans(engine) == [("s1", 2), ("s2", 2)]
+
+    def test_prune_moves_span(self, engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(engine, 4)
+        core.prune_branch(engine, 4, confirmed=error.value.prune.token)
+
+        assert ("s1", 4) not in _open_spans(engine)
+
+    def test_split_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 4, TODO)
+
+        with sqlalchemy.orm.Session(engine) as session:
+            change = session.scalars(
+                sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+            ).first()
+            assert change is not None
+            assert {row["table"] for row in change.rows} == {"branch"}
+
+
+def _add_span(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    minutes: float,
+    *,
+    ended: bool = True,
+) -> None:
+    started = datetime.datetime(2026, 1, 1, 12, 0)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.insert(models.WorkSpan).values(
+                branch_id=branch_id,
+                session_id="s",
+                started_at=started,
+                ended_at=started + datetime.timedelta(minutes=minutes)
+                if ended
+                else None,
+                confirmed=ended,
+            )
+        )
+
+
+class TestWorked:
+    @pytest.mark.parametrize(
+        ("worked", "expected"),
+        [
+            pytest.param(datetime.timedelta(), "-", id="zero"),
+            pytest.param(datetime.timedelta(seconds=30), "<1m", id="seconds"),
+            pytest.param(datetime.timedelta(minutes=45), "45m", id="minutes"),
+            pytest.param(datetime.timedelta(minutes=65), "1h 5m", id="hours"),
+            pytest.param(datetime.timedelta(hours=26), "26h 0m", id="over_a_day"),
+        ],
+    )
+    def test_format_worked(self, worked: datetime.timedelta, expected: str) -> None:
+        assert core.format_worked(worked) == expected
+
+    def test_sums_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        _add_span(tree_engine, 2, 5)
+
+        worked = {i: core.get_branch(tree_engine, i).worked for i in (1, 2, 3, 4)}
+
+        minutes = datetime.timedelta(minutes=1)
+        assert worked == {
+            1: 15 * minutes,
+            2: 15 * minutes,
+            3: 0 * minutes,
+            4: 10 * minutes,
+        }
+
+    def test_counts_pruned_descendants(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(tree_engine, 4)
+        core.prune_branch(tree_engine, 4, confirmed=error.value.prune.token)
+
+        assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=10)
+
+    def test_ignores_open_spans(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10, ended=False)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
+
+    def test_unchanged_by_undo(self, tree_engine: sqlalchemy.Engine) -> None:
+        _add_span(tree_engine, 4, 10)
+        _set_status(tree_engine, 4, DOING)
+
+        core.undo(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).worked == datetime.timedelta(minutes=10)

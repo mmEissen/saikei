@@ -296,7 +296,7 @@ class TestShow:
 
         assert result.exit_code == 0
         assert result.output == (
-            "# C (#4)\n\nStatus: todo\nEstimate: -\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
+            "# C (#4)\n\nStatus: todo\nEstimate: -\nWorked: -\nParent: #2 A\nChildren: -\n\n## Goal\n\nDo C\n"
         )
 
     def test_root_without_goal_text(self, project: pathlib.Path) -> None:
@@ -308,6 +308,25 @@ class TestShow:
         assert "Parent: -\n" in result.output
         assert "Children: #2, #3\n" in result.output
         assert result.output.endswith("## Goal\n\n(none)\n")
+
+    def test_worked_line(self, project: pathlib.Path) -> None:
+        engine = core.open_project(project)
+        started = datetime.datetime(2026, 1, 1, 12, 0)
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.insert(models.WorkSpan).values(
+                    branch_id=1,
+                    session_id="s",
+                    confirmed=True,
+                    started_at=started,
+                    ended_at=started + datetime.timedelta(minutes=65),
+                )
+            )
+        engine.dispose()
+
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
+
+        assert "Estimate: -\nWorked: 1h 5m\nParent: -\n" in result.output
 
     def test_omits_empty_details(self, project: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
@@ -1129,6 +1148,93 @@ class TestHookSessionStart:
 
         assert result.exit_code == 0
         assert result.stdout == ""
+
+
+def _span_rows(folder: pathlib.Path) -> list[tuple[str, bool]]:
+    engine = core.open_project(folder)
+    with sqlalchemy.orm.Session(engine) as session:
+        rows = [
+            (span.session_id, span.ended_at is not None)
+            for span in session.scalars(sqlalchemy.select(models.WorkSpan))
+        ]
+    engine.dispose()
+    return rows
+
+
+def _doing(folder: pathlib.Path, branch_id: int) -> None:
+    engine = core.open_project(folder)
+    try:
+        core.set_status(engine, branch_id, models.Status.DOING)
+    except core.ConfirmationNeededError as error:
+        core.set_status(
+            engine, branch_id, models.Status.DOING, confirmed=error.change.token
+        )
+    engine.dispose()
+
+
+class TestHookTurns:
+    def test_prompt_submit_then_stop_records_span(self, project: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+        payload = json.dumps({"session_id": "s1", "cwd": str(project)})
+
+        started = runner.invoke(cli.main, ["hook", "prompt-submit"], input=payload)
+        stopped = runner.invoke(cli.main, ["hook", "stop"], input=payload)
+
+        assert (started.exit_code, started.output) == (0, "")
+        assert (stopped.exit_code, stopped.output) == (0, "")
+        assert _span_rows(project) == [("s1", True)]
+
+    def test_outside_project(self, in_tmp_path: pathlib.Path) -> None:
+        payload = json.dumps({"session_id": "s1", "cwd": str(in_tmp_path)})
+
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["hook", "prompt-submit"], input=payload
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+
+    def test_uses_payload_cwd(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        folder = tmp_path / "project"
+        make_project(folder, (1, "A"))
+        _doing(folder, 2)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        payload = json.dumps({"session_id": "s1", "cwd": str(folder)})
+
+        click.testing.CliRunner().invoke(
+            cli.main, ["hook", "prompt-submit"], input=payload
+        )
+
+        assert _span_rows(folder) == [("s1", False)]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param("", id="empty"),
+            pytest.param("not json", id="not_json"),
+            pytest.param("[]", id="not_object"),
+            pytest.param('{"cwd": "."}', id="no_session"),
+            pytest.param('{"session_id": 5, "cwd": "."}', id="session_not_str"),
+        ],
+    )
+    @pytest.mark.parametrize("command", ["prompt-submit", "stop"])
+    def test_bad_input_is_silent(
+        self, project: pathlib.Path, command: str, payload: str
+    ) -> None:
+        click.testing.CliRunner().invoke(cli.main, ["branch", "1", "A"])
+        _doing(project, 2)
+
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["hook", command], input=payload
+        )
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert _span_rows(project) == []
 
 
 class TestPluginInstall:
