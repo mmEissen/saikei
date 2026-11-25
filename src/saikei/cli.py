@@ -430,7 +430,7 @@ def _format_branch(details: core.BranchDetails) -> str:
         "\n"
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Estimate: {_format_estimate(details.estimate)}\n"
-        f"Worked: {core.format_work(details.worked, details.tokens)}\n"
+        f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"
         f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"

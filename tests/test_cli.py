@@ -329,6 +329,27 @@ class TestShow:
 
         assert "Estimate: -\nWorked: 1h 5m · 1.4M tokens\nParent: -\n" in result.output
 
+    def test_worked_line_with_cost(self, project: pathlib.Path) -> None:
+        engine = core.open_project(project)
+        started = datetime.datetime(2026, 1, 1, 12, 0)
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.insert(models.WorkSpan).values(
+                    branch_id=1,
+                    session_id="s",
+                    confirmed=True,
+                    started_at=started,
+                    ended_at=started + datetime.timedelta(minutes=13),
+                    output_tokens=31_000,
+                    cost=1.24,
+                )
+            )
+        engine.dispose()
+
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
+
+        assert "Worked: 13m · 31k tokens · $1.24\n" in result.output
+
     def test_omits_empty_details(self, project: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "1"])
 

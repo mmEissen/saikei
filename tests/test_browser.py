@@ -891,6 +891,7 @@ def test_panel_shows_worked(
                 started_at=started,
                 ended_at=started + datetime.timedelta(minutes=45),
                 output_tokens=12_345,
+                cost=1.5,
             )
         )
     engine.dispose()
@@ -909,6 +910,14 @@ def test_panel_shows_worked(
     time_box, tokens_box = time.bounding_box(), tokens.bounding_box()
     assert time_box is not None and tokens_box is not None
     assert tokens_box["x"] > time_box["x"] + time_box["width"]
+    cost = worked.locator(".cost")
+    expect(cost).to_have_text("$1.50")
+    expect(cost).to_have_attribute(
+        "title", "API-equivalent cost, including sub-branches"
+    )
+    cost_box = cost.bounding_box()
+    assert cost_box is not None
+    assert cost_box["x"] > tokens_box["x"] + tokens_box["width"]
     title_box = page.locator(".branch-panel .title-field").bounding_box()
     worked_box = worked.bounding_box()
     assert title_box is not None and worked_box is not None
