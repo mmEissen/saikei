@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: finish-marks-done
-description: "Marking a merged branch done: parent left alone and asked about, next task offered but not started."
+description: "Marking a merged branch done: only that branch changes, nothing new is started."
 tags: [next-task]
 context:
   scaffold_script: scaffold.sh

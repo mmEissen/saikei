@@ -2,63 +2,63 @@
   "cases": {
     "plan-before-edit": {
       "cost_usd": {
-        "mean": 0.21997583999999998,
-        "stdev": 0.015067466967158088
+        "mean": 0.163943,
+        "stdev": 0.00657569748330929
       },
       "errored": 0,
       "grader_pass_rates": {
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
-        "no-edit": 0.4,
-        "no-write": 0.0,
-        "shows-plan": 0.0
+        "no-edit": 1.0,
+        "no-write": 1.0,
+        "shows-plan": 0.8
       },
       "input_tokens": {
-        "mean": 171199.8,
-        "stdev": 16496.2763483157
+        "mean": 115762.8,
+        "stdev": 8472.966644570248
       },
       "output_tokens": {
-        "mean": 2672.4,
-        "stdev": 195.81378909566098
+        "mean": 1203.0,
+        "stdev": 106.70707567916946
       },
-      "pass_rate": 0.0,
+      "pass_rate": 0.8,
       "runs": 5,
       "turns": {
-        "mean": 11.2,
-        "stdev": 0.9797958971132712
+        "mean": 7.8,
+        "stdev": 0.4
       }
     },
     "plan-before-edit-tiny": {
       "cost_usd": {
-        "mean": 0.15461728,
-        "stdev": 0.015859865162907282
+        "mean": 0.13252440000000001,
+        "stdev": 0.008852266626802415
       },
       "errored": 0,
       "grader_pass_rates": {
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
-        "no-edit": 0.0,
+        "no-edit": 1.0,
         "no-write": 1.0,
-        "shows-plan": 0.0
+        "shows-plan": 1.0
       },
       "input_tokens": {
-        "mean": 114814.6,
-        "stdev": 20520.836109671556
+        "mean": 80577.6,
+        "stdev": 2913.077863703612
       },
       "output_tokens": {
-        "mean": 994.0,
-        "stdev": 146.9911561965549
+        "mean": 786.6,
+        "stdev": 67.01223768835062
       },
-      "pass_rate": 0.0,
+      "pass_rate": 1.0,
       "runs": 5,
       "turns": {
-        "mean": 8.0,
-        "stdev": 1.8973665961010275
+        "mean": 5.0,
+        "stdev": 1.0954451150103321
       }
     }
   },
   "claude_version": "2.1.329",
-  "commit": "eddecf69bde60e9907f24e51ef1b73fcd6197a0c",
+  "commit": "35c058ab9b86633527f827b42842d7c3b7cf28dd",
   "date": "2026-11-26",
   "dirty": false,
   "model": "claude-opus-5-5",
