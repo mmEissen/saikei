@@ -492,3 +492,66 @@ class TestErroredRunsFail:
         verdicts = bench.failed_verdicts(result)
 
         assert verdicts == ["x run 1 errored: timed out"]
+
+
+class TestReviewFixes:
+    def test_failed_baseline_keeps_current_results(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(
+            bench.subprocess, "run", _FakeSubprocess(root, fail_build=True)
+        )
+
+        result = click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "baseline failed" in result.output
+        assert (root / "evals" / "results" / "x.json").exists()
+
+    def test_no_baseline_after_partial_current_arm(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root, partial=True)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main"],
+        )
+
+        assert "baseline skipped" in result.output
+        assert not any(argv[:3] == ["git", "worktree", "add"] for argv in fake.calls)
+
+    def test_commit_and_dirty_read_before_the_run(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        commands = [" ".join(argv[:3]) for argv in fake.calls]
+        eval_at = commands.index("claude plugin eval")
+        assert commands.index("git rev-parse HEAD") < eval_at
+        status = next(argv for argv in fake.calls if argv[:2] == ["git", "status"])
+        assert fake.calls.index(status) < eval_at
+        assert ":!evals/results" in status
+
+
+class TestRemoveKeptDirsSafety:
+    def test_skips_unexpected_layout(self, tmp_path: pathlib.Path) -> None:
+        (tmp_path / "x").mkdir()
+        trace = _trace(tmp_path / "x", "trace", _result_line())
+        result = {"cases": [{"name": "x", "arms": {"with": [_run(True, trace, {})]}}]}
+
+        bench.remove_kept_dirs(result)
+
+        assert trace.exists()

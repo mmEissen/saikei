@@ -480,6 +480,13 @@ def remove_kept_dirs(eval_result: collections.abc.Mapping[str, object]) -> None:
             if not isinstance(trace, str) or not trace:
                 continue
             kept = pathlib.Path(trace).parent.parent
+            if pathlib.Path(trace).parent.name != "out" or not kept.name.startswith(
+                "e-"
+            ):
+                click.echo(
+                    f"not removing {kept}: not a kept eval run directory", err=True
+                )
+                continue
             if not kept.exists():
                 continue
             for directory in [kept, *(p for p in kept.rglob("*") if p.is_dir())]:
@@ -500,6 +507,44 @@ def _model(eval_result: collections.abc.Mapping[str, object]) -> str:
 
 def _results_path(root: pathlib.Path, tag: str) -> pathlib.Path:
     return root / "evals" / "results" / f"{tag}.json"
+
+
+def _run_baselines(
+    root: pathlib.Path,
+    baseline: str,
+    tags: collections.abc.Sequence[str],
+    case: str | None,
+    runs: int,
+    max_cost_usd: float,
+    current: _Arm,
+    spent: float,
+) -> tuple[dict[str, CaseStats], float]:
+    """Return the baseline stats for ``baseline`` (a ref or "auto") and the new spend."""
+    previous: dict[str, CaseStats] = {}
+    if baseline != "auto":
+        arm = _run_arm(root, baseline, tags, case, runs, max_cost_usd - spent)
+        return arm.stats, spent + arm.cost_usd
+    rerun: dict[str, list[str]] = collections.defaultdict(list)
+    for tag in tags:
+        stored = TagResult.load(_results_path(root, tag))
+        if stored is None:
+            continue
+        changed = _git(
+            root, "diff", "--name-only", stored.commit, "--", "src/saikei",
+            *(f"evals/{name}" for name in stored.cases),
+        ).splitlines()  # fmt: skip
+        if baseline_valid(stored, current.claude_version, current.model, changed):
+            previous |= stored.cases
+        else:
+            rerun[stored.commit].append(tag)
+    for commit, commit_tags in rerun.items():
+        if spent >= max_cost_usd:
+            click.echo(f"baseline at {commit} skipped: the cost cap was reached")
+            continue
+        arm = _run_arm(root, commit, commit_tags, case, runs, max_cost_usd - spent)
+        spent += arm.cost_usd
+        previous |= arm.stats
+    return previous, spent
 
 
 @click.group()
@@ -541,31 +586,24 @@ def run(
 ) -> None:
     """Run the tagged cases on the working tree, compare with a baseline, store results."""
     root = pathlib.Path(_git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
+    # What is being measured: read before the run, which can take many minutes.
+    commit = _git(root, "rev-parse", "HEAD")
+    dirty = bool(_git(root, "status", "--porcelain", "--", ".", ":!evals/results"))
     current = _run_arm(root, None, tags, case, runs, max_cost_usd)
     spent = current.cost_usd
     previous: dict[str, CaseStats] = {}
-    if baseline == "auto":
-        rerun: dict[str, list[str]] = collections.defaultdict(list)
-        for tag in tags:
-            stored = TagResult.load(_results_path(root, tag))
-            if stored is None:
-                continue
-            changed = _git(
-                root, "diff", "--name-only", stored.commit, "--", "src/saikei",
-                *(f"evals/{name}" for name in stored.cases),
-            ).splitlines()  # fmt: skip
-            if baseline_valid(stored, current.claude_version, current.model, changed):
-                previous |= stored.cases
-            else:
-                rerun[stored.commit].append(tag)
-        for commit, commit_tags in rerun.items():
-            arm = _run_arm(root, commit, commit_tags, case, runs, max_cost_usd - spent)
-            spent += arm.cost_usd
-            previous |= arm.stats
+    if baseline is not None and (current.partial or spent >= max_cost_usd):
+        click.echo("baseline skipped: the cost cap was reached by the working tree")
     elif baseline is not None:
-        arm = _run_arm(root, baseline, tags, case, runs, max_cost_usd - spent)
-        spent += arm.cost_usd
-        previous = arm.stats
+        try:
+            previous, spent = _run_baselines(
+                root, baseline, tags, case, runs, max_cost_usd, current, spent
+            )
+        except (click.ClickException, subprocess.CalledProcessError) as error:
+            message = (
+                error.message if isinstance(error, click.ClickException) else error
+            )
+            click.echo(f"baseline failed: {message}")
     for line in current.problems:
         click.echo(f"eval: {line}")
     click.echo(comparison_table(previous if baseline else None, current.stats))
@@ -580,8 +618,6 @@ def run(
     if case is not None:
         click.echo("--case given: results are not stored")
         return
-    dirty = bool(_git(root, "status", "--porcelain"))
-    commit = _git(root, "rev-parse", "HEAD")
     for tag in tags:
         names = cases_for_tags(root / "evals", [tag])
         path = _results_path(root, tag)
