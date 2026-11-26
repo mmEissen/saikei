@@ -131,12 +131,12 @@ def summarise(
         errored = 0
         passed = 0
         for run in runs:
-            usage = _usage(run)
-            if run.get("error") or usage is None:
+            usage = _completed_usage(run)
+            if usage is None:
                 errored += 1
             else:
                 usages.append(usage)
-                passed += run.get("passed") is True
+                passed += _passed(run)
             for grader in _sequence(run.get("graders", [])):
                 grader = _mapping(grader)
                 grader_results[str(grader["name"])].append(grader["passed"] is True)
@@ -450,7 +450,7 @@ def failed_verdicts(eval_result: collections.abc.Mapping[str, object]) -> list[s
         runs = _sequence(_mapping(case["arms"])["with"])
         for number, run in enumerate(runs, start=1):
             run = _mapping(run)
-            if run.get("error") or _usage(run) is None:
+            if _completed_usage(run) is None:
                 reason = (
                     run.get("error") or "no result in its trace (killed or timed out?)"
                 )
@@ -663,6 +663,28 @@ def _usage(run: collections.abc.Mapping[str, object]) -> RunUsage | None:
     if not isinstance(trace, str) or not trace or not pathlib.Path(trace).exists():
         return None
     return trace_usage(pathlib.Path(trace))
+
+
+def _completed_usage(run: collections.abc.Mapping[str, object]) -> RunUsage | None:
+    """Return the usage of a run whose agent finished its turn, else ``None``.
+
+    A run the eval reports as timed out still finished when its trace has a result:
+    a background task such as ``bonsai await`` keeps headless ``claude`` running after
+    the turn ends, until the eval kills it.
+    """
+    usage = _usage(run)
+    error = run.get("error")
+    if usage is None or (error and not str(error).startswith("timed out")):
+        return None
+    return usage
+
+
+def _passed(run: collections.abc.Mapping[str, object]) -> bool:
+    """Return whether a finished run passed; a timed-out one by its graders' verdicts."""
+    if not run.get("error"):
+        return run.get("passed") is True
+    graders = [_mapping(g) for g in _sequence(run.get("graders", []))]
+    return bool(graders) and all(g["passed"] is True for g in graders)
 
 
 def _mapping(value: object) -> collections.abc.Mapping[str, object]:
