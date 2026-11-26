@@ -4,12 +4,20 @@ See ``evals/README.md`` for how to use it.
 """
 
 import collections.abc
+import contextlib
 import dataclasses
+import datetime
 import json
+import os
 import pathlib
 import re
+import shutil
 import statistics
+import subprocess
+import tempfile
 import typing
+
+import click
 
 
 @dataclasses.dataclass(frozen=True)
@@ -124,7 +132,7 @@ def summarise(
             trace = run.get("tracePath")
             usage = (
                 trace_usage(pathlib.Path(trace))
-                if isinstance(trace, str) and trace
+                if isinstance(trace, str) and trace and pathlib.Path(trace).exists()
                 else None
             )
             if run.get("error") or usage is None:
@@ -260,6 +268,286 @@ def estimate_usd(
     return per_run * runs * arms
 
 
+EVAL_FLAGS = (
+    "--ablation", "none", "--scaffold", "--trust-plugin", "--no-publish",
+    "--allow-tools", "Bash", "Edit", "Write",
+)  # fmt: skip
+DEFAULT_PYTHON = "/opt/homebrew/bin/python3.14"
+"""Python for the workspace venv: it must be readable inside the eval sandbox."""
+
+
+def assemble_suite(
+    plugin_dir: pathlib.Path, evals_dir: pathlib.Path, dest: pathlib.Path
+) -> pathlib.Path:
+    """Copy a plugin and the eval cases (without stored results) into a temp suite."""
+    suite = dest / "bonsai"
+    shutil.copytree(plugin_dir, suite)
+    shutil.copytree(
+        evals_dir, suite / "evals", ignore=shutil.ignore_patterns("results")
+    )
+    return suite
+
+
+def comparison_table(
+    baseline: collections.abc.Mapping[str, CaseStats] | None,
+    current: collections.abc.Mapping[str, CaseStats],
+) -> str:
+    """Return a per-case table of the current arm against the baseline, if any."""
+    lines: list[str] = []
+    for name, now in current.items():
+        then = baseline.get(name) if baseline is not None else None
+        lines.append(f"{name}  ({now.runs} runs, {now.errored} errored)")
+        rates = [("pass rate", now.pass_rate, then.pass_rate if then else None)]
+        rates += [
+            (f"grader {g}", rate, then.grader_pass_rates.get(g) if then else None)
+            for g, rate in now.grader_pass_rates.items()
+        ]
+        for label, rate, old in rates:
+            row = f"  {label:<28}"
+            row += f"{old:>20.2f}" if old is not None else f"{'':>20}"
+            row += f"{rate:>20.2f}"
+            if old is not None:
+                row += f"{rate - old:>+12.2f}"
+            lines.append(row)
+        stats = [
+            ("cost $", now.cost_usd, then.cost_usd if then else None, ".3f"),
+            ("input tokens", now.input_tokens, then.input_tokens if then else None, ".0f"),
+            ("output tokens", now.output_tokens, then.output_tokens if then else None, ".0f"),
+            ("turns", now.turns, then.turns if then else None, ".1f"),
+        ]  # fmt: skip
+        for label, stat, old, fmt in stats:
+            row = f"  {label:<28}"
+            row += (
+                f"{f'{old.mean:{fmt}} ± {old.stdev:{fmt}}':>20}"
+                if old is not None
+                else f"{'':>20}"
+            )
+            row += f"{f'{stat.mean:{fmt}} ± {stat.stdev:{fmt}}':>20}"
+            if old is not None:
+                row += f"{stat.mean - old.mean:>+12{fmt}}"
+                if abs(stat.mean - old.mean) <= stat.stdev + old.stdev:
+                    row += "  within noise"
+            lines.append(row)
+    header = f"  {'':<28}{'baseline':>20}{'current':>20}{'delta':>12}"
+    return "\n".join([header, *lines])
+
+
+@dataclasses.dataclass(frozen=True)
+class _Arm:
+    stats: dict[str, CaseStats]
+    cost_usd: float
+    claude_version: str
+    model: str
+    partial: bool
+
+
+def _run(
+    argv: list[str], cwd: pathlib.Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv, cwd=cwd, env=env, check=True, capture_output=True, text=True
+    )
+
+
+def _git(root: pathlib.Path, *args: str) -> str:
+    return _run(["git", *args], root).stdout.strip()
+
+
+@contextlib.contextmanager
+def _checkout(
+    root: pathlib.Path, ref: str | None, tmp: pathlib.Path
+) -> collections.abc.Generator[pathlib.Path]:
+    """Yield the working tree for ``None``, else a temporary worktree at ``ref``."""
+    if ref is None:
+        yield root
+        return
+    path = tmp / "checkout"
+    _git(root, "worktree", "add", "--detach", str(path), ref)
+    try:
+        yield path
+    finally:
+        _git(root, "worktree", "remove", "--force", str(path))
+
+
+def _run_arm(
+    root: pathlib.Path,
+    ref: str | None,
+    tags: collections.abc.Sequence[str],
+    case: str | None,
+    runs: int,
+    max_cost_usd: float,
+) -> _Arm:
+    """Run the working tree's cases against the plugin and CLI at ``ref``."""
+    with (
+        tempfile.TemporaryDirectory(prefix="bench-") as tmp_name,
+        _checkout(root, ref, pathlib.Path(tmp_name)) as checkout,
+    ):
+        tmp = pathlib.Path(tmp_name)
+        wheels = tmp / "wheel"
+        _run(["uv", "build", "--wheel", "--out-dir", str(wheels)], checkout)
+        wheel = next(wheels.glob("*.whl"))
+        suite = assemble_suite(
+            checkout / "src" / "saikei" / "claude_plugin", root / "evals", tmp / "suite"
+        )
+        env = os.environ | {
+            "PATH": f".venv/bin:{os.environ.get('PATH', '')}",
+            "EVAL_BONSAI_WHEEL": str(wheel),
+            "EVAL_SETUP": str(suite / "evals" / "setup.sh"),
+            "EVAL_PYTHON": os.environ.get("EVAL_PYTHON", DEFAULT_PYTHON),
+        }
+        json_path = tmp / "result.json"
+        argv = ["claude", "plugin", "eval", str(suite), *EVAL_FLAGS]
+        argv += [arg for tag in tags for arg in ("--tag", tag)]
+        argv += ["--case", case] if case else []
+        argv += ["--runs", str(runs), "--max-cost-usd", f"{max_cost_usd:.2f}"]
+        argv += ["--json", str(json_path)]
+        click.echo(f"running {'working tree' if ref is None else ref} …", err=True)
+        # Exit 1 means a case scored below threshold, 2 the cost cap: both still
+        # write the JSON, so its absence is the failure.
+        process = subprocess.run(
+            argv, check=False, cwd=suite, env=env, capture_output=True, text=True
+        )
+        if not json_path.exists():
+            raise click.ClickException(f"eval wrote no result:\n{process.stderr}")
+        data = _mapping(json.loads(json_path.read_text()))
+        return _Arm(
+            stats=summarise(data),
+            cost_usd=_float(data.get("costUsd", 0)),
+            claude_version=str(data.get("claudeVersion", "")),
+            model=_model(data),
+            partial=data.get("partial") is True,
+        )
+
+
+def _model(eval_result: collections.abc.Mapping[str, object]) -> str:
+    for case in _sequence(eval_result["cases"]):
+        for run in _sequence(_mapping(_mapping(case)["arms"])["with"]):
+            trace = _mapping(run).get("tracePath")
+            if isinstance(trace, str) and trace and pathlib.Path(trace).exists():
+                usage = trace_usage(pathlib.Path(trace))
+                if usage is not None and usage.model:
+                    return usage.model
+    return ""
+
+
+def _results_path(root: pathlib.Path, tag: str) -> pathlib.Path:
+    return root / "evals" / "results" / f"{tag}.json"
+
+
+@click.group()
+def main() -> None:
+    """Run bonsai's scenario benchmarks (see evals/README.md)."""
+
+
+_tags_option = click.option(
+    "--tag", "tags", multiple=True, required=True, help="Run the cases with this tag."
+)
+_runs_option = click.option(
+    "--runs", default=5, show_default=True, help="Runs per case."
+)
+_baseline_option = click.option(
+    "--baseline",
+    default=None,
+    help="Git ref to compare against, or 'auto' to use stored results while valid.",
+)
+
+
+@main.command()
+@_tags_option
+@click.option(
+    "--case",
+    default=None,
+    help="Only cases matching this glob; results are not stored.",
+)
+@_runs_option
+@click.option(
+    "--max-cost-usd", type=float, required=True, help="Hard cap for all arms together."
+)
+@_baseline_option
+def run(
+    tags: tuple[str, ...],
+    case: str | None,
+    runs: int,
+    max_cost_usd: float,
+    baseline: str | None,
+) -> None:
+    """Run the tagged cases on the working tree, compare with a baseline, store results."""
+    root = pathlib.Path(_git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
+    current = _run_arm(root, None, tags, case, runs, max_cost_usd)
+    spent = current.cost_usd
+    previous: dict[str, CaseStats] = {}
+    if baseline == "auto":
+        rerun: dict[str, list[str]] = collections.defaultdict(list)
+        for tag in tags:
+            stored = TagResult.load(_results_path(root, tag))
+            if stored is None:
+                continue
+            changed = _git(
+                root, "diff", "--name-only", stored.commit, "--", "src/saikei",
+                *(f"evals/{name}" for name in stored.cases),
+            ).splitlines()  # fmt: skip
+            if baseline_valid(stored, current.claude_version, current.model, changed):
+                previous |= stored.cases
+            else:
+                rerun[stored.commit].append(tag)
+        for commit, commit_tags in rerun.items():
+            arm = _run_arm(root, commit, commit_tags, case, runs, max_cost_usd - spent)
+            spent += arm.cost_usd
+            previous |= arm.stats
+    elif baseline is not None:
+        arm = _run_arm(root, baseline, tags, case, runs, max_cost_usd - spent)
+        spent += arm.cost_usd
+        previous = arm.stats
+    click.echo(comparison_table(previous if baseline else None, current.stats))
+    click.echo(f"spent ${spent:.2f} of ${max_cost_usd:.2f}")
+    if current.partial:
+        click.echo("cost cap hit: results are partial and not stored")
+        return
+    if case is not None:
+        click.echo("--case given: results are not stored")
+        return
+    dirty = bool(_git(root, "status", "--porcelain"))
+    commit = _git(root, "rev-parse", "HEAD")
+    for tag in tags:
+        names = cases_for_tags(root / "evals", [tag])
+        path = _results_path(root, tag)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        TagResult(
+            tag=tag,
+            commit=commit,
+            dirty=dirty,
+            claude_version=current.claude_version,
+            model=current.model,
+            runs=runs,
+            date=datetime.date.today().isoformat(),
+            cases={n: s for n, s in current.stats.items() if n in names},
+        ).save(path)
+        click.echo(f"stored {path.relative_to(root)}")
+
+
+@main.command()
+@_tags_option
+@_runs_option
+@_baseline_option
+def estimate(tags: tuple[str, ...], runs: int, baseline: str | None) -> None:
+    """Print the expected cost of a run, to ask for a budget.
+
+    With a baseline it assumes the baseline has to be rerun (the worst case).
+    """
+    root = pathlib.Path(_git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
+    cases = cases_for_tags(root / "evals", tags)
+    stored: dict[str, CaseStats] = {}
+    for tag in tags:
+        result = TagResult.load(_results_path(root, tag))
+        if result is not None:
+            stored |= result.cases
+    arms = 2 if baseline else 1
+    cost = estimate_usd(cases, stored, runs, arms)
+    click.echo(
+        f"estimated ${cost:.2f} for {len(cases)} cases × {runs} runs × {arms} arms"
+    )
+
+
 def _mapping(value: object) -> collections.abc.Mapping[str, object]:
     if not isinstance(value, dict):
         raise TypeError(f"expected a JSON object, got {value!r}")
@@ -282,3 +570,7 @@ def _int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"expected an integer, got {value!r}")
     return value
+
+
+if __name__ == "__main__":
+    main()

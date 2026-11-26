@@ -1,7 +1,9 @@
 import json
 import pathlib
+import subprocess
 
 import bench
+import click.testing
 import pytest
 
 
@@ -258,3 +260,146 @@ class TestEstimateUsd:
         )
 
         assert estimate == pytest.approx((0.2 + 0.3) * 5 * 2)  # pyright: ignore[reportUnknownMemberType] -- pytest.approx is untyped
+
+
+class TestSummariseMissingTrace:
+    def test_missing_trace_counts_as_errored(self, tmp_path: pathlib.Path) -> None:
+        result = {
+            "cases": [
+                {
+                    "name": "x",
+                    "arms": {
+                        "with": [_run(True, tmp_path / "gone.jsonl", {"g": True})]
+                    },
+                }
+            ]
+        }
+
+        case = bench.summarise(result)["x"]
+
+        assert case.errored == 1
+
+
+class TestAssembleSuite:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        plugin = tmp_path / "plugin"
+        (plugin / "skills" / "next-task").mkdir(parents=True)
+        (plugin / "skills" / "next-task" / "SKILL.md").write_text("skill")
+        evals = tmp_path / "evals"
+        (evals / "case-a").mkdir(parents=True)
+        (evals / "case-a" / "case.yaml").write_text("name: case-a\n")
+        (evals / "results").mkdir()
+        (evals / "results" / "next-task.json").write_text("{}")
+
+        suite = bench.assemble_suite(plugin, evals, tmp_path / "dest")
+
+        assert (suite / "skills" / "next-task" / "SKILL.md").read_text() == "skill"
+        assert (suite / "evals" / "case-a" / "case.yaml").exists()
+        assert not (suite / "evals" / "results").exists()
+
+
+class TestComparisonTable:
+    def test_happy_path(self) -> None:
+        baseline = {"c": _stats(cost=0.2)}
+        overlapping = {"c": _stats(cost=0.21)}
+        separated = {"c": _stats(cost=0.5)}
+
+        close = bench.comparison_table(baseline, overlapping)
+        far = bench.comparison_table(baseline, separated)
+
+        assert "cost" in close
+        assert "within noise" in close.split("cost")[1].splitlines()[0]
+        assert "within noise" not in far.split("cost")[1].splitlines()[0]
+
+    def test_without_baseline(self) -> None:
+        table = bench.comparison_table(None, {"c": _stats()})
+
+        assert "c" in table
+        assert "within noise" not in table
+
+
+class _FakeSubprocess:
+    """Stands in for ``subprocess.run``: records argv and plays git, uv and claude."""
+
+    def __init__(
+        self, root: pathlib.Path, *, partial: bool = False, fail_build: bool = False
+    ) -> None:
+        self.root = root
+        self.partial = partial
+        self.fail_build = fail_build
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, argv: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        out = ""
+        if argv[:2] == ["git", "rev-parse"]:
+            out = str(self.root) if "--show-toplevel" in argv else "abc123"
+        elif argv[:2] == ["git", "worktree"] and argv[2] == "add":
+            checkout = pathlib.Path(argv[-2])
+            (checkout / "src" / "saikei" / "claude_plugin").mkdir(parents=True)
+        elif argv[:2] == ["uv", "build"]:
+            if self.fail_build and kwargs.get("cwd") != self.root:
+                raise subprocess.CalledProcessError(1, argv)
+            out_dir = pathlib.Path(argv[argv.index("--out-dir") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "saikei-0.0.0-py3-none-any.whl").write_text("")
+        elif argv[:1] == ["claude"] and "eval" in argv:
+            json_path = pathlib.Path(argv[argv.index("--json") + 1])
+            json_path.write_text(
+                json.dumps(
+                    {
+                        "claudeVersion": "2.1.329",
+                        "costUsd": 0.1,
+                        "partial": self.partial,
+                        "cases": [],
+                    }
+                )
+            )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+
+def _repo(tmp_path: pathlib.Path) -> pathlib.Path:
+    root = tmp_path / "repo"
+    (root / "src" / "saikei" / "claude_plugin").mkdir(parents=True)
+    (root / "evals" / "case-a").mkdir(parents=True)
+    (root / "evals" / "case-a" / "case.yaml").write_text("name: case-a\ntags: [x]\n")
+    return root
+
+
+class TestRun:
+    def test_partial_result_is_not_stored(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root, partial=True)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert any(argv[:3] == ["claude", "plugin", "eval"] for argv in fake.calls)
+        assert not (root / "evals" / "results").exists()
+
+    def test_worktree_removed_on_failure(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root, fail_build=True)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main"],
+        )
+
+        assert any(argv[:3] == ["git", "worktree", "remove"] for argv in fake.calls)
+
+    def test_requires_max_cost(self) -> None:
+        result = click.testing.CliRunner().invoke(bench.main, ["run", "--tag", "x"])
+
+        assert result.exit_code != 0
+        assert "--max-cost-usd" in result.output
