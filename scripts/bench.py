@@ -7,6 +7,7 @@ import collections.abc
 import dataclasses
 import json
 import pathlib
+import re
 import statistics
 import typing
 
@@ -149,6 +150,114 @@ def summarise(
             turns=Stat.of([u.turns for u in usages]),
         )
     return stats
+
+
+IGNORED_PREFIXES = ("src/saikei/static/", "src/saikei/templates/", "src/saikei/web.py")
+"""Changes under these paths touch only the web UI, so they keep a baseline valid."""
+
+DEFAULT_COST_PER_RUN = 0.30
+"""Estimated cost of one run of a case that has no stored result yet."""
+
+_TAGS = re.compile(r"^tags:(.*)$", re.MULTILINE)
+_FLOW_LIST = re.compile(r"^\s*\[(.*)\]\s*$")
+
+
+@dataclasses.dataclass(frozen=True)
+class TagResult:
+    """The stored results of one tag's cases, as committed in ``evals/results/``."""
+
+    tag: str
+    commit: str
+    dirty: bool
+    """Whether the working tree had uncommitted changes when it ran."""
+    claude_version: str
+    model: str
+    runs: int
+    date: str
+    cases: dict[str, CaseStats]
+
+    @classmethod
+    def load(cls, path: pathlib.Path) -> TagResult | None:
+        """Return the result stored at ``path``, or ``None`` if there is none."""
+        if not path.exists():
+            return None
+        data = _mapping(json.loads(path.read_text()))
+        return cls(
+            tag=str(data["tag"]),
+            commit=str(data["commit"]),
+            dirty=data["dirty"] is True,
+            claude_version=str(data["claude_version"]),
+            model=str(data["model"]),
+            runs=_int(data["runs"]),
+            date=str(data["date"]),
+            cases={
+                name: CaseStats.from_json(_mapping(stats))
+                for name, stats in _mapping(data["cases"]).items()
+            },
+        )
+
+    def save(self, path: pathlib.Path) -> None:
+        data = dataclasses.asdict(self) | {
+            "cases": {name: stats.to_json() for name, stats in self.cases.items()}
+        }
+        path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def case_tags(case_yaml: str) -> list[str]:
+    """Return the tags of a ``case.yaml``, which must be a one-line ``tags: [a, b]``."""
+    line = _TAGS.search(case_yaml)
+    if line is None:
+        return []
+    items = _FLOW_LIST.match(line.group(1))
+    if items is None:
+        raise ValueError(
+            f"write tags on one line as tags: [a, b], got {line.group(0)!r}"
+        )
+    return [tag.strip() for tag in items.group(1).split(",") if tag.strip()]
+
+
+def cases_for_tags(
+    evals_dir: pathlib.Path, tags: collections.abc.Collection[str]
+) -> list[str]:
+    """Return the names of the cases in ``evals_dir`` that have any of ``tags``."""
+    return sorted(
+        path.parent.name
+        for path in evals_dir.glob("*/case.yaml")
+        if set(case_tags(path.read_text())) & set(tags)
+    )
+
+
+def baseline_valid(
+    result: TagResult,
+    claude_version: str,
+    model: str,
+    changed_paths: collections.abc.Collection[str],
+) -> bool:
+    """Return whether a stored result can stand in for a fresh baseline run.
+
+    ``changed_paths`` are the paths changed since ``result.commit`` in ``src/saikei``
+    and in the result's case directories.
+    """
+    return (
+        not result.dirty
+        and result.claude_version == claude_version
+        and result.model == model
+        and all(path.startswith(IGNORED_PREFIXES) for path in changed_paths)
+    )
+
+
+def estimate_usd(
+    cases: collections.abc.Collection[str],
+    stored: collections.abc.Mapping[str, CaseStats],
+    runs: int,
+    arms: int,
+) -> float:
+    """Return the expected cost of running ``cases``, from stored costs per run."""
+    per_run = sum(
+        stored[case].cost_usd.mean if case in stored else DEFAULT_COST_PER_RUN
+        for case in cases
+    )
+    return per_run * runs * arms
 
 
 def _mapping(value: object) -> collections.abc.Mapping[str, object]:
