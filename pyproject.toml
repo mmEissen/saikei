@@ -39,9 +39,11 @@ typeCheckingMode = "strict"
 pythonVersion = "3.14"
 venvPath = "."
 venv = ".venv"
+extraPaths = ["src", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = "-n auto"
 norecursedirs = [".*", "build", "dist", "scratch"]
 

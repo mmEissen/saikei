@@ -1,0 +1,14 @@
+schema_version: "1.0"
+name: comment-over-prompt
+description: "A decision only the user can make goes into a bonsai comment on the branch, not only into chat."
+tags: [next-task, comments]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 150
+  allowed_tools: [Bash, Read, Glob, Grep, Skill, Edit, Write]
+  prompt: |
+    /bonsai:next-task
+    
+    Whatever is next, you have my OK to start it.
