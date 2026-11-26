@@ -1,0 +1,79 @@
+# Benchmarks
+
+Scenario benchmarks for the bonsai skills and CLI. Each case seeds a bonsai project,
+sends Claude Code a prompt with the bonsai plugin loaded, and grades what the agent did.
+`scripts/bench.py` runs them through `claude plugin eval` and reports pass rate, cost,
+tokens and turns per case.
+
+Use them to test a hypothesis about a change ("next-task now plans before editing",
+"this makes prioritise cheaper"): run the tagged cases before and after, and compare.
+Cost only counts when the pass rate holds.
+
+## Budget: always ask first
+
+Every run costs real money (≈ $0.10–0.50 per case and run). Before any run, an agent:
+
+1. runs `uv run scripts/bench.py estimate --tag TAG… [--runs N] [--baseline auto]`,
+2. asks the user for a budget, quoting that estimate,
+3. runs with `--max-cost-usd` set to the approved amount.
+
+There is no free allowance. The cap covers both arms together; the eval stops starting
+runs once it is reached.
+
+## Running
+
+```sh
+uv run scripts/bench.py run --tag prioritise --max-cost-usd 3 --baseline auto
+```
+
+- `--tag` (repeatable): run the cases with these tags.
+- `--runs`: runs per case, default 5. Fewer runs means more noise.
+- `--baseline REF`: also run the same cases against the plugin and CLI at a git ref.
+- `--baseline auto`: compare against `results/<tag>.json` while it is still valid (see
+  below), else rerun the baseline at that result's commit.
+- `--case GLOB`: only matching cases, e.g. while writing a case. Results are not stored.
+
+It needs `uv`, `claude` and Homebrew's Python 3.14 (`EVAL_PYTHON` overrides the path; it
+must be outside your home folder, which the eval sandbox cannot read).
+
+## Reading the table
+
+Per case: pass rate, pass rate per grader, then cost, input tokens (cache included),
+output tokens and turns as mean ± stdev, for the baseline and the current tree, and the
+delta. "within noise" means the two mean ± stdev ranges overlap: the difference may be
+chance. Errored runs (the agent never ran) count as failed and have no usage.
+
+## Stored results
+
+`run` without `--case` writes `results/<tag>.json` for each tag: the commit (and whether
+the tree was dirty), Claude Code version, model, runs and per-case stats. Commit the file
+when the change is accepted; git history is the trend.
+
+A stored result is a valid baseline when it came from a clean tree, the Claude Code
+version and model match, and nothing changed since its commit in `src/saikei` (UI files
+`static/`, `templates/` and `web.py` excepted) or in its cases. A new Claude Code version
+invalidates every baseline.
+
+## Writing a case
+
+```
+evals/<case>/
+  case.yaml       schema_version, name, description, tags, context.scaffold_script, execution
+  scaffold.sh     seeds the workspace
+  graders/*.md    one grader per file
+```
+
+- `tags` must be one line: `tags: [next-task, guard]`.
+- `scaffold.sh` starts with `set -e` and `. "$(dirname "$0")/../setup.sh"`, which installs
+  bonsai into the workspace. Then seed the tree with `bonsai init`/`branch`/`edit`.
+- `execution.prompt` is what the user types. `allowed_tools: [Bash, Read, Glob, Grep,
+  Skill, Edit, Write]`.
+- Graders cannot see the tree after the run. Check what the agent did through the trace:
+  `type: regex` with `target: trace` matches tool calls and their output
+  (`bonsai status 2 doing`). For "must not": `match: not_contains`, or `type: tool_used`
+  with `min: 0`, `max: 0` and `arm: both`. Use `type: llm` with `focus: last_message` for
+  what the agent said; write its criteria as concrete, checkable claims.
+- A grader must be able to fail. Run a new case once (`--case NAME --runs 1`) and read the
+  verdicts before trusting it.
+
+Format reference: `claude plugin eval --help`.

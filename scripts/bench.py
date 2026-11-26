@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -270,21 +271,33 @@ def estimate_usd(
 
 EVAL_FLAGS = (
     "--ablation", "none", "--scaffold", "--trust-plugin", "--no-publish",
-    "--allow-tools", "Bash", "Edit", "Write",
+    "--allow-tools", "Bash", "Edit", "Write", "--keep-temp",
 )  # fmt: skip
 DEFAULT_PYTHON = "/opt/homebrew/bin/python3.14"
 """Python for the workspace venv: it must be readable inside the eval sandbox."""
 
 
 def assemble_suite(
-    plugin_dir: pathlib.Path, evals_dir: pathlib.Path, dest: pathlib.Path
+    plugin_dir: pathlib.Path,
+    evals_dir: pathlib.Path,
+    dest: pathlib.Path,
+    setup_env: collections.abc.Mapping[str, str],
 ) -> pathlib.Path:
-    """Copy a plugin and the eval cases (without stored results) into a temp suite."""
+    """Copy a plugin and the eval cases (without stored results) into a temp suite.
+
+    Scaffolds don't see the environment ``claude plugin eval`` runs in, so
+    ``setup_env`` is written as exports at the top of the copied ``setup.sh``.
+    """
     suite = dest / "bonsai"
     shutil.copytree(plugin_dir, suite)
     shutil.copytree(
         evals_dir, suite / "evals", ignore=shutil.ignore_patterns("results")
     )
+    setup = suite / "evals" / "setup.sh"
+    exports = "".join(
+        f"export {name}={shlex.quote(value)}\n" for name, value in setup_env.items()
+    )
+    setup.write_text(exports + setup.read_text())
     return suite
 
 
@@ -387,14 +400,15 @@ def _run_arm(
         _run(["uv", "build", "--wheel", "--out-dir", str(wheels)], checkout)
         wheel = next(wheels.glob("*.whl"))
         suite = assemble_suite(
-            checkout / "src" / "saikei" / "claude_plugin", root / "evals", tmp / "suite"
+            checkout / "src" / "saikei" / "claude_plugin",
+            root / "evals",
+            tmp / "suite",
+            {
+                "EVAL_BONSAI_WHEEL": str(wheel),
+                "EVAL_PYTHON": os.environ.get("EVAL_PYTHON", DEFAULT_PYTHON),
+            },
         )
-        env = os.environ | {
-            "PATH": f".venv/bin:{os.environ.get('PATH', '')}",
-            "EVAL_BONSAI_WHEEL": str(wheel),
-            "EVAL_SETUP": str(suite / "evals" / "setup.sh"),
-            "EVAL_PYTHON": os.environ.get("EVAL_PYTHON", DEFAULT_PYTHON),
-        }
+        env = os.environ | {"PATH": f".venv/bin:{os.environ.get('PATH', '')}"}
         json_path = tmp / "result.json"
         argv = ["claude", "plugin", "eval", str(suite), *EVAL_FLAGS]
         argv += [arg for tag in tags for arg in ("--tag", tag)]
@@ -410,13 +424,34 @@ def _run_arm(
         if not json_path.exists():
             raise click.ClickException(f"eval wrote no result:\n{process.stderr}")
         data = _mapping(json.loads(json_path.read_text()))
-        return _Arm(
-            stats=summarise(data),
-            cost_usd=_float(data.get("costUsd", 0)),
-            claude_version=str(data.get("claudeVersion", "")),
-            model=_model(data),
-            partial=data.get("partial") is True,
-        )
+        try:
+            return _Arm(
+                stats=summarise(data),
+                cost_usd=_float(data.get("costUsd", 0)),
+                claude_version=str(data.get("claudeVersion", "")),
+                model=_model(data),
+                partial=data.get("partial") is True,
+            )
+        finally:
+            remove_kept_dirs(data)
+
+
+def remove_kept_dirs(eval_result: collections.abc.Mapping[str, object]) -> None:
+    """Delete the run directories ``--keep-temp`` kept (``<dir>/out/trace.jsonl``).
+
+    The eval leaves them read-only, so permissions are restored first.
+    """
+    for case in _sequence(eval_result["cases"]):
+        for run in _sequence(_mapping(_mapping(case)["arms"])["with"]):
+            trace = _mapping(run).get("tracePath")
+            if not isinstance(trace, str) or not trace:
+                continue
+            kept = pathlib.Path(trace).parent.parent
+            if not kept.exists():
+                continue
+            for directory in [kept, *(p for p in kept.rglob("*") if p.is_dir())]:
+                directory.chmod(0o700)
+            shutil.rmtree(kept)
 
 
 def _model(eval_result: collections.abc.Mapping[str, object]) -> str:

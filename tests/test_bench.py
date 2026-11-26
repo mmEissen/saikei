@@ -290,12 +290,19 @@ class TestAssembleSuite:
         (evals / "case-a" / "case.yaml").write_text("name: case-a\n")
         (evals / "results").mkdir()
         (evals / "results" / "next-task.json").write_text("{}")
+        (evals / "setup.sh").write_text('uv pip install "$EVAL_BONSAI_WHEEL"\n')
 
-        suite = bench.assemble_suite(plugin, evals, tmp_path / "dest")
+        suite = bench.assemble_suite(
+            plugin, evals, tmp_path / "dest", {"EVAL_BONSAI_WHEEL": "/w/s it.whl"}
+        )
 
         assert (suite / "skills" / "next-task" / "SKILL.md").read_text() == "skill"
         assert (suite / "evals" / "case-a" / "case.yaml").exists()
         assert not (suite / "evals" / "results").exists()
+        assert (suite / "evals" / "setup.sh").read_text() == (
+            "export EVAL_BONSAI_WHEEL='/w/s it.whl'\n"
+            'uv pip install "$EVAL_BONSAI_WHEEL"\n'
+        )
 
 
 class TestComparisonTable:
@@ -365,6 +372,7 @@ def _repo(tmp_path: pathlib.Path) -> pathlib.Path:
     (root / "src" / "saikei" / "claude_plugin").mkdir(parents=True)
     (root / "evals" / "case-a").mkdir(parents=True)
     (root / "evals" / "case-a" / "case.yaml").write_text("name: case-a\ntags: [x]\n")
+    (root / "evals" / "setup.sh").write_text("")
     return root
 
 
@@ -403,3 +411,20 @@ class TestRun:
 
         assert result.exit_code != 0
         assert "--max-cost-usd" in result.output
+
+
+class TestRemoveKeptDirs:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        kept = tmp_path / "e-abc"
+        trace = _trace(tmp_path, "t", _result_line())
+        (kept / "out").mkdir(parents=True)
+        trace = trace.rename(kept / "out" / "trace.jsonl")
+        (kept / "sealed").mkdir()
+        (kept / "sealed" / "f").write_text("x")
+        (kept / "sealed").chmod(0)
+        kept.chmod(0o500)
+        result = {"cases": [{"name": "x", "arms": {"with": [_run(True, trace, {})]}}]}
+
+        bench.remove_kept_dirs(result)
+
+        assert not kept.exists()
