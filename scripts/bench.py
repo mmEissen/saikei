@@ -129,26 +129,21 @@ def summarise(
         usages: list[RunUsage] = []
         grader_results: dict[str, list[bool]] = collections.defaultdict(list)
         errored = 0
+        passed = 0
         for run in runs:
-            trace = run.get("tracePath")
-            usage = (
-                trace_usage(pathlib.Path(trace))
-                if isinstance(trace, str) and trace and pathlib.Path(trace).exists()
-                else None
-            )
+            usage = _usage(run)
             if run.get("error") or usage is None:
                 errored += 1
             else:
                 usages.append(usage)
+                passed += run.get("passed") is True
             for grader in _sequence(run.get("graders", [])):
                 grader = _mapping(grader)
                 grader_results[str(grader["name"])].append(grader["passed"] is True)
         stats[str(case["name"])] = CaseStats(
             runs=len(runs),
             errored=errored,
-            pass_rate=sum(run.get("passed") is True for run in runs) / len(runs)
-            if runs
-            else 0,
+            pass_rate=passed / len(runs) if runs else 0,
             grader_pass_rates={
                 name: sum(passed) / len(passed)
                 for name, passed in grader_results.items()
@@ -273,6 +268,8 @@ EVAL_FLAGS = (
     "--ablation", "none", "--scaffold", "--trust-plugin", "--no-publish",
     "--allow-tools", "Bash", "Edit", "Write", "--keep-temp",
 )  # fmt: skip
+_ROUTINE_EVAL_LINES = ("⚠ kept", "Note: --scaffold", "Report:", "Wrote ")
+"""Lines the eval prints on every run; anything else on stderr is shown."""
 DEFAULT_PYTHON = "/opt/homebrew/bin/python3.14"
 """Python for the workspace venv: it must be readable inside the eval sandbox."""
 
@@ -352,6 +349,9 @@ class _Arm:
     claude_version: str
     model: str
     partial: bool
+    problems: list[str]
+    """What the eval reported on stderr, without its routine notes."""
+    verdicts: list[str]
 
 
 def _run(
@@ -431,9 +431,42 @@ def _run_arm(
                 claude_version=str(data.get("claudeVersion", "")),
                 model=_model(data),
                 partial=data.get("partial") is True,
+                problems=[
+                    line
+                    for line in process.stderr.splitlines()
+                    if line.strip() and not line.startswith(_ROUTINE_EVAL_LINES)
+                ],
+                verdicts=failed_verdicts(data),
             )
         finally:
             remove_kept_dirs(data)
+
+
+def failed_verdicts(eval_result: collections.abc.Mapping[str, object]) -> list[str]:
+    """Return one line per failed grader per run: its explanation and evidence."""
+    lines: list[str] = []
+    for case in _sequence(eval_result["cases"]):
+        case = _mapping(case)
+        runs = _sequence(_mapping(case["arms"])["with"])
+        for number, run in enumerate(runs, start=1):
+            run = _mapping(run)
+            if run.get("error") or _usage(run) is None:
+                reason = (
+                    run.get("error") or "no result in its trace (killed or timed out?)"
+                )
+                lines.append(f"{case['name']} run {number} errored: {reason}")
+                continue
+            for grader in _sequence(run.get("graders", [])):
+                grader = _mapping(grader)
+                if grader["passed"] is True:
+                    continue
+                line = f"{case['name']} run {number} {grader['name']}: "
+                line += str(grader.get("explanation", ""))
+                evidence = " ".join(str(grader.get("evidence") or "").split())
+                if evidence:
+                    line += f" | {evidence[:300]}"
+                lines.append(line)
+    return lines
 
 
 def remove_kept_dirs(eval_result: collections.abc.Mapping[str, object]) -> None:
@@ -533,7 +566,13 @@ def run(
         arm = _run_arm(root, baseline, tags, case, runs, max_cost_usd - spent)
         spent += arm.cost_usd
         previous = arm.stats
+    for line in current.problems:
+        click.echo(f"eval: {line}")
     click.echo(comparison_table(previous if baseline else None, current.stats))
+    if current.verdicts:
+        click.echo("failed graders:")
+        for line in current.verdicts:
+            click.echo(f"  {line}")
     click.echo(f"spent ${spent:.2f} of ${max_cost_usd:.2f}")
     if current.partial:
         click.echo("cost cap hit: results are partial and not stored")
@@ -581,6 +620,13 @@ def estimate(tags: tuple[str, ...], runs: int, baseline: str | None) -> None:
     click.echo(
         f"estimated ${cost:.2f} for {len(cases)} cases × {runs} runs × {arms} arms"
     )
+
+
+def _usage(run: collections.abc.Mapping[str, object]) -> RunUsage | None:
+    trace = run.get("tracePath")
+    if not isinstance(trace, str) or not trace or not pathlib.Path(trace).exists():
+        return None
+    return trace_usage(pathlib.Path(trace))
 
 
 def _mapping(value: object) -> collections.abc.Mapping[str, object]:

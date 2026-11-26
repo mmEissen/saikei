@@ -364,7 +364,11 @@ class _FakeSubprocess:
                     }
                 )
             )
-        return subprocess.CompletedProcess(argv, 0, out, "")
+        err = (
+            "⚠ kept /private/tmp/e-x: …\nReport: /tmp/report.html\nWrote /tmp/r.json\n"
+            "✗ evals/bad/case.yaml: invalid case.yaml\n"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, err if "eval" in argv else "")
 
 
 def _repo(tmp_path: pathlib.Path) -> pathlib.Path:
@@ -428,3 +432,63 @@ class TestRemoveKeptDirs:
         bench.remove_kept_dirs(result)
 
         assert not kept.exists()
+
+
+class TestRunShowsEvalProblems:
+    def test_load_errors_are_shown(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert "✗ evals/bad/case.yaml: invalid case.yaml" in result.output
+        assert "⚠ kept" not in result.output
+        assert "Report:" not in result.output
+        assert "Wrote" not in result.output
+
+
+class TestFailedVerdicts:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        run = {
+            "tracePath": str(_trace(tmp_path, "t", _result_line())),
+            "graders": [
+                {"name": "ok", "passed": True},
+                {
+                    "name": "plan",
+                    "passed": False,
+                    "explanation": "judge votes: FAIL",
+                    "evidence": "I made the change.",
+                },
+            ],
+        }
+        result = {"cases": [{"name": "c", "arms": {"with": [run]}}]}
+
+        verdicts = bench.failed_verdicts(result)
+
+        assert verdicts == ["c run 1 plan: judge votes: FAIL | I made the change."]
+
+
+class TestErroredRunsFail:
+    def test_passed_run_without_usage_counts_as_failed(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        trace = _trace(tmp_path, "t", {"type": "system"})
+        result = {
+            "cases": [{"name": "x", "arms": {"with": [_run(True, trace, {"g": True})]}}]
+        }
+
+        case = bench.summarise(result)["x"]
+
+        assert (case.errored, case.pass_rate) == (1, 0.0)
+
+    def test_errored_run_is_listed(self, tmp_path: pathlib.Path) -> None:
+        run = _run(True, tmp_path / "gone.jsonl", {"g": True}) | {"error": "timed out"}
+        result = {"cases": [{"name": "x", "arms": {"with": [run]}}]}
+
+        verdicts = bench.failed_verdicts(result)
+
+        assert verdicts == ["x run 1 errored: timed out"]

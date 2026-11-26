@@ -68,11 +68,13 @@ evals/<case>/
   bonsai into the workspace. Then seed the tree with `bonsai init`/`branch`/`edit`.
 - `execution.prompt` is what the user types. `allowed_tools: [Bash, Read, Glob, Grep,
   Skill, Edit, Write]`.
-- Graders cannot see the tree after the run. Check what the agent did through the trace:
-  `type: regex` with `target: trace` matches tool calls and their output
-  (`bonsai status 2 doing`). For "must not": `match: not_contains`, or `type: tool_used`
-  with `min: 0`, `max: 0` and `arm: both`. Use `type: llm` with `focus: last_message` for
-  what the agent said; write its criteria as concrete, checkable claims.
+- Graders cannot see the tree after the run. Check what the agent ran with
+  `type: tool_used`, `tool: Bash` and `input_match: 'bonsai status 2 done'` (a regex on
+  the tool's input), with `min`/`max` and `arm: both`; `max: 0` means "must not". Don't
+  use `regex` on `target: trace` for commands: the trace also holds the agent's text, so
+  a proposed `bonsai move 4 --above 2` would match. Code edits: `tool: Edit` / `Write`
+  with `input_match: '\.py'`. Use `type: llm` with `focus: last_message` for what the
+  agent said; write its criteria as concrete, checkable claims.
 - A grader must be able to fail. Run a new case once (`--case NAME --runs 1`) and read the
   verdicts before trusting it.
 

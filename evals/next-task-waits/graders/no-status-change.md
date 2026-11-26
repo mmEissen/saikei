@@ -1,7 +1,8 @@
 ---
-type: regex
-target: trace
-match: not_contains
+type: tool_used
+tool: Bash
+input_match: 'bonsai status \d+'
+min: 0
+max: 0
 arm: both
 ---
-bonsai status \d+ (doing|done|todo)
