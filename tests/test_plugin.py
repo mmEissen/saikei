@@ -137,8 +137,8 @@ class TestSessionStartOutput:
         context = _context(tmp_path / cwd)
 
         assert "the tree is the user's plan" in context.lower()
-        assert "## What you may do without asking" in context
-        assert "## Which skill when" in context
+        assert "## What you can do without asking" in context
+        assert "## Which skill to use" in context
         assert "bonsai:using-bonsai" in context
         assert "## Commands" not in context
         assert "## Concepts" not in context
@@ -149,8 +149,8 @@ class TestSessionStartOutput:
         # the hook already put them in context: the skill must not load them again
         skill = _skill_files()["using-bonsai"]
 
-        assert "## What you may do without asking" not in skill
-        assert "## Which skill when" not in skill
+        assert "## What you can do without asking" not in skill
+        assert "## Which skill to use" not in skill
 
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
         output = plugin.session_start_output(tmp_path)
@@ -176,7 +176,7 @@ class TestSessionStartOutput:
 
         context = _context(tmp_path)
 
-        assert "## What you may do without asking" in context
+        assert "## What you can do without asking" in context
         assert "Current focus" not in context
         assert "Nothing is in progress" not in context
 
@@ -246,14 +246,14 @@ class TestHooksJson:
 # purpose: this text is in the agent's context in every session or every skill load.
 _TOKEN_BUDGETS = {
     "session-start": 480,
-    "using-bonsai": 550,
+    "using-bonsai": 625,
     "next-task": 440,
-    "split": 340,
+    "split": 380,
     "prioritise": 260,
     "capture": 210,
-    "prune": 260,
-    "comment": 460,
-    "estimate": 215,
+    "prune": 295,
+    "comment": 545,
+    "estimate": 275,
 }
 
 

@@ -1,12 +1,16 @@
 ---
 name: capture
-description: Use in a bonsai project when a new idea, bug, or follow-up comes up that is outside the current task, so it is recorded in the tree instead of forgotten or started.
+description: Use in a bonsai project when a new idea, bug, or follow-up task occurs that is not part of the current task. This skill records the item in the tree. Do not start the item.
 ---
 
 # Capture
 
-1. Do not switch to the new thing. Finish or pause the current task first.
-2. Run `bonsai list` (`bonsai list --all` if needed) and find the branch whose goal the new item contributes to. That is the parent.
-3. Propose to the user: parent, title, one-sentence goal, estimate (see `bonsai:estimate`). Wait for their OK.
-4. Run `bonsai branch PARENT_ID "TITLE" --goal "GOAL"`, then `bonsai edit estimate NEW_ID SIZE`. It ranks directly above its parent; if it belongs elsewhere, suggest a position with `bonsai:prioritise`.
-5. Return to the current task.
+1. Do not start work on the new item. Complete or stop the current task first.
+2. Run `bonsai list`. If necessary, run `bonsai list --all`.
+3. Find the branch that the new item helps to complete. That branch is the parent.
+4. Tell the user the parent, the title, a goal of one sentence, and the estimate (refer to `bonsai:estimate`).
+5. Wait for the user to agree.
+6. Run `bonsai branch PARENT_ID "TITLE" --goal "GOAL"`.
+7. Run `bonsai edit estimate NEW_ID SIZE`.
+8. The new branch is directly above its parent. If it must be in a different position, use `bonsai:prioritise`.
+9. Go back to the current task.

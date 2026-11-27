@@ -1,32 +1,38 @@
 ---
 name: comment
-description: Use in a bonsai project when a decision or unclear point is the user's to settle, when you have a note worth keeping on a branch, or when `bonsai show` lists threads - explains how to ask, reply, and wait for answers in branch threads.
+description: Use in a bonsai project when the user must make a decision, when a point is not clear, when a note about a branch is important, or when `bonsai show` shows threads. This skill tells you how to ask, reply, and wait for answers in branch threads.
 ---
 
 # Comment
 
-Threads are conversations between you and the user on a branch, in markdown: questions, answers, notes. Not part of the plan: undo never touches them, and they cannot be edited or deleted.
+A thread is a conversation between you and the user on a branch. Threads contain questions, answers, and notes, in markdown. Threads are not part of the plan. Undo does not change threads. You cannot edit or delete a thread.
 
 ## Commands
 
 ```
-bonsai comment ID TEXT    # start a thread on branch ID; prints the thread id
+bonsai comment ID TEXT    # start a thread on branch ID, show the thread ID
 bonsai reply THREAD TEXT  # add a comment to a thread
-bonsai await THREAD       # block until the user replies, print the reply
-bonsai show ID            # read a branch's threads
+bonsai await THREAD       # wait for the reply of the user, then show it
+bonsai show ID            # show the threads of a branch
 ```
 
-All free: no OK needed.
+You do not have to ask the user before you use these commands.
 
-## Asking
+## Ask a question
 
-1. Decision is the user's, or something is unclear: `bonsai comment ID "QUESTION"` on the branch it concerns. One question per thread. Say what you would pick and why.
-2. Tell the user in chat that you asked, and on which branch.
-3. Keep working on what does not depend on the answer.
-4. Need the answer to go on: run `bonsai await THREAD` with `run_in_background` (it never times out; foreground Bash dies after 10 minutes). The user sees a dot on the branch while it runs. Continue when it prints the reply.
+1. If the user must make a decision, or a point is not clear, run `bonsai comment ID "QUESTION"`. Use the branch that the question is about.
+2. Put one question in each thread.
+3. In the question, tell the user your recommendation and the reason.
+4. In the chat, tell the user that you asked a question. Tell the user the branch.
+5. Continue with the work that does not need the answer.
+6. If you cannot continue without the answer, run `bonsai await THREAD` with `run_in_background`.
+   - `bonsai await` has no timeout. A foreground Bash command stops after 10 minutes.
+   - While the command runs, the user sees a dot on the branch.
+7. When the command shows the reply, continue.
 
-## Reading and replying
+## Read and reply
 
-- `bonsai show ID` lists threads. The user may start threads for you: read them when you pick up a branch.
-- Answer in the same thread with `bonsai reply THREAD "TEXT"`, not a new thread.
-- A reply that changes the plan: append the decision to the branch details (`bonsai edit details ID TEXT --append`), so it does not live only in the thread.
+- `bonsai show ID` shows the threads of a branch.
+- The user can start threads for you. When you start work on a branch, read its threads.
+- To answer, run `bonsai reply THREAD "TEXT"` in the same thread. Do not start a new thread.
+- If a reply changes the plan, add the decision to the branch details with `bonsai edit details ID TEXT --append`. Then the decision is not only in the thread.

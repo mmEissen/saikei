@@ -1,21 +1,22 @@
 ---
 name: estimate
-description: Use in a bonsai project when a branch needs an estimate - it shows `Estimate: -`, or you are proposing new branches in a split or capture.
+description: Use in a bonsai project when a branch needs an estimate. Examples - the branch shows `Estimate: -`, or you tell the user about new branches in a split or capture.
 ---
 
 # Estimate
 
-An estimate is how long one engineer would take to complete the branch, doing all of it: code, tests, migration, UI, docs, review. Not how long you would take.
+An estimate is the time that one engineer needs to complete all of the branch. This includes code, tests, migration, UI, documentation, and review. It is not the time that you need.
 
-| Size | Engineer time |
-|------|---------------|
-| XS   | ≪ 1 hour      |
-| S    | ~ 1 hour      |
-| M    | ~ 1 day       |
-| L    | ~ 1 week      |
-| XL   | ≫ 1 week      |
+| Size | Time for one engineer |
+|------|-----------------------|
+| XS   | ≪ 1 hour              |
+| S    | ~ 1 hour              |
+| M    | ~ 1 day               |
+| L    | ~ 1 week              |
+| XL   | ≫ 1 week              |
 
-- Between two sizes, pick the closer one.
-- XL is too big to start: split it first (`bonsai:split`).
-- Sizes don't add up: a parent has its own estimate, or none.
-- Set it with `bonsai edit estimate ID SIZE`; `-` clears it. Free: no OK needed.
+- If the time is between two sizes, use the nearer size.
+- An XL branch is too large to start. Split it first (refer to `bonsai:split`).
+- Sizes do not add up. A parent has its own estimate, or no estimate.
+- To set the estimate, run `bonsai edit estimate ID SIZE`. To remove the estimate, use `-` as the size.
+- You do not have to ask the user before you set an estimate.

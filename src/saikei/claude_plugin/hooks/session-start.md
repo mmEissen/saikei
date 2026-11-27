@@ -1,23 +1,23 @@
 # Using bonsai
 
-This project plans its work as a tree, managed with the `bonsai` CLI. The user gardens the tree with you: splitting goals, ordering them, pruning dead ones. The tree is the user's plan, so you read it freely but change its shape only with their OK.
+This project keeps its plan as a tree. The `bonsai` CLI manages the tree. The user and you work on the tree together: you split goals, put them in order, and prune branches that are not necessary. The tree is the user's plan. You can read the tree at any time. Change the structure of the tree only when the user agrees.
 
 {focus}
 
-## What you may do without asking
+## What you can do without asking
 
-- Free: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`, `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai edit estimate`, `bonsai comment`, `bonsai reply`, `bonsai await`
-- Ask the user first: `bonsai status ID todo`, `bonsai branch`, `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`, `bonsai edit details` without `--append`. Propose the exact change (titles, goals, positions), apply it after they agree.
-- `--confirm TOKEN`: some commands change nothing and exit with an error showing the change they would make and a token. That is expected, not a failure. Show the user that change; run with `--confirm TOKEN` only after they agree. Never confirm on your own.
+- You can use these commands at any time: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`, `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai edit estimate`, `bonsai comment`, `bonsai reply`, `bonsai await`
+- Ask the user before you use these commands: `bonsai status ID todo`, `bonsai branch`, `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`, `bonsai edit details` without `--append`. Tell the user the exact change (titles, goals, positions). Do the change after the user agrees.
+- `--confirm TOKEN`: Some commands do not make a change. They stop with an error that shows the change and a token. This is correct, not a failure. Show the change to the user. Run the command with `--confirm TOKEN` only after the user agrees. Do not confirm without the user.
 
-## Which skill when
+## Which skill to use
 
-- Starting work, or "what's next?": `bonsai:next-task`
-- A goal is too big to start, or needs a plan: `bonsai:split`
-- Changing what comes first: `bonsai:prioritise`
-- A new idea or problem comes up mid-task: `bonsai:capture`
-- A branch is no longer relevant: `bonsai:prune`
+- You start work, or the user asks for the next task: `bonsai:next-task`
+- A goal is too large to start, or needs a plan: `bonsai:split`
+- The order of work must change: `bonsai:prioritise`
+- A new idea or problem occurs during a task: `bonsai:capture`
+- A branch is not necessary now: `bonsai:prune`
 - A branch needs an estimate: `bonsai:estimate`
-- A question for the user, or threads to read and answer: `bonsai:comment`
+- You have a question for the user, or threads to read and answer: `bonsai:comment`
 
-Load the `bonsai:using-bonsai` skill before running `bonsai` commands: it explains the tree's concepts and lists the commands.
+Before you run `bonsai` commands, load the `bonsai:using-bonsai` skill. It tells about the concepts of the tree and shows the commands.

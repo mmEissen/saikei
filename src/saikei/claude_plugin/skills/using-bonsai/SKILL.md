@@ -1,38 +1,38 @@
 ---
 name: using-bonsai
-description: Use in any project with a `.bonsai/` folder before running `bonsai` commands - explains the bonsai project tree and lists the `bonsai` CLI commands.
+description: Use in a project that has a `.bonsai/` folder, before you run `bonsai` commands. This skill tells about the bonsai project tree and shows the `bonsai` CLI commands.
 ---
 
 # Using bonsai
 
 ## Concepts
 
-- **Trunk:** the root, the project as a whole and its goal.
-- **Branch:** node with deliverable goal. Contributes to parent goal.
-- **Goal and details:** Goal: one line, says why. Details: context, decisions, file links (repo-relative paths), as markdown.
-- **Status:** `todo`, `doing`, `done`. One branch is doing (the focus), plus its ancestors. A branch can only be done when all its descendants are done.
-- **Estimate:** Effort in t-shirt sizes. `-` -> No estimate. See `bonsai:estimate`
-- **Priority** is a row: higher row = higher priority. `bonsai list` shows it as RANK, 0 is highest.
-  - A child always ranks above its parent.
-  - Done branches never move.
-- **Pruned:** moved to the compost, restorable. See `bonsai:prune`
-- **Threads:** Conversations between you and the user. See `bonsai:comment`
+- **Trunk:** The root of the tree. It is the project and its goal.
+- **Branch:** A node with a goal that gives a result. The branch helps to complete the goal of its parent.
+- **Goal and details:** The goal is one line. It tells why the branch is necessary. The details contain context, decisions, and links to files (paths from the repository root), in markdown.
+- **Status:** `todo`, `doing`, or `done`. One branch is `doing` (the focus), and its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
+- **Estimate:** The size of the work, from XS to XL. `-` means no estimate. Refer to `bonsai:estimate`.
+- **Priority:** Each branch is in a row. A higher row has a higher priority. `bonsai list` shows the row as RANK. 0 is the highest.
+  - A child is always above its parent.
+  - Done branches do not move.
+- **Pruned:** A pruned branch is in the compost. You can restore it. Refer to `bonsai:prune`.
+- **Threads:** Conversations between you and the user. Refer to `bonsai:comment`.
 
 ## Commands
 
 ```
-bonsai list [--all]                       # to-do and doing by priority (--all adds done)
+bonsai list [--all]                       # todo and doing branches, by priority (--all adds done branches)
 bonsai show ID                            # one branch as markdown: status, parent, children, goal, details, threads
 bonsai status ID todo|doing|done [--confirm TOKEN]
-bonsai branch PARENT_ID TITLE [--goal TEXT]   # prints the new id
+bonsai branch PARENT_ID TITLE [--goal TEXT]   # shows the new ID
 bonsai move ID --above|--below OTHER
-bonsai reparent ID PARENT [--confirm TOKEN]   # moves directly above PARENT
+bonsai reparent ID PARENT [--confirm TOKEN]   # moves the branch directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
-bonsai edit details ID TEXT [--append]   # --append adds after a blank line
-bonsai edit estimate ID XS|S|M|L|XL|-     # - clears
+bonsai edit details ID TEXT [--append]   # --append adds the text after an empty line
+bonsai edit estimate ID XS|S|M|L|XL|-     # - removes the estimate
 bonsai prune ID [--confirm TOKEN]
-bonsai compost                            # pruned branches, newest first, sub-branches indented
-bonsai restore ID PARENT                  # back from the compost, directly above PARENT
+bonsai compost                            # pruned branches, newest first; sub-branches have an indent
+bonsai restore ID PARENT                  # moves the branch from the compost to directly above PARENT
 bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
 ```
