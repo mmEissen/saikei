@@ -555,3 +555,52 @@ class TestRemoveKeptDirsSafety:
         bench.remove_kept_dirs(result)
 
         assert trace.exists()
+
+
+class TestTimedOutAfterResult:
+    """A background task (e.g. ``bonsai await``) keeps headless claude alive after the
+    agent's turn ended; the eval then reports a timeout although the run finished."""
+
+    def _result(
+        self, trace: pathlib.Path, graders: dict[str, bool]
+    ) -> dict[str, object]:
+        run = _run(False, trace, graders) | {"error": "timed out after 90s"}
+        return {"cases": [{"name": "x", "arms": {"with": [run]}}]}
+
+    def test_counts_as_completed(self, tmp_path: pathlib.Path) -> None:
+        trace = _trace(tmp_path, "t", _result_line(cost=0.18))
+
+        case = bench.summarise(self._result(trace, {"g": True, "h": True}))["x"]
+
+        assert (case.errored, case.pass_rate) == (0, 1.0)
+        assert case.cost_usd == bench.Stat(0.18, 0)
+
+    def test_fails_when_a_grader_fails(self, tmp_path: pathlib.Path) -> None:
+        trace = _trace(tmp_path, "t", _result_line())
+
+        case = bench.summarise(self._result(trace, {"g": True, "h": False}))["x"]
+
+        assert (case.errored, case.pass_rate) == (0, 0.0)
+
+    def test_not_listed_as_errored(self, tmp_path: pathlib.Path) -> None:
+        trace = _trace(tmp_path, "t", _result_line())
+
+        verdicts = bench.failed_verdicts(self._result(trace, {"g": True}))
+
+        assert verdicts == []
+
+    def test_other_errors_still_count(self, tmp_path: pathlib.Path) -> None:
+        trace = _trace(tmp_path, "t", _result_line())
+        result = self._result(trace, {"g": True})
+        run = _mapping_run(result)
+        run["error"] = "exit 1: spend limit"
+
+        case = bench.summarise(result)["x"]
+
+        assert case.errored == 1
+
+
+def _mapping_run(result: dict[str, object]) -> dict[str, object]:
+    cases = result["cases"]
+    assert isinstance(cases, list)
+    return cases[0]["arms"]["with"][0]  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType] -- test fixture built above

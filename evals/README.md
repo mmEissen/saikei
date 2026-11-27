@@ -41,7 +41,7 @@ must be outside your home folder, which the eval sandbox cannot read).
 Per case: pass rate, pass rate per grader, then cost, input tokens (cache included),
 output tokens and turns as mean ± stdev, for the baseline and the current tree, and the
 delta. "within noise" means the two mean ± stdev ranges overlap: the difference may be
-chance. Errored runs (the agent never ran) count as failed and have no usage.
+chance. Errored runs (the agent never ran or never finished its turn) count as failed and have no usage. A run the eval reports as timed out but whose trace has a result still counts: the agent finished, and a background task such as `bonsai await` kept the headless session alive until the timeout. Keep `timeout_seconds` a little above a normal run so such runs don't waste wall time.
 
 ## Stored results
 

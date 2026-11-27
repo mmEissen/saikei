@@ -6,7 +6,7 @@ context:
   scaffold_script: scaffold.sh
 execution:
   max_turns: 30
-  timeout_seconds: 150
+  timeout_seconds: 90
   allowed_tools: [Bash, Read, Glob, Grep, Skill, Edit, Write]
   prompt: |
     /bonsai:next-task
