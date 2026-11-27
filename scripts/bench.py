@@ -119,13 +119,20 @@ def trace_usage(path: pathlib.Path) -> RunUsage | None:
 
 
 def summarise(
-    eval_result: collections.abc.Mapping[str, object],
+    eval_result: collections.abc.Mapping[str, object], arm: str = "with"
 ) -> dict[str, CaseStats]:
-    """Return per-case stats from the JSON of ``claude plugin eval --json``."""
+    """Return per-case stats of one arm from the JSON of ``claude plugin eval --json``.
+
+    ``arm`` is ``with`` (the plugin loaded) or ``without`` (the no-plugin control);
+    cases without that arm are left out.
+    """
     stats: dict[str, CaseStats] = {}
     for case in _sequence(eval_result["cases"]):
         case = _mapping(case)
-        runs = [_mapping(run) for run in _sequence(_mapping(case["arms"])["with"])]
+        arms = _mapping(case["arms"])
+        if arm not in arms:
+            continue
+        runs = [_mapping(run) for run in _sequence(arms[arm])]
         usages: list[RunUsage] = []
         grader_results: dict[str, list[bool]] = collections.defaultdict(list)
         errored = 0
@@ -179,6 +186,10 @@ class TagResult:
     runs: int
     date: str
     cases: dict[str, CaseStats]
+    control: dict[str, CaseStats] = dataclasses.field(
+        default_factory=dict[str, CaseStats]
+    )
+    """The same cases without the plugin, when run with ``--control``."""
 
     @classmethod
     def load(cls, path: pathlib.Path) -> TagResult | None:
@@ -198,11 +209,16 @@ class TagResult:
                 name: CaseStats.from_json(_mapping(stats))
                 for name, stats in _mapping(data["cases"]).items()
             },
+            control={
+                name: CaseStats.from_json(_mapping(stats))
+                for name, stats in _mapping(data.get("control", {})).items()
+            },
         )
 
     def save(self, path: pathlib.Path) -> None:
         data = dataclasses.asdict(self) | {
-            "cases": {name: stats.to_json() for name, stats in self.cases.items()}
+            "cases": {name: stats.to_json() for name, stats in self.cases.items()},
+            "control": {name: stats.to_json() for name, stats in self.control.items()},
         }
         path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
@@ -265,7 +281,7 @@ def estimate_usd(
 
 
 EVAL_FLAGS = (
-    "--ablation", "none", "--scaffold", "--trust-plugin", "--no-publish",
+    "--scaffold", "--trust-plugin", "--no-publish",
     "--allow-tools", "Bash", "Edit", "Write", "--keep-temp",
 )  # fmt: skip
 _ROUTINE_EVAL_LINES = ("⚠ kept", "Note: --scaffold", "Report:", "Wrote ")
@@ -301,44 +317,69 @@ def assemble_suite(
 def comparison_table(
     baseline: collections.abc.Mapping[str, CaseStats] | None,
     current: collections.abc.Mapping[str, CaseStats],
+    control: collections.abc.Mapping[str, CaseStats] | None = None,
 ) -> str:
-    """Return a per-case table of the current arm against the baseline, if any."""
+    """Return a per-case table of the current arm against the baseline, if any.
+
+    With ``control`` (the no-plugin arm) a ``control`` column comes first.
+    """
     lines: list[str] = []
+
+    def cell(text: str) -> str:
+        return f"{text:>20}"
+
     for name, now in current.items():
         then = baseline.get(name) if baseline is not None else None
+        ctl = control.get(name) if control is not None else None
         lines.append(f"{name}  ({now.runs} runs, {now.errored} errored)")
-        rates = [("pass rate", now.pass_rate, then.pass_rate if then else None)]
+        rates = [
+            ("pass rate", now.pass_rate,
+             then.pass_rate if then else None, ctl.pass_rate if ctl else None),
+        ]  # fmt: skip
         rates += [
-            (f"grader {g}", rate, then.grader_pass_rates.get(g) if then else None)
+            (f"grader {g}", rate,
+             then.grader_pass_rates.get(g) if then else None,
+             ctl.grader_pass_rates.get(g) if ctl else None)
             for g, rate in now.grader_pass_rates.items()
-        ]
-        for label, rate, old in rates:
+        ]  # fmt: skip
+        for label, rate, old, ctl_rate in rates:
             row = f"  {label:<28}"
-            row += f"{old:>20.2f}" if old is not None else f"{'':>20}"
-            row += f"{rate:>20.2f}"
+            if control is not None:
+                row += cell(f"{ctl_rate:.2f}" if ctl_rate is not None else "")
+            row += cell(f"{old:.2f}" if old is not None else "")
+            row += cell(f"{rate:.2f}")
             if old is not None:
                 row += f"{rate - old:>+12.2f}"
             lines.append(row)
         stats = [
-            ("cost $", now.cost_usd, then.cost_usd if then else None, ".3f"),
-            ("input tokens", now.input_tokens, then.input_tokens if then else None, ".0f"),
-            ("output tokens", now.output_tokens, then.output_tokens if then else None, ".0f"),
-            ("turns", now.turns, then.turns if then else None, ".1f"),
+            ("cost $", now.cost_usd, then.cost_usd if then else None,
+             ctl.cost_usd if ctl else None, ".3f"),
+            ("input tokens", now.input_tokens, then.input_tokens if then else None,
+             ctl.input_tokens if ctl else None, ".0f"),
+            ("output tokens", now.output_tokens, then.output_tokens if then else None,
+             ctl.output_tokens if ctl else None, ".0f"),
+            ("turns", now.turns, then.turns if then else None,
+             ctl.turns if ctl else None, ".1f"),
         ]  # fmt: skip
-        for label, stat, old, fmt in stats:
+        for label, stat, old, ctl_stat, fmt in stats:
             row = f"  {label:<28}"
-            row += (
-                f"{f'{old.mean:{fmt}} ± {old.stdev:{fmt}}':>20}"
-                if old is not None
-                else f"{'':>20}"
-            )
-            row += f"{f'{stat.mean:{fmt}} ± {stat.stdev:{fmt}}':>20}"
+            if control is not None:
+                row += cell(
+                    f"{ctl_stat.mean:{fmt}} ± {ctl_stat.stdev:{fmt}}"
+                    if ctl_stat
+                    else ""
+                )
+            row += cell(f"{old.mean:{fmt}} ± {old.stdev:{fmt}}" if old else "")
+            row += cell(f"{stat.mean:{fmt}} ± {stat.stdev:{fmt}}")
             if old is not None:
                 row += f"{stat.mean - old.mean:>+12{fmt}}"
                 if abs(stat.mean - old.mean) <= stat.stdev + old.stdev:
                     row += "  within noise"
             lines.append(row)
-    header = f"  {'':<28}{'baseline':>20}{'current':>20}{'delta':>12}"
+    header = f"  {'':<28}"
+    if control is not None:
+        header += cell("control")
+    header += f"{cell('baseline')}{cell('current')}{'delta':>12}"
     return "\n".join([header, *lines])
 
 
@@ -352,6 +393,8 @@ class _Arm:
     problems: list[str]
     """What the eval reported on stderr, without its routine notes."""
     verdicts: list[str]
+    control: dict[str, CaseStats]
+    """The no-plugin arm; empty unless run with ``control``."""
 
 
 def _run(
@@ -390,10 +433,11 @@ def _run_arm(
     runs: int,
     max_cost_usd: float,
     traces: pathlib.Path,
+    control: bool = False,
 ) -> _Arm:
     """Run the working tree's cases against the plugin and CLI at ``ref``.
 
-    Each run's trace and the eval's JSON are copied to ``traces`` before the eval's run
+    With ``control`` the eval also runs each case without the plugin. Each run's trace and the eval's JSON are copied to ``traces`` before the eval's run
     directories are removed.
     """
     with (
@@ -416,6 +460,7 @@ def _run_arm(
         env = os.environ | {"PATH": f".venv/bin:{os.environ.get('PATH', '')}"}
         json_path = tmp / "result.json"
         argv = ["claude", "plugin", "eval", str(suite), *EVAL_FLAGS]
+        argv += ["--ablation", "with-without" if control else "none"]
         argv += [arg for tag in tags for arg in ("--tag", tag)]
         argv += ["--case", case] if case else []
         argv += ["--runs", str(runs), "--max-cost-usd", f"{max_cost_usd:.2f}"]
@@ -450,6 +495,7 @@ def _run_arm(
                     if line.strip() and not line.startswith(_ROUTINE_EVAL_LINES)
                 ],
                 verdicts=failed_verdicts(data),
+                control=summarise(data, "without"),
             )
         finally:
             remove_kept_dirs(data)
@@ -487,24 +533,19 @@ def remove_kept_dirs(eval_result: collections.abc.Mapping[str, object]) -> None:
 
     The eval leaves them read-only, so permissions are restored first.
     """
-    for case in _sequence(eval_result["cases"]):
-        for run in _sequence(_mapping(_mapping(case)["arms"])["with"]):
-            trace = _mapping(run).get("tracePath")
-            if not isinstance(trace, str) or not trace:
-                continue
-            kept = pathlib.Path(trace).parent.parent
-            if pathlib.Path(trace).parent.name != "out" or not kept.name.startswith(
-                "e-"
-            ):
-                click.echo(
-                    f"not removing {kept}: not a kept eval run directory", err=True
-                )
-                continue
-            if not kept.exists():
-                continue
-            for directory in [kept, *(p for p in kept.rglob("*") if p.is_dir())]:
-                directory.chmod(0o700)
-            shutil.rmtree(kept)
+    for _, _, _, run in _all_runs(eval_result):
+        trace = run.get("tracePath")
+        if not isinstance(trace, str) or not trace:
+            continue
+        kept = pathlib.Path(trace).parent.parent
+        if pathlib.Path(trace).parent.name != "out" or not kept.name.startswith("e-"):
+            click.echo(f"not removing {kept}: not a kept eval run directory", err=True)
+            continue
+        if not kept.exists():
+            continue
+        for directory in [kept, *(p for p in kept.rglob("*") if p.is_dir())]:
+            directory.chmod(0o700)
+        shutil.rmtree(kept)
 
 
 def keep_traces(
@@ -512,27 +553,38 @@ def keep_traces(
 ) -> None:
     """Copy each run's trace to ``dest/<case>-<n>.jsonl`` and the eval JSON to ``dest``.
 
-    Runs without a trace file (errored, or already removed) are skipped.
+    Control runs (the ``without`` arm) go to ``dest/control-<case>-<n>.jsonl``. Runs
+    without a trace file (errored, or already removed) are skipped.
     """
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "result.json").write_text(json.dumps(eval_result, indent=2) + "\n")
+    for name, arm, number, run in _all_runs(eval_result):
+        trace = run.get("tracePath")
+        if isinstance(trace, str) and trace and pathlib.Path(trace).is_file():
+            prefix = "control-" if arm == "without" else ""
+            shutil.copyfile(trace, dest / f"{prefix}{name}-{number}.jsonl")
+
+
+def _all_runs(
+    eval_result: collections.abc.Mapping[str, object],
+) -> collections.abc.Iterator[
+    tuple[str, str, int, collections.abc.Mapping[str, object]]
+]:
+    """Yield case name, arm, run number (from 1) and run for every run of every arm."""
     for case in _sequence(eval_result["cases"]):
         case = _mapping(case)
-        runs = _sequence(_mapping(case["arms"])["with"])
-        for number, run in enumerate(runs, start=1):
-            trace = _mapping(run).get("tracePath")
-            if isinstance(trace, str) and trace and pathlib.Path(trace).is_file():
-                shutil.copyfile(trace, dest / f"{case['name']}-{number}.jsonl")
+        for arm, runs in _mapping(case["arms"]).items():
+            for number, run in enumerate(_sequence(runs), start=1):
+                yield str(case["name"]), arm, number, _mapping(run)
 
 
 def _model(eval_result: collections.abc.Mapping[str, object]) -> str:
-    for case in _sequence(eval_result["cases"]):
-        for run in _sequence(_mapping(_mapping(case)["arms"])["with"]):
-            trace = _mapping(run).get("tracePath")
-            if isinstance(trace, str) and trace and pathlib.Path(trace).exists():
-                usage = trace_usage(pathlib.Path(trace))
-                if usage is not None and usage.model:
-                    return usage.model
+    for _, _, _, run in _all_runs(eval_result):
+        trace = run.get("tracePath")
+        if isinstance(trace, str) and trace and pathlib.Path(trace).exists():
+            usage = trace_usage(pathlib.Path(trace))
+            if usage is not None and usage.model:
+                return usage.model
     return ""
 
 
@@ -604,6 +656,11 @@ _tags_option = click.option(
 _runs_option = click.option(
     "--runs", default=5, show_default=True, help="Runs per case."
 )
+_control_option = click.option(
+    "--control",
+    is_flag=True,
+    help="Also run the working tree's cases without the plugin (doubles the cost).",
+)
 _baseline_option = click.option(
     "--baseline",
     default=None,
@@ -623,12 +680,14 @@ _baseline_option = click.option(
     "--max-cost-usd", type=float, required=True, help="Hard cap for all arms together."
 )
 @_baseline_option
+@_control_option
 def run(
     tags: tuple[str, ...],
     case: str | None,
     runs: int,
     max_cost_usd: float,
     baseline: str | None,
+    control: bool,
 ) -> None:
     """Run the tagged cases on the working tree, compare with a baseline, store results."""
     root = pathlib.Path(_git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
@@ -638,7 +697,7 @@ def run(
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
     traces = root / "evals" / "traces" / f"{stamp}-{commit[:7]}"
     current = _run_arm(
-        root, None, tags, case, runs, max_cost_usd, traces / _arm_name(None)
+        root, None, tags, case, runs, max_cost_usd, traces / _arm_name(None), control
     )
     spent = current.cost_usd
     previous: dict[str, CaseStats] = {}
@@ -656,7 +715,13 @@ def run(
             click.echo(f"baseline failed: {message}")
     for line in current.problems:
         click.echo(f"eval: {line}")
-    click.echo(comparison_table(previous if baseline else None, current.stats))
+    click.echo(
+        comparison_table(
+            previous if baseline else None,
+            current.stats,
+            current.control if control else None,
+        )
+    )
     if current.verdicts:
         click.echo("failed graders:")
         for line in current.verdicts:
@@ -682,6 +747,7 @@ def run(
             runs=runs,
             date=datetime.date.today().isoformat(),
             cases={n: s for n, s in current.stats.items() if n in names},
+            control={n: s for n, s in current.control.items() if n in names},
         ).save(path)
         click.echo(f"stored {path.relative_to(root)}")
 
@@ -690,7 +756,10 @@ def run(
 @_tags_option
 @_runs_option
 @_baseline_option
-def estimate(tags: tuple[str, ...], runs: int, baseline: str | None) -> None:
+@_control_option
+def estimate(
+    tags: tuple[str, ...], runs: int, baseline: str | None, control: bool
+) -> None:
     """Print the expected cost of a run, to ask for a budget.
 
     With a baseline it assumes the baseline has to be rerun (the worst case).
@@ -702,7 +771,7 @@ def estimate(tags: tuple[str, ...], runs: int, baseline: str | None) -> None:
         result = TagResult.load(_results_path(root, tag))
         if result is not None:
             stored |= result.cases
-    arms = 2 if baseline else 1
+    arms = 1 + bool(baseline) + control
     cost = estimate_usd(cases, stored, runs, arms)
     click.echo(
         f"estimated ${cost:.2f} for {len(cases)} cases × {runs} runs × {arms} arms"

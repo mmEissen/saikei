@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import pathlib
 import subprocess
@@ -358,13 +359,18 @@ class _FakeSubprocess:
             (out_dir / "saikei-0.0.0-py3-none-any.whl").write_text("")
         elif argv[:1] == ["claude"] and "eval" in argv:
             json_path = pathlib.Path(argv[argv.index("--json") + 1])
+            cases: list[dict[str, object]] = []
+            if argv[argv.index("--ablation") + 1] == "with-without":
+                no_run = _run(False, None, {})
+                arms = {"with": [no_run], "without": [no_run]}
+                cases = [{"name": "case-a", "arms": arms}]
             json_path.write_text(
                 json.dumps(
                     {
                         "claudeVersion": "2.1.329",
                         "costUsd": 0.1,
                         "partial": self.partial,
-                        "cases": [],
+                        "cases": cases,
                     }
                 )
             )
@@ -707,3 +713,131 @@ def _mapping_run(result: dict[str, object]) -> dict[str, object]:
     cases = result["cases"]
     assert isinstance(cases, list)
     return cases[0]["arms"]["with"][0]  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType] -- test fixture built above
+
+
+class TestControl:
+    def test_summarise_without_arm(self, tmp_path: pathlib.Path) -> None:
+        a = _trace(tmp_path, "a", _result_line(cost=0.1))
+        b = _trace(tmp_path, "b", _result_line(cost=0.3))
+        result = {
+            "cases": [
+                {
+                    "name": "x",
+                    "arms": {
+                        "with": [_run(True, a, {"g": True})],
+                        "without": [_run(False, b, {"g": False})],
+                    },
+                }
+            ]
+        }
+
+        control = bench.summarise(result, "without")["x"]
+
+        assert (control.pass_rate, control.cost_usd) == (0.0, bench.Stat(0.3, 0))
+
+    def test_summarise_missing_arm_is_empty(self, tmp_path: pathlib.Path) -> None:
+        a = _trace(tmp_path, "a", _result_line())
+        result = {"cases": [{"name": "x", "arms": {"with": [_run(True, a, {})]}}]}
+
+        assert bench.summarise(result, "without") == {}
+
+    def test_tag_result_round_trip_with_control(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "r.json"
+        result = dataclasses.replace(
+            _tag_result(), control={"next-task-waits": _stats(cost=0.5)}
+        )
+
+        result.save(path)
+
+        assert bench.TagResult.load(path) == result
+
+    def test_load_without_control(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "r.json"
+        _tag_result().save(path)
+        data = json.loads(path.read_text())
+        del data["control"]
+        path.write_text(json.dumps(data))
+
+        loaded = bench.TagResult.load(path)
+
+        assert loaded is not None and loaded.control == {}
+
+    def test_comparison_table_control_column(self) -> None:
+        control = {"c": dataclasses.replace(_stats(), pass_rate=0.25)}
+
+        table = bench.comparison_table(None, {"c": _stats()}, control)
+
+        assert "control" in table.splitlines()[0]
+        assert "0.25" in table.split("pass rate")[1].splitlines()[0]
+
+    def test_run_control_flag(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main",
+             "--control"],
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        ablations = [
+            argv[argv.index("--ablation") + 1] for argv in fake.calls if "eval" in argv
+        ]
+        assert ablations == ["with-without", "none"]
+        stored = json.loads((root / "evals" / "results" / "x.json").read_text())
+        assert set(stored["control"]) == {"case-a"}
+        assert "control" in result.output
+
+    def test_keep_traces_control_prefix(self, tmp_path: pathlib.Path) -> None:
+        with_trace = tmp_path / "a.jsonl"
+        with_trace.write_text("with")
+        without_trace = tmp_path / "b.jsonl"
+        without_trace.write_text("without")
+        result = {
+            "cases": [
+                {
+                    "name": "x",
+                    "arms": {
+                        "with": [_run(True, with_trace, {})],
+                        "without": [_run(True, without_trace, {})],
+                    },
+                }
+            ]
+        }
+        dest = tmp_path / "traces"
+
+        bench.keep_traces(result, dest)
+
+        assert (dest / "x-1.jsonl").read_text() == "with"
+        assert (dest / "control-x-1.jsonl").read_text() == "without"
+
+    def test_remove_kept_dirs_without_arm(self, tmp_path: pathlib.Path) -> None:
+        kept = tmp_path / "e-ctl"
+        (kept / "out").mkdir(parents=True)
+        trace = _trace(kept / "out", "trace", _result_line())
+        result = {
+            "cases": [
+                {"name": "x", "arms": {"with": [], "without": [_run(True, trace, {})]}}
+            ]
+        }
+
+        bench.remove_kept_dirs(result)
+
+        assert not kept.exists()
+
+    def test_estimate_control_counts_arm(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["estimate", "--tag", "x", "--runs", "1", "--control"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "× 2 arms" in result.output
