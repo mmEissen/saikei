@@ -2,34 +2,34 @@
   "cases": {
     "comment-over-prompt": {
       "cost_usd": {
-        "mean": 0.16069160000000002,
-        "stdev": 0.0
+        "mean": 0.15816072,
+        "stdev": 0.013406298956893358
       },
-      "errored": 4,
+      "errored": 0,
       "grader_pass_rates": {
         "asks-in-comment": 0.6,
-        "comments": 0.8,
+        "comments": 1.0,
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0
       },
       "input_tokens": {
-        "mean": 143382.0,
-        "stdev": 0.0
+        "mean": 131408.0,
+        "stdev": 14505.662963132709
       },
       "output_tokens": {
-        "mean": 1103.0,
-        "stdev": 0.0
+        "mean": 1286.2,
+        "stdev": 132.43171825510686
       },
-      "pass_rate": 0.0,
+      "pass_rate": 0.6,
       "runs": 5,
       "turns": {
-        "mean": 7.0,
-        "stdev": 0.0
+        "mean": 6.8,
+        "stdev": 1.1661903789690602
       }
     }
   },
   "claude_version": "2.1.329",
-  "commit": "eddecf69bde60e9907f24e51ef1b73fcd6197a0c",
+  "commit": "4a98ee8389d8df58758cfd432bf5ebc248813391",
   "date": "2026-11-26",
   "dirty": false,
   "model": "claude-opus-5-5",
