@@ -1,6 +1,6 @@
 ---
 name: comment
-description: Use in a bonsai project when the user must make a decision, when a point is not clear, when a note about a branch is important, or when `bonsai show` shows threads. This skill tells you how to ask, reply, and wait for answers in branch threads.
+description: Use in a bonsai project when the user must make a decision, when a point is not clear, when a note about a branch is important, or when `bonsai show` shows threads.
 ---
 
 # Comment

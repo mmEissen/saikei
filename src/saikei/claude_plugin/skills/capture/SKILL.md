@@ -1,6 +1,6 @@
 ---
 name: capture
-description: Use in a bonsai project when a new idea, bug, or follow-up task occurs that is not part of the current task. This skill records the item in the tree. Do not start the item.
+description: Use in a bonsai project when a new idea, bug, or follow-up task occurs that is not part of the current task.
 ---
 
 # Capture

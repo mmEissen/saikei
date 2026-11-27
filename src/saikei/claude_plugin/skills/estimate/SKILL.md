@@ -1,6 +1,6 @@
 ---
 name: estimate
-description: Use in a bonsai project when a branch needs an estimate. Examples - the branch shows `Estimate: -`, or you tell the user about new branches in a split or capture.
+description: Use in a bonsai project when the user asks you to estimate branches.
 ---
 
 # Estimate

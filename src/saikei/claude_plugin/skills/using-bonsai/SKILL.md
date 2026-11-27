@@ -1,6 +1,6 @@
 ---
 name: using-bonsai
-description: Use in a project that has a `.bonsai/` folder, before you run `bonsai` commands. This skill tells about the bonsai project tree and shows the `bonsai` CLI commands.
+description: Use in a project that has a `.bonsai/` folder, before you run `bonsai` commands.
 ---
 
 # Using bonsai
