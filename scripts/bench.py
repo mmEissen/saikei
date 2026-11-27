@@ -420,6 +420,9 @@ def _run_arm(
         argv += ["--case", case] if case else []
         argv += ["--runs", str(runs), "--max-cost-usd", f"{max_cost_usd:.2f}"]
         argv += ["--json", str(json_path)]
+        if shutil.which("caffeinate"):
+            # macOS: an idle sleep mid-run kills scaffolds and stalls runs.
+            argv = ["caffeinate", "-i", *argv]
         click.echo(f"running {'working tree' if ref is None else ref} …", err=True)
         # Exit 1 means a case scored below threshold, 2 the cost cap: both still
         # write the JSON, so its absence is the failure.

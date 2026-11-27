@@ -342,6 +342,8 @@ class _FakeSubprocess:
         self, argv: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
+        if argv[:2] == ["caffeinate", "-i"]:
+            argv = argv[2:]
         out = ""
         if argv[:2] == ["git", "rev-parse"]:
             out = str(self.root) if "--show-toplevel" in argv else "abc123"
@@ -395,7 +397,7 @@ class TestRun:
         )
 
         assert result.exit_code == 0, result.output
-        assert any(argv[:3] == ["claude", "plugin", "eval"] for argv in fake.calls)
+        assert any("eval" in argv for argv in fake.calls)
         assert not (root / "evals" / "results").exists()
 
     def test_worktree_removed_on_failure(
@@ -433,6 +435,42 @@ class TestRun:
 
         assert result.exit_code != 0
         assert "--max-cost-usd" in result.output
+
+
+class TestCaffeinate:
+    def _eval_argv(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, which: str | None
+    ) -> list[str]:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        def fake_which(name: str) -> str | None:
+            return which if name == "caffeinate" else None
+
+        monkeypatch.setattr(bench.shutil, "which", fake_which)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert result.exit_code == 0, result.output
+        [argv] = [argv for argv in fake.calls if "eval" in argv]
+        return argv
+
+    def test_prefix_when_available(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        argv = self._eval_argv(tmp_path, monkeypatch, "/usr/bin/caffeinate")
+
+        assert argv[:5] == ["caffeinate", "-i", "claude", "plugin", "eval"]
+
+    def test_no_prefix_without_caffeinate(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        argv = self._eval_argv(tmp_path, monkeypatch, None)
+
+        assert argv[:3] == ["claude", "plugin", "eval"]
 
 
 class TestKeepTraces:
@@ -585,7 +623,7 @@ class TestReviewFixes:
         )
 
         commands = [" ".join(argv[:3]) for argv in fake.calls]
-        eval_at = commands.index("claude plugin eval")
+        eval_at = next(i for i, argv in enumerate(fake.calls) if "eval" in argv)
         assert commands.index("git rev-parse HEAD") < eval_at
         status = next(argv for argv in fake.calls if argv[:2] == ["git", "status"])
         assert fake.calls.index(status) < eval_at

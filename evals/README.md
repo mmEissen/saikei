@@ -33,6 +33,10 @@ uv run scripts/bench.py run --tag prioritise --max-cost-usd 3 --baseline auto
   below), else rerun the baseline at that result's commit.
 - `--case GLOB`: only matching cases, e.g. while writing a case. Results are not stored.
 
+On macOS the eval runs under `caffeinate -i`, so the Mac doesn't idle-sleep (an idle
+sleep kills scaffolds and stalls runs). Closing the lid still sleeps it and spoils the
+run.
+
 It needs `uv`, `claude` and Homebrew's Python 3.14 (`EVAL_PYTHON` overrides the path; it
 must be outside your home folder, which the eval sandbox cannot read).
 
