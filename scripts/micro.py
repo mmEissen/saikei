@@ -4,11 +4,18 @@ See ``evals/README.md`` for how to use it.
 """
 
 import collections.abc
+import concurrent.futures
 import dataclasses
+import datetime
+import json
 import pathlib
 import re
 import statistics
+import subprocess
+import tempfile
 import tomllib
+
+import click
 
 
 class CaseError(Exception):
@@ -150,3 +157,171 @@ def report(
         for match in sample.matches:
             rows.append(f"{sample.arm}-{sample.n}  {match.flag}  {match.line}")
     return "\n".join(rows)
+
+
+DEFAULT_COST_PER_SAMPLE = 0.05
+"""Cost of one sample when no earlier run of the case shows it."""
+
+
+def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
+    """Run one single-shot ``claude -p`` call; return its text, cost and whether it errored."""
+    cmd = [
+        "claude", "-p", "--append-system-prompt", system, "--tools", "",
+        "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
+        "--output-format", "json",
+    ]  # fmt: skip
+    if model:
+        cmd += ["--model", model]
+    with tempfile.TemporaryDirectory() as cwd:
+        done = subprocess.run(
+            cmd, input=prompt, capture_output=True, text=True, cwd=cwd, check=False
+        )
+    try:
+        data = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return "", 0.0, True
+    cost = float(data.get("total_cost_usd", 0.0))
+    if done.returncode or data.get("is_error"):
+        return "", cost, True
+    return str(data.get("result", "")), cost, False
+
+
+def repo_root() -> pathlib.Path:
+    """Return the root of the git repository around the current folder."""
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return pathlib.Path(out.stdout.strip())
+
+
+def latest_cost(traces: pathlib.Path, case: str) -> float | None:
+    """Return the mean sample cost of the case's newest run, if there is one."""
+    name = re.compile(rf"micro-\d{{4}}-\d{{2}}-\d{{2}}-\d{{6}}-{re.escape(case)}")
+    folders = sorted(
+        folder
+        for folder in traces.glob("micro-*")
+        if name.fullmatch(folder.name) and (folder / "run.json").is_file()
+    )
+    if not folders:
+        return None
+    runs = json.loads((folders[-1] / "run.json").read_text())
+    costs = [float(run["cost_usd"]) for run in runs if not run["errored"]]
+    return statistics.fmean(costs) if costs else None
+
+
+def estimate_usd(arm_count: int, runs: int, per_sample: float | None) -> float:
+    """Return the expected cost of a run."""
+    per = DEFAULT_COST_PER_SAMPLE if per_sample is None else per_sample
+    return arm_count * runs * per
+
+
+def _load(case: str, root: pathlib.Path) -> Case:
+    path = pathlib.Path(case)
+    if not path.is_file():
+        path = root / "evals" / "micro" / f"{case}.toml"
+    if not path.is_file():
+        raise click.BadParameter(f"no case file {path}", param_hint="CASE")
+    try:
+        return load_case(path, root)
+    except CaseError as error:
+        raise click.UsageError(str(error)) from None
+
+
+@click.group()
+def main() -> None:
+    """Micro-test a wording change (see evals/README.md)."""
+
+
+_case_argument = click.argument("case")
+_runs_option = click.option(
+    "--runs", default=5, show_default=True, help="Samples per arm."
+)
+
+
+@main.command()
+@_case_argument
+@_runs_option
+def estimate(case: str, runs: int) -> None:
+    """Print the expected cost of a run."""
+    root = repo_root()
+    loaded = _load(case, root)
+    count = len(arms(loaded))
+    per = latest_cost(root / "evals" / "traces", loaded.name)
+    total = estimate_usd(count, runs, per)
+    source = "default" if per is None else "latest run"
+    per_text = DEFAULT_COST_PER_SAMPLE if per is None else per
+    click.echo(
+        f"{count} arms × {runs} runs × ${per_text:.3f} ({source}) = ${total:.2f}"
+    )
+
+
+@main.command()
+@_case_argument
+@_runs_option
+@click.option(
+    "--max-cost-usd", type=float, required=True, help="Stop starting samples here."
+)
+@click.option("--model", default=None, help="Model for the samples.")
+@click.option("--jobs", default=4, show_default=True, help="Samples in parallel.")
+def run(
+    case: str, runs: int, max_cost_usd: float, model: str | None, jobs: int
+) -> None:
+    """Sample every arm, print the report, keep the replies."""
+    root = repo_root()
+    loaded = _load(case, root)
+    systems = arms(loaded)
+    planned = [(arm, n) for arm in systems for n in range(1, runs + 1)]
+    samples: list[Sample] = []
+    spent = 0.0
+
+    def collect(
+        done: collections.abc.Iterable[concurrent.futures.Future[Sample]],
+    ) -> None:
+        nonlocal spent
+        for future in done:
+            result = future.result()
+            samples.append(result)
+            spent += result.cost_usd
+
+    def one(arm: str, n: int) -> Sample:
+        text, cost, errored = sample(systems[arm], loaded.prompt, model)
+        return Sample(arm, n, text, cost, errored, find_matches(text, loaded.flags))
+
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        pending: set[concurrent.futures.Future[Sample]] = set()
+        for arm, n in planned:
+            if len(pending) >= jobs:
+                done, pending = concurrent.futures.wait(
+                    pending, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                collect(done)
+            if spent >= max_cost_usd:
+                break
+            pending.add(pool.submit(one, arm, n))
+        collect(concurrent.futures.as_completed(pending))
+    order = list(systems)
+    samples.sort(key=lambda s: (order.index(s.arm), s.n))
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    folder = root / "evals" / "traces" / f"micro-{stamp}-{loaded.name}"
+    folder.mkdir(parents=True)
+    for result in samples:
+        (folder / f"{result.arm}-{result.n}.md").write_text(result.text)
+    (folder / "run.json").write_text(
+        json.dumps(
+            [
+                {"arm": s.arm, "n": s.n, "cost_usd": s.cost_usd, "errored": s.errored}
+                for s in samples
+            ],
+            indent=2,
+        )
+    )
+    click.echo(f"{loaded.name}: {loaded.description}\n")
+    click.echo(report(samples, order, len(planned)))
+    click.echo(f"\nSpent ${spent:.2f}. Replies: {folder}")
+
+
+if __name__ == "__main__":
+    main()

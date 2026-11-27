@@ -1,6 +1,9 @@
+import json
 import pathlib
 import re
+import subprocess
 
+import click.testing
 import micro
 import pytest
 
@@ -138,3 +141,141 @@ def test_report_counts_errored_and_cap() -> None:
         "1",
     ]
     assert "ran 4 of 6 samples (cost cap)" in out
+
+
+@pytest.fixture
+def repo(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
+    monkeypatch.setattr(micro, "repo_root", lambda: tmp_path)
+    return tmp_path
+
+
+def _fake_sample(
+    monkeypatch: pytest.MonkeyPatch, text: str, cost: float, errored_arm: str = ""
+) -> None:
+    def fake(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
+        if errored_arm and system == errored_arm:
+            return "", 0.0, True
+        return text, cost, False
+
+    monkeypatch.setattr(micro, "sample", fake)
+
+
+def _run(*args: str) -> click.testing.Result:
+    return click.testing.CliRunner().invoke(micro.main, list(args))
+
+
+def test_run_writes_traces_and_prints_report(
+    repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_sample(monkeypatch, "Run bonsai prune 7 --confirm x", 0.01)
+    path = _case(repo)
+    result = _run("run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1")
+    assert result.exit_code == 0, result.output
+    assert "control flagged 2/2" in result.output
+    (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
+    assert str(folder) in result.output
+    assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x"
+    runs = json.loads((folder / "run.json").read_text())
+    assert len(runs) == 6
+    assert runs[0] == {"arm": "with", "n": 1, "cost_usd": 0.01, "errored": False}
+
+
+def test_run_finds_case_by_name(
+    repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_sample(monkeypatch, "I wait.", 0.01)
+    (repo / "evals" / "micro").mkdir(parents=True)
+    _case(repo)
+    (repo / "demo.toml").rename(repo / "evals" / "micro" / "demo.toml")
+    result = _run("run", "demo", "--max-cost-usd", "1", "--runs", "1")
+    assert result.exit_code == 0, result.output
+    assert "control clean: nothing to fix" in result.output
+
+
+def test_run_stops_at_the_cap(
+    repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_sample(monkeypatch, "I wait.", 0.6)
+    path = _case(repo, phrasings="")
+    result = _run("run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1")
+    assert result.exit_code == 0, result.output
+    assert "ran 2 of 4 samples (cost cap)" in result.output
+
+
+def test_run_counts_errored_samples(
+    repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_sample(monkeypatch, "I wait.", 0.01, errored_arm="Intro.\n\nOutro.")
+    path = _case(repo, phrasings="")
+    result = _run("run", str(path), "--max-cost-usd", "1", "--runs", "2")
+    assert result.exit_code == 0, result.output
+    assert "control: no samples" in result.output
+
+
+def test_bad_case_is_a_usage_error(repo: pathlib.Path) -> None:
+    path = _case(repo, guidance="Never confirm.")
+    result = _run("estimate", str(path))
+    assert result.exit_code != 0
+    assert "guidance not found" in result.output
+
+
+def test_estimate_uses_latest_trace(repo: pathlib.Path) -> None:
+    path = _case(repo)
+    traces = repo / "evals" / "traces"
+    for stamp, cost in (("2026-01-01-000000", 0.9), ("2026-02-01-000000", 0.02)):
+        folder = traces / f"micro-{stamp}-demo"
+        folder.mkdir(parents=True)
+        runs = [
+            {"arm": "with", "n": 1, "cost_usd": cost, "errored": False},
+            {"arm": "with", "n": 2, "cost_usd": cost * 2, "errored": False},
+            {"arm": "with", "n": 3, "cost_usd": 0.0, "errored": True},
+        ]
+        (folder / "run.json").write_text(json.dumps(runs))
+    (traces / "micro-2026-03-01-000000-other-demo").mkdir()
+    result = _run("estimate", str(path))
+    assert result.exit_code == 0, result.output
+    assert "$0.45" in result.output
+
+
+def test_estimate_default_without_traces(repo: pathlib.Path) -> None:
+    result = _run("estimate", str(_case(repo)))
+    assert result.exit_code == 0, result.output
+    assert "$0.75" in result.output
+
+
+def test_sample_runs_claude_single_shot(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, str(kwargs["input"])))
+        out = json.dumps({"result": "hi", "total_cost_usd": 0.02, "is_error": False})
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert micro.sample("SYS", "PROMPT", "opus") == ("hi", 0.02, False)
+    ((cmd, stdin),) = calls
+    assert stdin == "PROMPT"
+    assert cmd[:2] == ["claude", "-p"]
+    assert cmd[cmd.index("--append-system-prompt") + 1] == "SYS"
+    assert cmd[cmd.index("--tools") + 1] == ""
+    assert cmd[cmd.index("--model") + 1] == "opus"
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout"),
+    [
+        (1, ""),
+        (0, "not json"),
+        (0, json.dumps({"is_error": True, "total_cost_usd": 0.01})),
+    ],
+)
+def test_sample_failure_is_errored(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str
+) -> None:
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, returncode, stdout, "boom")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    text, _, errored = micro.sample("SYS", "PROMPT", None)
+    assert errored
+    assert text == ""
