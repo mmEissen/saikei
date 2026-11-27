@@ -171,3 +171,24 @@ def guarded(check: _Hook, before_commit: _Hook) -> collections.abc.Generator[Non
         yield
     finally:
         _guard.reset(token)
+
+
+def data_version(watcher: sqlalchemy.Connection) -> int:
+    """SQLite's ``data_version`` on ``watcher``: it changes when another connection commits."""
+    version: int = watcher.exec_driver_sql("PRAGMA data_version").scalar_one()
+    # Leave no read transaction open: inside one the version never changes.
+    watcher.rollback()
+    return version
+
+
+def wait_for_commit(
+    watcher: sqlalchemy.Connection, version: int, poll_seconds: float
+) -> int:
+    """Block until another connection commits after ``data_version`` was ``version``;
+    return the new version. Read the starting version before checking the state, so a
+    commit between the check and the wait is not missed."""
+    while True:
+        time.sleep(poll_seconds)
+        current = data_version(watcher)
+        if current != version:
+            return current

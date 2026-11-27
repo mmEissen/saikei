@@ -6,7 +6,6 @@ import enum
 import hashlib
 import os
 import pathlib
-import time
 import unicodedata
 
 import sqlalchemy
@@ -1094,10 +1093,10 @@ def _comment_view(comment: models.Comment) -> CommentView:
 
 
 def _awaiting(pid: int | None) -> bool:
-    return pid is not None and _process_alive(pid)
+    return pid is not None and process_alive(pid)
 
 
-def _process_alive(pid: int) -> bool:
+def process_alive(pid: int) -> bool:
     """Whether a process with this pid runs on this machine (the CLI and web UI share it)."""
     try:
         os.kill(pid, 0)
@@ -1263,14 +1262,7 @@ def await_reply(
     # stream). Its starting value is read before the first check, so a reply committed
     # between the check and the loop still changes it.
     with engine.connect() as watcher:
-
-        def data_version() -> int:
-            version = watcher.exec_driver_sql("PRAGMA data_version").scalar_one()
-            # Leave no read transaction open: inside one the version never changes.
-            watcher.rollback()
-            return version
-
-        version = data_version()
+        version = db.data_version(watcher)
         with db.locked_session(engine) as session:
             replies = _new_replies(session, thread_id)
             if replies:
@@ -1283,11 +1275,7 @@ def await_reply(
             session.commit()
         try:
             while True:
-                time.sleep(poll_seconds)
-                current = data_version()
-                if current == version:
-                    continue
-                version = current
+                version = db.wait_for_commit(watcher, version, poll_seconds)
                 with sqlalchemy.orm.Session(engine) as session:
                     replies = _new_replies(session, thread_id)
                 if replies:
