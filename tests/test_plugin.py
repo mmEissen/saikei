@@ -250,7 +250,7 @@ _TOKEN_BUDGETS = {
     "next-task": 440,
     "split": 380,
     "prioritise": 260,
-    "capture": 210,
+    "capture": 250,
     "prune": 295,
     "comment": 545,
     "estimate": 275,

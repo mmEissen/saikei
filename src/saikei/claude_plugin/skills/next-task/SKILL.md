@@ -12,7 +12,7 @@ description: Use in a bonsai project when you start work, when the user says "ne
    - If the user gave a branch, select that branch.
    - Tell the user which branch you selected. Wait for the user to agree.
 3. Run `bonsai show ID`. Read the goal, the details, and the goal of the parent.
-4. If the branch shows `Estimate: -`, set an estimate (refer to `bonsai:estimate`).
+4. If the branch shows `Estimate: -`, set an estimate: the time that one engineer needs for all of the branch (XS ≪ 1 hour, S ~ 1 hour, M ~ 1 day, L ~ 1 week, XL ≫ 1 week).
 5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split` first. Then start the first sub-branch.
 6. Run `bonsai status ID doing`.
    - If the command does not do the change but shows the change and a token, this is correct. Show the change to the user.

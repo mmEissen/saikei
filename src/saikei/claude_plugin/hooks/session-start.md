@@ -17,7 +17,7 @@ This project keeps its plan as a tree. The `bonsai` CLI manages the tree. The us
 - The order of work must change: `bonsai:prioritise`
 - A new idea or problem occurs during a task: `bonsai:capture`
 - A branch is not necessary now: `bonsai:prune`
-- A branch needs an estimate: `bonsai:estimate`
+- The user asks you to estimate branches: `bonsai:estimate`
 - You have a question for the user, or threads to read and answer: `bonsai:comment`
 
 Before you run `bonsai` commands, load the `bonsai:using-bonsai` skill. It tells about the concepts of the tree and shows the commands.
