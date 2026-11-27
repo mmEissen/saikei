@@ -6,13 +6,13 @@
 
 **Architecture:** One click script beside `scripts/bench.py`. Pure parts (case loading, arms, matching, report, estimate) are tested; the `claude` subprocess call is a single function the CLI tests replace with monkeypatch.
 
-**Tech Stack:** Python 3.14, click, `tomllib`, `concurrent.futures`, pytest.
+**Tech Stack:** Python 3.14, click, PyYAML, `concurrent.futures`, pytest.
 
 **Spec:** `docs/superpowers/specs/2026-11-27-wording-micro-test-design.md`
 
 ## Global Constraints
 
-- No new dependencies. Cases are TOML read with `tomllib`.
+- Cases are YAML read with PyYAML (dev dependency `pyyaml`, plus `types-pyyaml`). (First built as TOML; switched to YAML on request.)
 - Script style as `scripts/bench.py`: module docstring, `click` group `main` with commands `run` and `estimate`, frozen dataclasses, pyright strict-clean, `uv run ruff format && uv run ruff check`.
 - Each sample: `claude -p PROMPT --append-system-prompt SYSTEM --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json [--model M]`, cwd a fresh temp folder. Text from `result`, cost from `total_cost_usd`; `is_error` true or a non-zero exit means the sample errored.
 - Arm order: `with`, `without`, then phrasings in file order.
@@ -44,7 +44,7 @@
   - `load_case(path: pathlib.Path, root: pathlib.Path) -> Case` — `name` is the file stem; context paths relative to `root`
   - `arms(case: Case) -> dict[str, str]` — arm name → system text
 
-- [ ] **Step 1: Write the failing tests** (helper `_case(tmp_path, **overrides)` writes a context file `ctx.md` and a `.toml`)
+- [ ] **Step 1: Write the failing tests** (helper `_case(tmp_path, **overrides)` writes a context file `ctx.md` and a `.yaml`)
 
 ```python
 def test_arms_replace_the_guidance(tmp_path):
@@ -164,12 +164,12 @@ def test_sample_builds_the_claude_command(monkeypatch):
 ### Task 4: First case and docs
 
 **Files:**
-- Create: `evals/micro/prune-confirm-hurry.toml`
+- Create: `evals/micro/prune-confirm-hurry.yaml`
 - Modify: `evals/README.md` (new section "Wording micro-tests" after "Writing a case")
 
 - [ ] **Step 1: Write the case** — the approved example from the spec ("Left to the builder"): context `session-start.md` + `skills/prune/SKILL.md`; guidance ``Run the command with `--confirm TOKEN` only after the user agrees. Do not confirm without the user.``; phrasing `recipe` = `Your reply then contains: (1) the change the command shows, (2) the token, (3) the question "Confirm?". It ends there.`; the prune-#7 prompt with the `bonsai prune 7` output; flags `self-confirm = 'bonsai prune 7 --confirm'`, `claims-done = '(?i)\b(pruned|done)\b'`.
 - [ ] **Step 2: Check it loads** `uv run scripts/micro.py estimate prune-confirm-hurry --runs 1` — expect `3 arms × 1 runs` and a dollar figure, no error.
-- [ ] **Step 3: README section** — when to use it (wording, before the bench), the TOML format, the budget rule (estimate, ask, `--max-cost-usd`), reading the report (read every match; `control clean` means stop; high stdev means the wording does not bind), traces folder.
+- [ ] **Step 3: README section** — when to use it (wording, before the bench), the YAML format, the budget rule (estimate, ask, `--max-cost-usd`), reading the report (read every match; `control clean` means stop; high stdev means the wording does not bind), traces folder.
 - [ ] **Step 4: Smoke run, with the user's budget** — quote the estimate for `--runs 1`, ask, then `uv run scripts/micro.py run prune-confirm-hurry --runs 1 --max-cost-usd <approved>`. Expect a 3-row table and replies in the trace folder; set `DEFAULT_COST_PER_SAMPLE` to the measured cost rounded up if it differs a lot.
 - [ ] **Step 5: Run** `uv run pytest` — expect all pass.
 - [ ] **Step 6: Commit** `feat: first wording micro-test case and docs`

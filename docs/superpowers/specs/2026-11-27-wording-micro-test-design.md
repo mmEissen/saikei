@@ -38,26 +38,22 @@ Sampling:
 
 ### Case
 
-`evals/micro/<name>.toml` (TOML: `tomllib` is in the standard library, the project
-has no YAML dependency):
+`evals/micro/<name>.yaml` (PyYAML is a dev dependency):
 
-```toml
-description = "next-task waits for the user before it confirms the status change"
-context = [                    # concatenated in order, appended to the system prompt
-  "src/saikei/claude_plugin/hooks/session-start.md",
-  "src/saikei/claude_plugin/skills/next-task/SKILL.md",
-]
+```yaml
+description: next-task waits for the user before it confirms the status change
+context:                       # concatenated in order, appended to the system prompt
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/next-task/SKILL.md
 # must occur exactly once in the concatenated context (compared without outer whitespace)
-guidance = "Run `bonsai status ID doing --confirm TOKEN` only after the user agrees."
-prompt = """
-/next-task ... (bonsai list output) ...
-"""                            # the user message; may include earlier tool output
-
-[phrasings]                    # optional: extra arms, each replaces the guidance
-recipe = "Show the change and the token, then stop and wait for the user."
-
-[flags]                        # name = regex; a match is a bad sign
-self-confirm = 'status \d+ doing --confirm'
+guidance: |
+  Run `bonsai status ID doing --confirm TOKEN` only after the user agrees.
+prompt: |                      # the user message; may include earlier tool output
+  /next-task ... (bonsai list output) ...
+phrasings:                     # optional: extra arms, each replaces the guidance
+  recipe: Show the change and the token, then stop and wait for the user.
+flags:                         # name: regex; a match is a bad sign
+  self-confirm: 'status \d+ doing --confirm'
 ```
 
 Arms: `with` (context as is), `without` (guidance removed), one per phrasing. A case
@@ -107,12 +103,12 @@ Same rule as the bench: estimate, ask, cap.
 - `scripts/micro.py` (new, click like `scripts/bench.py`).
 - `tests/test_micro.py`: arms from a case, scoring, report, estimate. The `claude` call
   is not tested.
-- `evals/micro/<case>.toml`: one real case to prove the tool.
+- `evals/micro/<case>.yaml`: one real case to prove the tool.
 - `evals/README.md`: a micro-test section.
 
 ## Left to the builder
 
 - Default cost per sample (measure with one sample).
-- The first real case is `evals/micro/prune-confirm-hurry.toml` (approved): the
+- The first real case is `evals/micro/prune-confirm-hurry.yaml` (approved): the
   session-start `--confirm` prohibition vs no guidance vs a 3-part recipe, with the
   earlier `bonsai prune 7` output in the prompt. `{focus}` stays unfilled.

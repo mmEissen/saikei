@@ -13,9 +13,9 @@ import re
 import statistics
 import subprocess
 import tempfile
-import tomllib
 
 import click
+import yaml
 
 
 class CaseError(Exception):
@@ -24,7 +24,7 @@ class CaseError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Case:
-    """A micro-test case, loaded from ``evals/micro/<name>.toml``."""
+    """A micro-test case, loaded from ``evals/micro/<name>.yaml``."""
 
     name: str
     description: str
@@ -39,8 +39,7 @@ class Case:
 
 def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
     """Load and check a case; context paths are relative to ``root``."""
-    with path.open("rb") as file:
-        data = tomllib.load(file)
+    data = yaml.safe_load(path.read_text())
     parts: list[str] = []
     for name in data["context"]:
         try:
@@ -228,7 +227,7 @@ def estimate_usd(arm_count: int, runs: int, per_sample: float | None) -> float:
 def _load(case: str, root: pathlib.Path) -> Case:
     path = pathlib.Path(case)
     if not path.is_file():
-        path = root / "evals" / "micro" / f"{case}.toml"
+        path = root / "evals" / "micro" / f"{case}.yaml"
     if not path.is_file():
         raise click.BadParameter(f"no case file {path}", param_hint="CASE")
     try:

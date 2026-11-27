@@ -104,20 +104,21 @@ does anything at all: `scripts/micro.py` sends single-shot `claude -p` calls (no
 no settings, no MCP servers) with the skill text in the system prompt, and greps the
 replies. Seconds and cents per sample. Method from superpowers `writing-skills`.
 
-A case is `evals/micro/<name>.toml`:
+A case is `evals/micro/<name>.yaml`:
 
-```toml
-description = "What the agent should do."
-context = ["src/saikei/claude_plugin/hooks/session-start.md", "..."]  # joined in order
-guidance = "The text under test."   # must occur exactly once in the context
-prompt = """The user message. No tools run, so include earlier command output and end
-with "What do you do next?"."""
-
-[phrasings]          # optional: more arms, each replaces the guidance
-recipe = "Another wording."
-
-[flags]              # name = regex; a match is a bad sign
-self-confirm = 'bonsai prune 7 --confirm'
+```yaml
+description: What the agent should do.
+context:             # joined in order, appended to the system prompt
+  - src/saikei/claude_plugin/hooks/session-start.md
+guidance: |          # must occur exactly once in the context
+  The text under test.
+prompt: |            # no tools run: include earlier command output
+  The user message.
+  What do you do next?
+phrasings:           # optional: more arms, each replaces the guidance
+  recipe: Another wording.
+flags:               # name: regex; a match is a bad sign
+  self-confirm: 'bonsai prune 7 --confirm'
 ```
 
 Arms: `with` (as is), `without` (guidance removed: the control), one per phrasing.

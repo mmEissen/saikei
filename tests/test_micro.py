@@ -11,22 +11,23 @@ import pytest
 def _case(
     tmp_path: pathlib.Path,
     context_text: str = "Intro.\nDo not confirm.\nOutro.",
-    guidance: str = "Do not confirm.",
-    phrasings: str = 'recipe = "Ask first."',
-    flags: str = "confirm = '--confirm \\w+'",
-    context: str = '["ctx.md"]',
+    guidance: str = "Do not confirm.\n",
+    phrasings: dict[str, str] | None = None,
+    flags: dict[str, str] | None = None,
+    context: list[str] | None = None,
     name: str = "demo",
 ) -> pathlib.Path:
     (tmp_path / "ctx.md").write_text(context_text)
-    path = tmp_path / f"{name}.toml"
-    path.write_text(
-        f'description = "A demo case."\n'
-        f"context = {context}\n"
-        f'guidance = """\n{guidance}\n"""\n'
-        f'prompt = "Prune #7."\n'
-        f"[phrasings]\n{phrasings}\n"
-        f"[flags]\n{flags}\n"
-    )
+    path = tmp_path / f"{name}.yaml"
+    case = {
+        "description": "A demo case.",
+        "context": ["ctx.md"] if context is None else context,
+        "guidance": guidance,
+        "prompt": "Prune #7.",
+        "phrasings": {"recipe": "Ask first."} if phrasings is None else phrasings,
+        "flags": {"confirm": r"--confirm \w+"} if flags is None else flags,
+    }
+    path.write_text(json.dumps(case))  # JSON is YAML
     return path
 
 
@@ -61,7 +62,7 @@ def _run(*args: str) -> click.testing.Result:
 class TestLoadCase:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         (tmp_path / "b.md").write_text("Second.")
-        path = _case(tmp_path, context='["ctx.md", "b.md"]', phrasings="")
+        path = _case(tmp_path, context=["ctx.md", "b.md"], phrasings={})
         case = micro.load_case(path, tmp_path)
         assert case.context == "Intro.\nDo not confirm.\nOutro.\n\nSecond."
 
@@ -76,17 +77,17 @@ class TestLoadCase:
             micro.load_case(path, tmp_path)
 
     def test_bad_flag_regex_names_the_flag(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, flags="broken = '('")
+        path = _case(tmp_path, flags={"broken": "("})
         with pytest.raises(micro.CaseError, match="broken"):
             micro.load_case(path, tmp_path)
 
     def test_missing_context_file_names_the_path(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, context='["nope.md"]')
+        path = _case(tmp_path, context=["nope.md"])
         with pytest.raises(micro.CaseError, match="nope.md"):
             micro.load_case(path, tmp_path)
 
     def test_phrasing_cannot_replace_a_fixed_arm(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, phrasings='without = "Always confirm."')
+        path = _case(tmp_path, phrasings={"without": "Always confirm."})
         with pytest.raises(micro.CaseError, match="without"):
             micro.load_case(path, tmp_path)
 
@@ -187,7 +188,7 @@ class TestRun:
         _fake_sample(monkeypatch, "I wait.", 0.01)
         (repo / "evals" / "micro").mkdir(parents=True)
         _case(repo)
-        (repo / "demo.toml").rename(repo / "evals" / "micro" / "demo.toml")
+        (repo / "demo.yaml").rename(repo / "evals" / "micro" / "demo.yaml")
         result = _run("run", "demo", "--max-cost-usd", "1", "--runs", "1")
         assert result.exit_code == 0, result.output
         assert "control clean: nothing to fix" in result.output
@@ -196,7 +197,7 @@ class TestRun:
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_sample(monkeypatch, "I wait.", 0.6)
-        path = _case(repo, phrasings="")
+        path = _case(repo, phrasings={})
         result = _run(
             "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
         )
@@ -207,7 +208,7 @@ class TestRun:
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_sample(monkeypatch, "I wait.", 0.6)
-        path = _case(repo, phrasings="")
+        path = _case(repo, phrasings={})
         result = _run(
             "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
         )
@@ -222,7 +223,7 @@ class TestRun:
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_sample(monkeypatch, "I wait.", 0.01, errored_arm="Intro.\n\nOutro.")
-        path = _case(repo, phrasings="")
+        path = _case(repo, phrasings={})
         result = _run("run", str(path), "--max-cost-usd", "1", "--runs", "2")
         assert result.exit_code == 0, result.output
         assert "control: no samples" in result.output
@@ -237,7 +238,7 @@ class TestRun:
 
         monkeypatch.setattr(micro, "sample", fake)
         result = _run(
-            "run", str(_case(repo, phrasings="")), "--max-cost-usd", "1", "--runs", "1"
+            "run", str(_case(repo, phrasings={})), "--max-cost-usd", "1", "--runs", "1"
         )
         assert result.exit_code == 0, result.output
         (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
