@@ -49,52 +49,28 @@ def install(
 def session_start_output(cwd: pathlib.Path) -> str | None:
     """Return the SessionStart hook JSON, or None outside a project.
 
-    The context is short: the using-bonsai intro, the current focus, the rules on what the
-    agent may change and which skill to use, and a pointer to load using-bonsai for the
-    rest. A database that cannot be read leaves out the focus; the hook never fails.
+    The context is short: an intro, the current focus, the rules on what the agent may
+    change and which skill to use, and a pointer to load using-bonsai for the rest. A
+    database that cannot be read leaves out the focus; the hook never fails.
     """
     try:
         database = db.find_database(cwd)
     except db.ProjectNotFoundError:
         return None
-    skill = (PLUGIN_DIR / "skills" / "using-bonsai" / "SKILL.md").read_text()
-    _, _, body = skill.removeprefix("---\n").partition("\n---\n")
-    intro, _, _ = body.partition("\n## ")
-    parts = [intro.strip()]
+    template = (PLUGIN_DIR / "hooks" / "session-start.md").read_text()
     focus_line = _focus_line(database)
-    if focus_line is not None:
-        parts.append(focus_line)
-    parts += [_section(body, heading) for heading in _SESSION_START_SECTIONS]
-    parts.append(
-        "Load the `bonsai:using-bonsai` skill before running `bonsai` commands: it "
-        "explains the tree's concepts and lists the commands."
-    )
+    if focus_line is None:
+        context = template.replace("{focus}\n\n", "")
+    else:
+        context = template.replace("{focus}", focus_line)
     return json.dumps(
         {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": "\n\n".join(parts),
+                "additionalContext": context.strip(),
             }
         }
     )
-
-
-_SESSION_START_SECTIONS = ("## What you may do without asking", "## Which skill when")
-
-
-def _section(body: str, heading: str) -> str:
-    """Return ``heading`` and its text up to the next ``## `` heading.
-
-    Raises
-    ------
-    ValueError
-        If ``body`` has no line ``heading``.
-    """
-    start = body.find(f"\n{heading}\n")
-    if start == -1:
-        raise ValueError(f"using-bonsai has no section {heading!r}")
-    end = body.find("\n## ", start + 1)
-    return body[start : end if end != -1 else None].strip()
 
 
 def _focus_line(database: pathlib.Path) -> str | None:

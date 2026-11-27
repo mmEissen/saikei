@@ -1,17 +1,20 @@
 ---
 name: split
-description: Use in a bonsai project when a branch is too big or vague to start, when the user asks to break a goal down, or when planning reveals separate deliverables.
+description: Use in a bonsai project when a branch is too large or not clear enough to start, when the user asks you to split a goal, or when a plan shows separate deliverables.
 ---
 
 # Split a branch
 
-1. Run `bonsai show ID` and read its goal and its parent's goal.
-2. Split only the branch that is next up. Leave future work coarse.
-3. Draft sub-branches. Each one:
-   - delivers one thing a user could notice or check;
-   - contributes to the parent's goal; together they achieve it;
-   - has a short title and a one or two sentence goal saying what is done when it is done;
-   - has an estimate (see `bonsai:using-bonsai`); an XL is still too big, split it further. Existing branches elsewhere that belong under it can join the list as moves (`bonsai reparent ID PARENT`).
-4. Propose the list to the user, in the order you'd do them. Wait for their OK and edits.
-5. Create each agreed sub-branch with `bonsai branch ID "TITLE" --goal "GOAL"`, in the order you'd do them: the first created ranks highest. Set each one's estimate with `bonsai edit estimate NEW_ID SIZE`. Move agreed existing branches with `bonsai reparent ID PARENT`.
-6. Run `bonsai list` and show the user the result.
+1. Run `bonsai show ID`. Read its goal and the goal of its parent.
+2. Split only the next branch. Do not split future work into small parts.
+3. Write a list of sub-branches. Each sub-branch must:
+   - give one result that a user can see or check;
+   - help to complete the goal of the parent (all sub-branches together complete it);
+   - have a short title and a goal of one or two sentences. The goal tells what is done when the sub-branch is done;
+   - have an estimate (refer to `bonsai:estimate`). If a sub-branch is XL, split it more.
+4. If branches in a different part of the tree belong under the branch, add them to the list as moves (`bonsai reparent ID PARENT`).
+5. Tell the user the list, in the order that you will do the sub-branches. Wait for the user to agree or to change the list.
+6. For each sub-branch that the user agreed to, run `bonsai branch ID "TITLE" --goal "GOAL"`. Use the order of the list: the first sub-branch gets the highest rank.
+7. For each new sub-branch, run `bonsai edit estimate NEW_ID SIZE`.
+8. For each move that the user agreed to, run `bonsai reparent ID PARENT`.
+9. Run `bonsai list`. Show the result to the user.
