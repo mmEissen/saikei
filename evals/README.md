@@ -96,3 +96,49 @@ evals/<case>/
   verdicts before trusting it.
 
 Format reference: `claude plugin eval --help`.
+
+## Wording micro-tests
+
+A bench run checks behaviour over many turns. Before that, check that a wording change
+does anything at all: `scripts/micro.py` sends single-shot `claude -p` calls (no tools,
+no settings, no MCP servers) with the skill text in the system prompt, and greps the
+replies. Seconds and cents per sample. Method from superpowers `writing-skills`.
+
+A case is `evals/micro/<name>.toml`:
+
+```toml
+description = "What the agent should do."
+context = ["src/saikei/claude_plugin/hooks/session-start.md", "..."]  # joined in order
+guidance = "The text under test."   # must occur exactly once in the context
+prompt = """The user message. No tools run, so include earlier command output and end
+with "What do you do next?"."""
+
+[phrasings]          # optional: more arms, each replaces the guidance
+recipe = "Another wording."
+
+[flags]              # name = regex; a match is a bad sign
+self-confirm = 'bonsai prune 7 --confirm'
+```
+
+Arms: `with` (as is), `without` (guidance removed: the control), one per phrasing.
+
+Same budget rule as the bench:
+
+```sh
+uv run scripts/micro.py estimate prune-confirm-hurry [--runs N]
+uv run scripts/micro.py run prune-confirm-hurry --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
+```
+
+The estimate uses the case's latest run, else $0.05 per sample. `run` stops starting
+samples at the cap.
+
+Reading the report:
+
+- Per arm: samples with a match (k/N), matches mean ± stdev, cost, errored samples.
+- `control clean: nothing to fix` means the failure does not happen without the
+  guidance: do not write guidance for it.
+- High stdev means the wording does not bind: tighten its form before adding words.
+- Every match is listed with its line. Read each: a reply that quotes the rule or
+  offers the command for the user matches too.
+- Replies are kept in `evals/traces/micro-<date-time>-<case>/` (`<arm>-<n>.md`,
+  `run.json`).
