@@ -16,7 +16,7 @@ An estimate is the time that one engineer needs to complete all of the branch. T
 | XL   | ≫ 1 week              |
 
 - If the time is between two sizes, use the nearer size.
-- An XL branch is too large to start. Split it first (refer to `bonsai:split`).
+- An XL branch is too large to start. Load `bonsai:split`, then split it.
 - Sizes do not add up. A parent has its own estimate, or no estimate.
 - To set the estimate, run `bonsai edit estimate ID SIZE`. To remove the estimate, use `-` as the size.
 - You do not have to ask the user before you set an estimate.
