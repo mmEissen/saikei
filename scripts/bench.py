@@ -280,7 +280,7 @@ def assemble_suite(
     dest: pathlib.Path,
     setup_env: collections.abc.Mapping[str, str],
 ) -> pathlib.Path:
-    """Copy a plugin and the eval cases (without stored results) into a temp suite.
+    """Copy a plugin and the eval cases (without results or traces) into a temp suite.
 
     Scaffolds don't see the environment ``claude plugin eval`` runs in, so
     ``setup_env`` is written as exports at the top of the copied ``setup.sh``.
@@ -288,7 +288,7 @@ def assemble_suite(
     suite = dest / "bonsai"
     shutil.copytree(plugin_dir, suite)
     shutil.copytree(
-        evals_dir, suite / "evals", ignore=shutil.ignore_patterns("results")
+        evals_dir, suite / "evals", ignore=shutil.ignore_patterns("results", "traces")
     )
     setup = suite / "evals" / "setup.sh"
     exports = "".join(
@@ -389,8 +389,13 @@ def _run_arm(
     case: str | None,
     runs: int,
     max_cost_usd: float,
+    traces: pathlib.Path,
 ) -> _Arm:
-    """Run the working tree's cases against the plugin and CLI at ``ref``."""
+    """Run the working tree's cases against the plugin and CLI at ``ref``.
+
+    Each run's trace and the eval's JSON are copied to ``traces`` before the eval's run
+    directories are removed.
+    """
     with (
         tempfile.TemporaryDirectory(prefix="bench-") as tmp_name,
         _checkout(root, ref, pathlib.Path(tmp_name)) as checkout,
@@ -415,6 +420,9 @@ def _run_arm(
         argv += ["--case", case] if case else []
         argv += ["--runs", str(runs), "--max-cost-usd", f"{max_cost_usd:.2f}"]
         argv += ["--json", str(json_path)]
+        if shutil.which("caffeinate"):
+            # macOS: an idle sleep mid-run kills scaffolds and stalls runs.
+            argv = ["caffeinate", "-i", *argv]
         click.echo(f"running {'working tree' if ref is None else ref} …", err=True)
         # Exit 1 means a case scored below threshold, 2 the cost cap: both still
         # write the JSON, so its absence is the failure.
@@ -425,6 +433,11 @@ def _run_arm(
             raise click.ClickException(f"eval wrote no result:\n{process.stderr}")
         data = _mapping(json.loads(json_path.read_text()))
         try:
+            try:
+                keep_traces(data, traces)
+            except OSError as error:
+                # Traces are diagnostics: losing them must not lose a paid run.
+                click.echo(f"traces not kept: {error}", err=True)
             return _Arm(
                 stats=summarise(data),
                 cost_usd=_float(data.get("costUsd", 0)),
@@ -494,6 +507,24 @@ def remove_kept_dirs(eval_result: collections.abc.Mapping[str, object]) -> None:
             shutil.rmtree(kept)
 
 
+def keep_traces(
+    eval_result: collections.abc.Mapping[str, object], dest: pathlib.Path
+) -> None:
+    """Copy each run's trace to ``dest/<case>-<n>.jsonl`` and the eval JSON to ``dest``.
+
+    Runs without a trace file (errored, or already removed) are skipped.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "result.json").write_text(json.dumps(eval_result, indent=2) + "\n")
+    for case in _sequence(eval_result["cases"]):
+        case = _mapping(case)
+        runs = _sequence(_mapping(case["arms"])["with"])
+        for number, run in enumerate(runs, start=1):
+            trace = _mapping(run).get("tracePath")
+            if isinstance(trace, str) and trace and pathlib.Path(trace).is_file():
+                shutil.copyfile(trace, dest / f"{case['name']}-{number}.jsonl")
+
+
 def _model(eval_result: collections.abc.Mapping[str, object]) -> str:
     for case in _sequence(eval_result["cases"]):
         for run in _sequence(_mapping(_mapping(case)["arms"])["with"]):
@@ -503,6 +534,11 @@ def _model(eval_result: collections.abc.Mapping[str, object]) -> str:
                 if usage is not None and usage.model:
                     return usage.model
     return ""
+
+
+def _arm_name(ref: str | None) -> str:
+    """Return the traces folder name for an arm: the ref, or ``working-tree``."""
+    return "working-tree" if ref is None else ref.replace("/", "-")
 
 
 def _results_path(root: pathlib.Path, tag: str) -> pathlib.Path:
@@ -518,11 +554,18 @@ def _run_baselines(
     max_cost_usd: float,
     current: _Arm,
     spent: float,
+    traces: pathlib.Path,
 ) -> tuple[dict[str, CaseStats], float]:
-    """Return the baseline stats for ``baseline`` (a ref or "auto") and the new spend."""
+    """Return the baseline stats for ``baseline`` (a ref or "auto") and the new spend.
+
+    Each ref's traces go to ``traces/<ref>``.
+    """
     previous: dict[str, CaseStats] = {}
     if baseline != "auto":
-        arm = _run_arm(root, baseline, tags, case, runs, max_cost_usd - spent)
+        arm = _run_arm(
+            root, baseline, tags, case, runs, max_cost_usd - spent,
+            traces / _arm_name(baseline),
+        )  # fmt: skip
         return arm.stats, spent + arm.cost_usd
     rerun: dict[str, list[str]] = collections.defaultdict(list)
     for tag in tags:
@@ -541,7 +584,10 @@ def _run_baselines(
         if spent >= max_cost_usd:
             click.echo(f"baseline at {commit} skipped: the cost cap was reached")
             continue
-        arm = _run_arm(root, commit, commit_tags, case, runs, max_cost_usd - spent)
+        arm = _run_arm(
+            root, commit, commit_tags, case, runs, max_cost_usd - spent,
+            traces / _arm_name(commit),
+        )  # fmt: skip
         spent += arm.cost_usd
         previous |= arm.stats
     return previous, spent
@@ -589,7 +635,11 @@ def run(
     # What is being measured: read before the run, which can take many minutes.
     commit = _git(root, "rev-parse", "HEAD")
     dirty = bool(_git(root, "status", "--porcelain", "--", ".", ":!evals/results"))
-    current = _run_arm(root, None, tags, case, runs, max_cost_usd)
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    traces = root / "evals" / "traces" / f"{stamp}-{commit[:7]}"
+    current = _run_arm(
+        root, None, tags, case, runs, max_cost_usd, traces / _arm_name(None)
+    )
     spent = current.cost_usd
     previous: dict[str, CaseStats] = {}
     if baseline is not None and (current.partial or spent >= max_cost_usd):
@@ -597,7 +647,7 @@ def run(
     elif baseline is not None:
         try:
             previous, spent = _run_baselines(
-                root, baseline, tags, case, runs, max_cost_usd, current, spent
+                root, baseline, tags, case, runs, max_cost_usd, current, spent, traces
             )
         except (click.ClickException, subprocess.CalledProcessError) as error:
             message = (
@@ -611,6 +661,7 @@ def run(
         click.echo("failed graders:")
         for line in current.verdicts:
             click.echo(f"  {line}")
+    click.echo(f"traces: {traces.relative_to(root)}")
     click.echo(f"spent ${spent:.2f} of ${max_cost_usd:.2f}")
     if current.partial:
         click.echo("cost cap hit: results are partial and not stored")

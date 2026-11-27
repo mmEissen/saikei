@@ -33,6 +33,10 @@ uv run scripts/bench.py run --tag prioritise --max-cost-usd 3 --baseline auto
   below), else rerun the baseline at that result's commit.
 - `--case GLOB`: only matching cases, e.g. while writing a case. Results are not stored.
 
+On macOS the eval runs under `caffeinate -i`, so the Mac doesn't idle-sleep (an idle
+sleep kills scaffolds and stalls runs). Closing the lid still sleeps it and spoils the
+run.
+
 It needs `uv`, `claude` and Homebrew's Python 3.14 (`EVAL_PYTHON` overrides the path; it
 must be outside your home folder, which the eval sandbox cannot read).
 
@@ -53,6 +57,13 @@ A stored result is a valid baseline when it came from a clean tree, the Claude C
 version and model match, and nothing changed since its commit in `src/saikei` (UI files
 `static/`, `templates/` and `web.py` excepted) or in its cases. A new Claude Code version
 invalidates every baseline.
+
+## Traces
+
+Every `run` keeps each run's trace and the eval's raw JSON in
+`evals/traces/<date-time>-<commit>/<arm>/` (gitignored): `<case>-<n>.jsonl` per run,
+`result.json` per arm, where the arm is `working-tree` or the baseline ref. Read the
+traces to explain a change in turns or cost. The folder is printed at the end of a run.
 
 ## Writing a case
 

@@ -290,6 +290,7 @@ class TestAssembleSuite:
         (evals / "case-a" / "case.yaml").write_text("name: case-a\n")
         (evals / "results").mkdir()
         (evals / "results" / "next-task.json").write_text("{}")
+        (evals / "traces" / "run").mkdir(parents=True)
         (evals / "setup.sh").write_text('uv pip install "$EVAL_BONSAI_WHEEL"\n')
 
         suite = bench.assemble_suite(
@@ -299,6 +300,7 @@ class TestAssembleSuite:
         assert (suite / "skills" / "next-task" / "SKILL.md").read_text() == "skill"
         assert (suite / "evals" / "case-a" / "case.yaml").exists()
         assert not (suite / "evals" / "results").exists()
+        assert not (suite / "evals" / "traces").exists()
         assert (suite / "evals" / "setup.sh").read_text() == (
             "export EVAL_BONSAI_WHEEL='/w/s it.whl'\n"
             'uv pip install "$EVAL_BONSAI_WHEEL"\n'
@@ -340,6 +342,8 @@ class _FakeSubprocess:
         self, argv: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
+        if argv[:2] == ["caffeinate", "-i"]:
+            argv = argv[2:]
         out = ""
         if argv[:2] == ["git", "rev-parse"]:
             out = str(self.root) if "--show-toplevel" in argv else "abc123"
@@ -393,7 +397,7 @@ class TestRun:
         )
 
         assert result.exit_code == 0, result.output
-        assert any(argv[:3] == ["claude", "plugin", "eval"] for argv in fake.calls)
+        assert any("eval" in argv for argv in fake.calls)
         assert not (root / "evals" / "results").exists()
 
     def test_worktree_removed_on_failure(
@@ -410,11 +414,110 @@ class TestRun:
 
         assert any(argv[:3] == ["git", "worktree", "remove"] for argv in fake.calls)
 
+    def test_traces_folder_per_arm(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        result = click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main"],
+        )
+
+        assert result.exit_code == 0, result.output
+        [current] = (root / "evals" / "traces").glob("*/working-tree/result.json")
+        assert len(list((root / "evals" / "traces").glob("*/main/result.json"))) == 1
+        assert f"traces: {current.parent.parent.relative_to(root)}" in result.output
+
+    def test_trace_copy_failure_keeps_results(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        def broken_keep_traces(*args: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(bench, "keep_traces", broken_keep_traces)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "traces not kept: disk full" in result.output
+        assert (root / "evals" / "results" / "x.json").exists()
+
     def test_requires_max_cost(self) -> None:
         result = click.testing.CliRunner().invoke(bench.main, ["run", "--tag", "x"])
 
         assert result.exit_code != 0
         assert "--max-cost-usd" in result.output
+
+
+class TestCaffeinate:
+    def _eval_argv(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, which: str | None
+    ) -> list[str]:
+        root = _repo(tmp_path)
+        fake = _FakeSubprocess(root)
+        monkeypatch.setattr(bench.subprocess, "run", fake)
+
+        def fake_which(name: str) -> str | None:
+            return which if name == "caffeinate" else None
+
+        monkeypatch.setattr(bench.shutil, "which", fake_which)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert result.exit_code == 0, result.output
+        [argv] = [argv for argv in fake.calls if "eval" in argv]
+        return argv
+
+    def test_prefix_when_available(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        argv = self._eval_argv(tmp_path, monkeypatch, "/usr/bin/caffeinate")
+
+        assert argv[:5] == ["caffeinate", "-i", "claude", "plugin", "eval"]
+
+    def test_no_prefix_without_caffeinate(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        argv = self._eval_argv(tmp_path, monkeypatch, None)
+
+        assert argv[:3] == ["claude", "plugin", "eval"]
+
+
+class TestKeepTraces:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        first = tmp_path / "a.jsonl"
+        first.write_text("a")
+        second = tmp_path / "b.jsonl"
+        second.write_text("b")
+        runs = [_run(True, first, {}), _run(True, second, {}), _run(False, None, {})]
+        result = {"cases": [{"name": "x", "arms": {"with": runs}}]}
+        dest = tmp_path / "traces" / "working-tree"
+
+        bench.keep_traces(result, dest)
+
+        assert (dest / "x-1.jsonl").read_text() == "a"
+        assert (dest / "x-2.jsonl").read_text() == "b"
+        assert not (dest / "x-3.jsonl").exists()
+        assert json.loads((dest / "result.json").read_text()) == result
+
+    def test_missing_trace_file_is_skipped(self, tmp_path: pathlib.Path) -> None:
+        gone = tmp_path / "gone.jsonl"
+        result = {"cases": [{"name": "x", "arms": {"with": [_run(True, gone, {})]}}]}
+        dest = tmp_path / "traces"
+
+        bench.keep_traces(result, dest)
+
+        assert not (dest / "x-1.jsonl").exists()
+        assert (dest / "result.json").exists()
 
 
 class TestRemoveKeptDirs:
@@ -539,7 +642,7 @@ class TestReviewFixes:
         )
 
         commands = [" ".join(argv[:3]) for argv in fake.calls]
-        eval_at = commands.index("claude plugin eval")
+        eval_at = next(i for i, argv in enumerate(fake.calls) if "eval" in argv)
         assert commands.index("git rev-parse HEAD") < eval_at
         status = next(argv for argv in fake.calls if argv[:2] == ["git", "status"])
         assert fake.calls.index(status) < eval_at
