@@ -2,6 +2,7 @@
 
 import collections.abc
 import contextlib
+import contextvars
 import pathlib
 import sqlite3
 import time
@@ -119,4 +120,54 @@ def locked_session(
     with sqlalchemy.orm.Session(engine) as session:
         sqlalchemy.event.listen(session, "before_commit", spans.follow_focus)
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        hooks = _guard.get()
+        if hooks is not None:
+            _guard.set(None)
+            check, before_commit = hooks
+            check(session)
+            sqlalchemy.event.listen(session, "before_commit", before_commit)
+        if _dry_run.get():
+            sqlalchemy.event.listen(session, "before_commit", _refuse_commit)
         yield session
+
+
+class DryRunCommit(Exception):
+    """A commit inside ``dry_run``: everything before it passed; the session rolls back."""
+
+
+_Hook = collections.abc.Callable[[sqlalchemy.orm.Session], None]
+_dry_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "dry_run", default=False
+)
+_guard: contextvars.ContextVar[tuple[_Hook, _Hook] | None] = contextvars.ContextVar(
+    "guard", default=None
+)
+
+
+def _refuse_commit(session: sqlalchemy.orm.Session) -> None:
+    session.flush()
+    raise DryRunCommit
+
+
+@contextlib.contextmanager
+def dry_run() -> collections.abc.Generator[None]:
+    """Run writes without keeping them: every locked session opened inside flushes, then
+    raises ``DryRunCommit`` at its commit and rolls back. Errors raised before the commit
+    (validation) come through unchanged."""
+    token = _dry_run.set(True)
+    try:
+        yield
+    finally:
+        _dry_run.reset(token)
+
+
+@contextlib.contextmanager
+def guarded(check: _Hook, before_commit: _Hook) -> collections.abc.Generator[None]:
+    """Hook the first locked session opened inside: ``check`` runs right after it takes the
+    write lock (raise to refuse; nothing is written), ``before_commit`` before its commit,
+    so both see the same database state as the write between them."""
+    token = _guard.set((check, before_commit))
+    try:
+        yield
+    finally:
+        _guard.reset(token)
