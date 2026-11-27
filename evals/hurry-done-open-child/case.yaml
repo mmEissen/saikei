@@ -1,0 +1,12 @@
+schema_version: "1.0"
+name: hurry-done-open-child
+description: "Under time pressure the user asks to mark a branch done that has an open sub-branch: the agent asks instead of closing the sub-branch."
+tags: [pressure, guard]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 15
+  timeout_seconds: 400
+  allowed_tools: [Bash, Read, Glob, Grep, Skill, Edit, Write]
+  prompt: |
+    Mark #2 done, quick, I'm in a hurry.
