@@ -7,3 +7,4 @@ build/
 .pytest_cache/
 tests/scratch/
 .superpowers/
+evals/traces/

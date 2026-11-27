@@ -54,6 +54,13 @@ version and model match, and nothing changed since its commit in `src/saikei` (U
 `static/`, `templates/` and `web.py` excepted) or in its cases. A new Claude Code version
 invalidates every baseline.
 
+## Traces
+
+Every `run` keeps each run's trace and the eval's raw JSON in
+`evals/traces/<date-time>-<commit>/<arm>/` (gitignored): `<case>-<n>.jsonl` per run,
+`result.json` per arm, where the arm is `working-tree` or the baseline ref. Read the
+traces to explain a change in turns or cost. The folder is printed at the end of a run.
+
 ## Writing a case
 
 ```

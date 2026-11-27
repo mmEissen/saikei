@@ -290,6 +290,7 @@ class TestAssembleSuite:
         (evals / "case-a" / "case.yaml").write_text("name: case-a\n")
         (evals / "results").mkdir()
         (evals / "results" / "next-task.json").write_text("{}")
+        (evals / "traces" / "run").mkdir(parents=True)
         (evals / "setup.sh").write_text('uv pip install "$EVAL_BONSAI_WHEEL"\n')
 
         suite = bench.assemble_suite(
@@ -299,6 +300,7 @@ class TestAssembleSuite:
         assert (suite / "skills" / "next-task" / "SKILL.md").read_text() == "skill"
         assert (suite / "evals" / "case-a" / "case.yaml").exists()
         assert not (suite / "evals" / "results").exists()
+        assert not (suite / "evals" / "traces").exists()
         assert (suite / "evals" / "setup.sh").read_text() == (
             "export EVAL_BONSAI_WHEEL='/w/s it.whl'\n"
             'uv pip install "$EVAL_BONSAI_WHEEL"\n'
@@ -410,11 +412,55 @@ class TestRun:
 
         assert any(argv[:3] == ["git", "worktree", "remove"] for argv in fake.calls)
 
+    def test_traces_folder_per_arm(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        result = click.testing.CliRunner().invoke(
+            bench.main,
+            ["run", "--tag", "x", "--max-cost-usd", "1", "--baseline", "main"],
+        )
+
+        assert result.exit_code == 0, result.output
+        [current] = (root / "evals" / "traces").glob("*/working-tree/result.json")
+        assert len(list((root / "evals" / "traces").glob("*/main/result.json"))) == 1
+        assert f"traces: {current.parent.parent.relative_to(root)}" in result.output
+
     def test_requires_max_cost(self) -> None:
         result = click.testing.CliRunner().invoke(bench.main, ["run", "--tag", "x"])
 
         assert result.exit_code != 0
         assert "--max-cost-usd" in result.output
+
+
+class TestKeepTraces:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        first = tmp_path / "a.jsonl"
+        first.write_text("a")
+        second = tmp_path / "b.jsonl"
+        second.write_text("b")
+        runs = [_run(True, first, {}), _run(True, second, {}), _run(False, None, {})]
+        result = {"cases": [{"name": "x", "arms": {"with": runs}}]}
+        dest = tmp_path / "traces" / "working-tree"
+
+        bench.keep_traces(result, dest)
+
+        assert (dest / "x-1.jsonl").read_text() == "a"
+        assert (dest / "x-2.jsonl").read_text() == "b"
+        assert not (dest / "x-3.jsonl").exists()
+        assert json.loads((dest / "result.json").read_text()) == result
+
+    def test_missing_trace_file_is_skipped(self, tmp_path: pathlib.Path) -> None:
+        gone = tmp_path / "gone.jsonl"
+        result = {"cases": [{"name": "x", "arms": {"with": [_run(True, gone, {})]}}]}
+        dest = tmp_path / "traces"
+
+        bench.keep_traces(result, dest)
+
+        assert not (dest / "x-1.jsonl").exists()
+        assert (dest / "result.json").exists()
 
 
 class TestRemoveKeptDirs:
