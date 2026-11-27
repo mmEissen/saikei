@@ -56,10 +56,15 @@ def test_arms_replace_the_guidance(tmp_path):
         "recipe": "Intro.\nAsk first.\nOutro.",
     }
 
-def test_guidance_missing_is_an_error(tmp_path): ...  # pytest.raises(micro.CaseError, match="not found")
-def test_guidance_twice_is_an_error(tmp_path): ...    # match="2 times"
-def test_bad_flag_regex_names_the_flag(tmp_path): ... # flags {"broken": "("} → match="broken"
-def test_missing_context_file_names_the_path(tmp_path): ... # match="nope.md"
+
+def test_guidance_missing_is_an_error(
+    tmp_path,
+): ...  # pytest.raises(micro.CaseError, match="not found")
+def test_guidance_twice_is_an_error(tmp_path): ...  # match="2 times"
+def test_bad_flag_regex_names_the_flag(
+    tmp_path,
+): ...  # flags {"broken": "("} → match="broken"
+def test_missing_context_file_names_the_path(tmp_path): ...  # match="nope.md"
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_micro.py -n0` — expect FAIL (`No module named 'micro'`).
