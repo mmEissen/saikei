@@ -136,7 +136,8 @@ Reading the report:
 
 - Per arm: samples with a match (k/N), matches mean ± stdev, cost, errored samples.
 - `control clean: nothing to fix` means the failure does not happen without the
-  guidance: do not write guidance for it.
+  guidance: do not write guidance for it. Other context files may hold similar rules;
+  then `without` measures what the guidance adds on top of them.
 - High stdev means the wording does not bind: tighten its form before adding words.
 - Every match is listed with its line. Read each: a reply that quotes the rule or
   offers the command for the user matches too.

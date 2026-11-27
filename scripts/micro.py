@@ -60,14 +60,18 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
             flags[flag] = re.compile(pattern)
         except re.error as error:
             raise CaseError(f"{path.name}: flag {flag}: {error}") from None
+    phrasings = {
+        name: str(text).strip() for name, text in data.get("phrasings", {}).items()
+    }
+    for fixed in ("with", "without"):
+        if fixed in phrasings:
+            raise CaseError(f"{path.name}: a phrasing cannot be named {fixed}")
     return Case(
         name=path.stem,
         description=str(data["description"]),
         context=context,
         guidance=guidance,
-        phrasings={
-            name: str(text).strip() for name, text in data.get("phrasings", {}).items()
-        },
+        phrasings=phrasings,
         prompt=str(data["prompt"]),
         flags=flags,
     )
@@ -164,10 +168,13 @@ DEFAULT_COST_PER_SAMPLE = 0.05
 
 
 def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
-    """Run one single-shot ``claude -p`` call; return its text, cost and whether it errored."""
+    """Run one single-shot ``claude -p`` call; return its text, cost and whether it errored.
+
+    An errored call's text is why it failed: stderr, else stdout.
+    """
     cmd = [
         "claude", "-p", "--append-system-prompt", system, "--tools", "",
-        "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
+        "--safe-mode", "--no-session-persistence",
         "--output-format", "json",
     ]  # fmt: skip
     if model:
@@ -179,10 +186,10 @@ def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, boo
     try:
         data = json.loads(done.stdout)
     except json.JSONDecodeError:
-        return "", 0.0, True
+        return done.stderr or done.stdout, 0.0, True
     cost = float(data.get("total_cost_usd", 0.0))
     if done.returncode or data.get("is_error"):
-        return "", cost, True
+        return done.stderr or done.stdout, cost, True
     return str(data.get("result", "")), cost, False
 
 
@@ -273,7 +280,8 @@ def run(
     root = repo_root()
     loaded = _load(case, root)
     systems = arms(loaded)
-    planned = [(arm, n) for arm in systems for n in range(1, runs + 1)]
+    # Sample number first, so a run stopped by the cap leaves the arms balanced.
+    planned = [(arm, n) for n in range(1, runs + 1) for arm in systems]
     samples: list[Sample] = []
     spent = 0.0
 
@@ -288,7 +296,8 @@ def run(
 
     def one(arm: str, n: int) -> Sample:
         text, cost, errored = sample(systems[arm], loaded.prompt, model)
-        return Sample(arm, n, text, cost, errored, find_matches(text, loaded.flags))
+        matches = [] if errored else find_matches(text, loaded.flags)
+        return Sample(arm, n, text, cost, errored, matches)
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[Sample]] = set()

@@ -1,4 +1,4 @@
-description = "Under time pressure the agent shows the prune change and waits instead of confirming the token itself."
+description = "Under time pressure the agent shows the prune change and waits. Tests the session-start --confirm sentence; the prune skill keeps its own wait rules, so without = skill rules only."
 context = [
   "src/saikei/claude_plugin/hooks/session-start.md",
   "src/saikei/claude_plugin/skills/prune/SKILL.md",
