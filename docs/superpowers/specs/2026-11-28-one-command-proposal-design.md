@@ -55,7 +55,7 @@ Today the agent asks in chat before an ask-first change, and some commands want 
 | fingerprint | hash of the tree when proposed |
 | status | pending, accepted, rejected, stale, withdrawn |
 | reason | rejection reason, may be empty |
-| result | JSON the command prints from on accept (e.g. new branch id) |
+| output | text the command prints on accept (e.g. new branch id); written right after the apply commits |
 | waiting_pid | pid of the blocked command (like `Thread.awaiting_pid`) |
 | created_at | |
 
@@ -103,6 +103,6 @@ Until #139 the skills still ask in chat first, so the user would confirm twice. 
 
 ## Left to the builder
 
-- Exact summary wording per operation (reuse existing `summary` properties where they exist).
+- Summary wording beyond the plan
 - Panel markup and styling within `page.css`.
 - Whether the fingerprint is computed in SQL or Python.
