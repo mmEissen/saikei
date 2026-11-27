@@ -130,7 +130,7 @@ uv run scripts/micro.py estimate prune-confirm-hurry [--runs N]
 uv run scripts/micro.py run prune-confirm-hurry --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
 ```
 
-The estimate uses the case's latest run, else $0.05 per sample. `run` stops starting
+The estimate uses the case's latest run, else $0.03 per sample. `run` stops starting
 samples at the cap.
 
 Reading the report:

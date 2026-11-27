@@ -162,7 +162,7 @@ def report(
     return "\n".join(rows)
 
 
-DEFAULT_COST_PER_SAMPLE = 0.05
+DEFAULT_COST_PER_SAMPLE = 0.03
 """Cost of one sample when no earlier run of the case shows it."""
 
 

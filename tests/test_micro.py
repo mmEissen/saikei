@@ -273,7 +273,7 @@ class TestEstimate:
     def test_estimate_default_without_traces(self, repo: pathlib.Path) -> None:
         result = _run("estimate", str(_case(repo)))
         assert result.exit_code == 0, result.output
-        assert "$0.75" in result.output
+        assert "$0.45" in result.output
 
 
 class TestSample:
