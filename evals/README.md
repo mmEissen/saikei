@@ -32,6 +32,9 @@ uv run scripts/bench.py run --tag prioritise --max-cost-usd 3 --baseline auto
 - `--baseline auto`: compare against `results/<tag>.json` while it is still valid (see
   below), else rerun the baseline at that result's commit.
 - `--case GLOB`: only matching cases, e.g. while writing a case. Results are not stored.
+- `--control`: also run the working tree's cases without the plugin (the bonsai CLI is
+  still installed, no skills). Shows which cases the skills win. Doubles the cost of the
+  working-tree arm; `estimate --control` counts it.
 
 On macOS the eval runs under `caffeinate -i`, so the Mac doesn't idle-sleep (an idle
 sleep kills scaffolds and stalls runs). Closing the lid still sleeps it and spoils the
@@ -44,13 +47,15 @@ must be outside your home folder, which the eval sandbox cannot read).
 
 Per case: pass rate, pass rate per grader, then cost, input tokens (cache included),
 output tokens and turns as mean ± stdev, for the baseline and the current tree, and the
-delta. "within noise" means the two mean ± stdev ranges overlap: the difference may be
+delta. With `--control` a `control` column comes first: the same cases without the
+plugin. "within noise" means the two mean ± stdev ranges overlap: the difference may be
 chance. Errored runs (the agent never ran or never finished its turn) count as failed and have no usage. A run the eval reports as timed out but whose trace has a result still counts: the agent finished, and a background task such as `bonsai await` kept the headless session alive until the timeout. Keep `timeout_seconds` a little above a normal run so such runs don't waste wall time.
 
 ## Stored results
 
 `run` without `--case` writes `results/<tag>.json` for each tag: the commit (and whether
-the tree was dirty), Claude Code version, model, runs and per-case stats. Commit the file
+the tree was dirty), Claude Code version, model, runs and per-case stats, plus `control` per-case stats when
+run with `--control`. Commit the file
 when the change is accepted; git history is the trend.
 
 A stored result is a valid baseline when it came from a clean tree, the Claude Code
@@ -62,7 +67,8 @@ invalidates every baseline.
 
 Every `run` keeps each run's trace and the eval's raw JSON in
 `evals/traces/<date-time>-<commit>/<arm>/` (gitignored): `<case>-<n>.jsonl` per run,
-`result.json` per arm, where the arm is `working-tree` or the baseline ref. Read the
+`result.json` per arm, where the arm is `working-tree` or the baseline ref. Control runs
+are `control-<case>-<n>.jsonl` in `working-tree`. Read the
 traces to explain a change in turns or cost. The folder is printed at the end of a run.
 
 ## Writing a case
