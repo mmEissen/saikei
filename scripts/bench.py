@@ -432,8 +432,12 @@ def _run_arm(
         if not json_path.exists():
             raise click.ClickException(f"eval wrote no result:\n{process.stderr}")
         data = _mapping(json.loads(json_path.read_text()))
-        keep_traces(data, traces)
         try:
+            try:
+                keep_traces(data, traces)
+            except OSError as error:
+                # Traces are diagnostics: losing them must not lose a paid run.
+                click.echo(f"traces not kept: {error}", err=True)
             return _Arm(
                 stats=summarise(data),
                 cost_usd=_float(data.get("costUsd", 0)),

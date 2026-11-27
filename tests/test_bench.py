@@ -430,6 +430,25 @@ class TestRun:
         assert len(list((root / "evals" / "traces").glob("*/main/result.json"))) == 1
         assert f"traces: {current.parent.parent.relative_to(root)}" in result.output
 
+    def test_trace_copy_failure_keeps_results(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _repo(tmp_path)
+        monkeypatch.setattr(bench.subprocess, "run", _FakeSubprocess(root))
+
+        def broken_keep_traces(*args: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(bench, "keep_traces", broken_keep_traces)
+
+        result = click.testing.CliRunner().invoke(
+            bench.main, ["run", "--tag", "x", "--max-cost-usd", "1"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "traces not kept: disk full" in result.output
+        assert (root / "evals" / "results" / "x.json").exists()
+
     def test_requires_max_cost(self) -> None:
         result = click.testing.CliRunner().invoke(bench.main, ["run", "--tag", "x"])
 
