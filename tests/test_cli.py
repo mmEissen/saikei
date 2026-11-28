@@ -1,10 +1,10 @@
-import collections.abc
 import datetime
 import json
 import logging
 import pathlib
 import subprocess
 import sys
+import typing
 
 import click.testing
 import pytest
@@ -52,10 +52,40 @@ def in_tmp_path(
 
 
 @pytest.fixture
-def project(in_tmp_path: pathlib.Path) -> collections.abc.Generator[pathlib.Path]:
-    """Root (1) only; proposals are accepted."""
-    with answering(make_project(in_tmp_path), proposals.accept):
-        yield in_tmp_path
+def accept_drafts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After each command run by a ``CliRunner``, commit any draft proposal and accept it
+    as the user: the tests see the change applied, as the user's click would."""
+    invoke = click.testing.CliRunner.invoke
+
+    def invoke_and_accept(
+        self: click.testing.CliRunner, *args: typing.Any, **kwargs: typing.Any
+    ) -> click.testing.Result:
+        result = invoke(self, *args, **kwargs)
+        try:
+            database = db.find_database(pathlib.Path.cwd())
+        except db.ProjectNotFoundError:
+            return result
+        engine = db.open_database(database)
+        user = db.open_database(database, actor=models.Actor.USER)
+        try:
+            proposal_id = proposals.commit(engine)
+        except proposals.NoDraftError:
+            pass
+        else:
+            proposals.accept(user, proposal_id)
+        finally:
+            engine.dispose()
+            user.dispose()
+        return result
+
+    monkeypatch.setattr(click.testing.CliRunner, "invoke", invoke_and_accept)
+
+
+@pytest.fixture
+def project(in_tmp_path: pathlib.Path, accept_drafts: None) -> pathlib.Path:
+    """Root (1) only; drafts are committed and accepted after each command."""
+    make_project(in_tmp_path)
+    return in_tmp_path
 
 
 class TestUi:
@@ -190,7 +220,7 @@ class TestBranch:
         result = runner.invoke(cli.main, ["branch", "1", "Child", "--goal", "Do it"])
 
         assert result.exit_code == 0
-        assert result.output == "2\n"
+        assert result.stdout == "2\n"
 
     def test_refuses_missing_parent(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -620,7 +650,7 @@ class TestEditTitle:
         result = runner.invoke(cli.main, ["edit", "title", "2", "New"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert runner.invoke(cli.main, ["show", "2"]).output.startswith("# New (#2)\n")
 
     def test_rejects_empty_title(self, project: pathlib.Path) -> None:
@@ -656,7 +686,7 @@ class TestEditGoal:
         result = runner.invoke(cli.main, ["edit", "goal", "1", "Line 1\nLine 2"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
             "Line 1\nLine 2\n"
         )
@@ -686,7 +716,7 @@ class TestEditDetails:
         result = runner.invoke(cli.main, ["edit", "details", "1", "ctx"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
             "## Goal\n\n(none)\n\n## Details\n\nctx\n"
         )
@@ -822,11 +852,11 @@ class TestEditEstimate:
 
 
 @pytest.fixture
-def move_project(in_tmp_path: pathlib.Path) -> collections.abc.Generator[pathlib.Path]:
-    """Rows top first: C (4, child of A), A (2), B (3), Root (1); proposals are accepted."""
-    database = make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
-    with answering(database, proposals.accept):
-        yield in_tmp_path
+def move_project(in_tmp_path: pathlib.Path, accept_drafts: None) -> pathlib.Path:
+    """Rows top first: C (4, child of A), A (2), B (3), Root (1); drafts are committed
+    and accepted after each command."""
+    make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
+    return in_tmp_path
 
 
 def _edit_title_as_agent(project: pathlib.Path, branch_id: int, title: str) -> None:
@@ -874,7 +904,7 @@ class TestMove:
         result = runner.invoke(cli.main, ["move", *args])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert _order(move_project) == expected
 
     def test_clamp_prints_message(self, move_project: pathlib.Path) -> None:
@@ -883,7 +913,7 @@ class TestMove:
         result = runner.invoke(cli.main, ["move", "4", "--below", "2"])
 
         assert result.exit_code == 0
-        assert result.output == "placed directly above parent #2\n"
+        assert result.stdout == "placed directly above parent #2\n"
 
     @pytest.mark.parametrize(
         "args",
@@ -1014,7 +1044,7 @@ class TestReparent:
         result = runner.invoke(cli.main, ["reparent", "4", "3"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         show = runner.invoke(cli.main, ["show", "4"])
         assert "Parent: #3 B\n" in show.output
         assert [branch_id for _, branch_id in _order(move_project)] == [2, 4, 3, 1]
@@ -1074,7 +1104,7 @@ class TestPrune:
         result = runner.invoke(cli.main, ["prune", "2"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert [branch_id for _, branch_id in _order(move_project)] == [3, 1]
 
     @pytest.mark.parametrize(
@@ -1568,7 +1598,7 @@ class TestRestore:
         result = click.testing.CliRunner().invoke(cli.main, ["restore", "2", "3"])
 
         assert result.exit_code == 0
-        assert result.output == ""
+        assert result.stdout == ""
         assert [branch_id for _, branch_id in _order(move_project)] == [4, 2, 3, 1]
 
     @pytest.mark.parametrize(
@@ -1607,31 +1637,14 @@ def _proposal_count(database: pathlib.Path) -> int:
 
 
 class TestProposals:
-    def test_branch_prints_id_after_accept(self, tree: pathlib.Path) -> None:
-        with answering(tree, proposals.accept):
-            result = click.testing.CliRunner().invoke(cli.main, ["branch", "1", "New"])
-
-        assert result.exit_code == 0
-        assert result.output == "5\n"
-
-    def test_rejected_prints_reason(self, tree: pathlib.Path) -> None:
-        def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
-            proposals.reject(engine, proposal_id, "later")
-
-        with answering(tree, reject):
-            result = click.testing.CliRunner().invoke(
-                cli.main, ["edit", "title", "2", "X"]
-            )
-
-        assert result.exit_code == 1
-        assert "Rejected: later" in result.output
-
     def test_rejected_without_reason(self, tree: pathlib.Path) -> None:
         def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
             proposals.reject(engine, proposal_id, "")
 
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["prune", "3"])
         with answering(tree, reject):
-            result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
+            result = runner.invoke(cli.main, ["commit"])
 
         assert result.exit_code == 1
         assert result.output.strip().endswith("Rejected")
@@ -1641,10 +1654,10 @@ class TestProposals:
             core.edit_goal(engine, 3, "changed")
             proposals.accept(engine, proposal_id)
 
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "X"])
         with answering(tree, edit_then_accept):
-            result = click.testing.CliRunner().invoke(
-                cli.main, ["edit", "title", "2", "X"]
-            )
+            result = runner.invoke(cli.main, ["commit"])
 
         assert result.exit_code == 1
         assert "Not applied: the tree changed" in result.output
@@ -1673,9 +1686,10 @@ class TestProposals:
 class TestProposalWaiting:
     def test_second_change_refused(self, tree: pathlib.Path) -> None:
         engine = db.open_database(tree)
-        first = proposals.propose(
-            engine, "edit_title", {"branch_id": 2, "title": "X"}
-        ).proposal_id
+        proposals.draft_if_needed(
+            engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+        )
+        first = proposals.commit(engine)
         engine.dispose()
 
         result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
@@ -1683,3 +1697,100 @@ class TestProposalWaiting:
         assert result.exit_code == 1
         assert f"proposal #{first} is waiting for the user's answer" in result.output
         assert _proposal_count(tree) == 1
+
+
+HINT = (
+    "Added to a draft proposal. Add more changes, then run bonsai commit to send it "
+    "to the user (bonsai discard drops it)."
+)
+
+
+class TestDrafts:
+    def test_first_command_prints_hint(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["branch", "1", "New"])
+
+        assert result.exit_code == 0
+        assert result.stdout == "5\n"
+        assert result.stderr == HINT + "\n"
+
+    def test_second_command_no_hint(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "New"])
+
+        result = runner.invoke(cli.main, ["edit", "title", "2", "X"])
+
+        assert (result.exit_code, result.output) == (0, "")
+
+    def test_commit_accepted(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["branch", "1", "New"])
+
+        with answering(tree, proposals.accept):
+            result = runner.invoke(cli.main, ["commit"])
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert "# New (#5)" in runner.invoke(cli.main, ["show", "5"]).output
+
+    def test_commit_rejected_prints_reason(self, tree: pathlib.Path) -> None:
+        def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+            proposals.reject(engine, proposal_id, "later")
+
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "X"])
+
+        with answering(tree, reject):
+            result = runner.invoke(cli.main, ["commit"])
+
+        assert result.exit_code == 1
+        assert "Rejected: later" in result.output
+
+    def test_commit_without_draft(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["commit"])
+
+        assert result.exit_code == 1
+        assert "there is no draft proposal" in result.output
+
+    def test_discard(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "X"])
+
+        result = runner.invoke(cli.main, ["discard"])
+
+        assert (result.exit_code, result.output) == (
+            0,
+            "Discarded the draft (1 change).\n",
+        )
+        assert _proposal_count(tree) == 0
+
+    def test_free_command_direct_without_draft(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "2", "s"])
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert "Estimate: S" in runner.invoke(cli.main, ["show", "2"]).output
+        assert _proposal_count(tree) == 0
+
+    def test_free_command_joins_draft(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["edit", "title", "2", "X"])
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "2", "s"])
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert "Estimate: -" in runner.invoke(cli.main, ["show", "2"]).output
+
+    def test_free_command_refused_while_waiting(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        proposals.draft_if_needed(
+            engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+        )
+        proposal_id = proposals.commit(engine)
+        engine.dispose()
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["edit", "estimate", "2", "s"])
+
+        assert result.exit_code == 1
+        assert f"proposal #{proposal_id} is waiting" in result.output
+        assert "Estimate: -" in runner.invoke(cli.main, ["show", "2"]).output

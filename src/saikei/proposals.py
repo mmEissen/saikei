@@ -316,64 +316,6 @@ def _confirmation(needed: Exception, summary: str) -> tuple[str, str]:
     return needed.reparent.token, _summary_text(needed.reparent)
 
 
-@dataclasses.dataclass(frozen=True)
-class Proposed:
-    proposal_id: int
-    output: str
-    """What the command prints, from the check (e.g. the id the new branch will get)."""
-
-
-def propose(
-    engine: sqlalchemy.Engine, operation: str, arguments: dict[str, object]
-) -> Proposed:
-    """Check the change with a dry run and store it as a pending proposal.
-
-    The check, the fingerprint and the insert run under one write lock, so the stored
-    fingerprint is of the tree that was checked. A change that needs a confirmation token
-    stores the token: accepting the proposal is the confirmation, and the token makes sure
-    the change is still the one shown.
-
-    Raises
-    ------
-    UnknownOperationError
-        ``operation`` is not in ``OPERATIONS``.
-    ProposalWaitingError
-        Another proposal still waits for the user's answer. Nothing is stored.
-    Exception
-        Whatever the operation raises for an invalid change. Nothing is stored.
-    """
-    _operation(operation)
-    with db.batch(engine, None) as session:
-        waiting = next(iter(_pending(session)), None)
-        if waiting is not None:
-            raise ProposalWaitingError(waiting.id)
-        tree = fingerprint(session)
-        check = session.begin_nested()
-        try:
-            (replayed,) = _replay(
-                engine, session, [Step(operation, dict(arguments))], new_tokens=True
-            )
-        except ReplayError as failed:
-            raise failed.error from None
-        finally:
-            check.rollback()
-        result = session.connection().execute(
-            sqlalchemy.insert(_table).values(
-                operations=[replayed.step.as_json()],
-                summaries=[replayed.summary],
-                fingerprint=tree,
-                status=models.ProposalStatus.PENDING,
-                reason="",
-                waiting_pid=os.getpid(),
-                created_at=models.utc_now(),
-            )
-        )
-        session.commit()
-    (proposal_id,) = result.inserted_primary_key or (None,)
-    assert isinstance(proposal_id, int)
-    return Proposed(proposal_id, replayed.output)
-
-
 def _get(session: sqlalchemy.orm.Session, proposal_id: int) -> models.Proposal:
     proposal = session.get(models.Proposal, proposal_id, populate_existing=True)
     if proposal is None:

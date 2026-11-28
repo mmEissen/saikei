@@ -2196,9 +2196,10 @@ def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
 
 def _propose_rename(database: pathlib.Path) -> int:
     engine = db.open_database(database)
-    proposal_id = proposals.propose(
-        engine, "edit_title", {"branch_id": 2, "title": "X"}
-    ).proposal_id
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+    )
+    proposal_id = proposals.commit(engine)
     engine.dispose()
     return proposal_id
 

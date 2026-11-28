@@ -44,10 +44,24 @@ def _proposal_count(engine: sqlalchemy.Engine) -> int:
         )
 
 
+def _propose(
+    engine: sqlalchemy.Engine, operation: str, arguments: dict[str, object]
+) -> proposals.Drafted:
+    """Draft the change on its own and commit it: a pending proposal of one change."""
+    step = proposals.Step(operation, dict(arguments))
+    if not proposals.asks_first(step):
+        # Free changes join only an open draft: open one with a change that is a no-op.
+        proposals.draft_if_needed(
+            engine, proposals.Step("edit_goal", {"branch_id": 1, "goal": ""})
+        )
+    drafted = proposals.draft_if_needed(engine, step)
+    assert drafted is not None
+    proposals.commit(engine)
+    return drafted
+
+
 def _rename(engine: sqlalchemy.Engine) -> int:
-    return proposals.propose(
-        engine, "edit_title", {"branch_id": 2, "title": "X"}
-    ).proposal_id
+    return _propose(engine, "edit_title", {"branch_id": 2, "title": "X"}).proposal_id
 
 
 def test_propose_changes_nothing(engine: sqlalchemy.Engine) -> None:
@@ -61,14 +75,14 @@ def test_propose_changes_nothing(engine: sqlalchemy.Engine) -> None:
 
 def test_propose_invalid_raises_and_stores_nothing(engine: sqlalchemy.Engine) -> None:
     with pytest.raises(core.EmptyTitleError):
-        proposals.propose(engine, "edit_title", {"branch_id": 2, "title": ""})
+        _propose(engine, "edit_title", {"branch_id": 2, "title": ""})
 
     assert _proposal_count(engine) == 0
 
 
 def test_propose_unknown_operation_refused(engine: sqlalchemy.Engine) -> None:
     with pytest.raises(proposals.UnknownOperationError):
-        proposals.propose(engine, "undo", {})
+        _propose(engine, "undo", {})
 
 
 def test_accept_applies(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) -> None:
@@ -89,9 +103,7 @@ def test_accept_applies(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) -> N
 def test_create_branch_output_is_new_id(
     engine: sqlalchemy.Engine, user: sqlalchemy.Engine
 ) -> None:
-    proposed = proposals.propose(
-        engine, "create_branch", {"parent_id": 1, "title": "New"}
-    )
+    proposed = _propose(engine, "create_branch", {"parent_id": 1, "title": "New"})
 
     proposals.accept(user, proposed.proposal_id)
 
@@ -103,9 +115,7 @@ def test_prune_round_trip(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) ->
     with pytest.raises(core.PruneConfirmationNeededError) as needed:
         core.prune_branch(engine, 2)
 
-    proposal_id = proposals.propose(
-        engine, "prune_branch", {"branch_id": 2}
-    ).proposal_id
+    proposal_id = _propose(engine, "prune_branch", {"branch_id": 2}).proposal_id
 
     assert _proposal(engine, proposal_id).summaries == ["Prunes #2 and sub-branches #4"]
     assert needed.value.prune.summary == "prunes #2 and sub-branches #4"
@@ -270,7 +280,7 @@ def test_every_operation_round_trips(
     setup, arguments = _CASES[operation]
     setup(engine)
 
-    proposal_id = proposals.propose(engine, operation, arguments).proposal_id
+    proposal_id = _propose(engine, operation, arguments).proposal_id
 
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
 
@@ -279,7 +289,7 @@ def test_second_proposal_refused_while_one_waits(engine: sqlalchemy.Engine) -> N
     first = _rename(engine)
 
     with pytest.raises(proposals.ProposalWaitingError) as refused:
-        proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+        _propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
 
     assert f"#{first}" in str(refused.value)
     assert _proposal_count(engine) == 1
@@ -290,7 +300,7 @@ def test_proposal_allowed_after_answer(
 ) -> None:
     proposals.reject(user, _rename(engine), "")
 
-    proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+    _propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
 
     assert _proposal_count(engine) == 2
 
@@ -298,7 +308,7 @@ def test_proposal_allowed_after_answer(
 def test_proposal_allowed_when_waiting_command_died(engine: sqlalchemy.Engine) -> None:
     _set_waiting_pid(engine, _rename(engine), 2**22 + 12345)
 
-    proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+    _propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
 
     assert _proposal_count(engine) == 2
 
