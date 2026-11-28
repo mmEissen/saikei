@@ -16,7 +16,8 @@
   </header>
   <div class="layout" hx-ext="sse" sse-connect="/events">
     <main id="tree-scroll" class="canvas">
-      <section id="proposals" aria-label="Proposals" hx-get="/proposals" hx-trigger="sse:tree-changed" hx-swap="innerHTML">
+      {#- Any commit fires tree-changed: skip the refresh while a reason is being typed, or it is lost. #}
+      <section id="proposals" aria-label="Proposals" hx-get="/proposals" hx-trigger="sse:tree-changed[!this.querySelector('.proposal-reason:focus, .proposal-reason:not(:placeholder-shown)')]" hx-swap="innerHTML">
         {%- include "proposals.html" %}
       </section>
       <div id="tree" hx-get="/tree" hx-trigger="sse:tree-changed" hx-swap="innerHTML">

@@ -1,4 +1,6 @@
 import collections.abc
+import contextlib
+import dataclasses
 import pathlib
 import threading
 
@@ -270,3 +272,66 @@ def test_every_operation_round_trips(
     proposal_id = proposals.propose(engine, operation, arguments)
 
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
+
+
+def test_await_returns_when_output_never_written(engine: sqlalchemy.Engine) -> None:
+    proposal_id = _rename(engine)
+    with db.locked_session(engine) as session:
+        session.connection().execute(
+            sqlalchemy.update(models.Proposal)
+            .where(models.Proposal.id == proposal_id)
+            .values(status=models.ProposalStatus.ACCEPTED)
+        )
+        session.commit()
+
+    proposal = proposals.await_proposal(
+        engine, proposal_id, poll_seconds=0.02, output_grace_seconds=0.1
+    )
+
+    assert proposal.status is models.ProposalStatus.ACCEPTED
+    assert proposal.output is None
+
+
+def test_accept_writes_output_when_output_fails(
+    engine: sqlalchemy.Engine,
+    user: sqlalchemy.Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proposal_id = _rename(engine)
+
+    def broken(_result: object) -> str:
+        raise RuntimeError("broken")
+
+    monkeypatch.setitem(
+        proposals.OPERATIONS,
+        "edit_title",
+        dataclasses.replace(proposals.OPERATIONS["edit_title"], output=broken),
+    )
+    with pytest.raises(RuntimeError):
+        proposals.accept(user, proposal_id)
+
+    proposal = _proposal(engine, proposal_id)
+    assert proposal.status is models.ProposalStatus.ACCEPTED
+    assert proposal.output == ""
+
+
+def test_fingerprint_is_of_the_checked_tree(
+    engine: sqlalchemy.Engine,
+    user: sqlalchemy.Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dry_run = db.dry_run
+
+    @contextlib.contextmanager
+    def edit_after_dry_run() -> collections.abc.Generator[None]:
+        try:
+            with dry_run():
+                yield
+        finally:
+            core.edit_goal(user, 3, "changed between check and store")
+
+    monkeypatch.setattr(db, "dry_run", edit_after_dry_run)
+    proposal_id = _rename(engine)
+
+    assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE
+    assert _branch(engine, 2).title == "A"

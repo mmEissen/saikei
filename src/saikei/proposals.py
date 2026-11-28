@@ -10,6 +10,7 @@ import collections.abc
 import dataclasses
 import hashlib
 import os
+import time
 import typing
 
 import sqlalchemy
@@ -154,8 +155,15 @@ def propose(
     run = _operation(operation)
     arguments = dict(arguments)
     summary = run.summary(arguments)
+    checked: list[str] = []
+
+    def take_fingerprint(session: sqlalchemy.orm.Session) -> None:
+        checked.append(fingerprint(session))
+
+    # The fingerprint is of the tree the dry run checked (same lock), so a change in
+    # between makes the proposal stale instead of applying to a tree nobody checked.
     try:
-        with db.dry_run():
+        with db.dry_run(), db.guarded(take_fingerprint, lambda _session: None):
             run.run(engine, **arguments)
     except db.DryRunCommit:
         pass
@@ -174,7 +182,7 @@ def propose(
                 operation=operation,
                 arguments=arguments,
                 summary=summary,
-                fingerprint=fingerprint(session),
+                fingerprint=checked[0],
                 status=models.ProposalStatus.PENDING,
                 reason="",
                 waiting_pid=os.getpid(),
@@ -255,22 +263,42 @@ def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus
             result = run.run(engine, **arguments)
     except NotPendingError:
         raise
-    except StaleError:
+    except (
+        StaleError,
+        # The token no longer matches: the change is not the one shown.
+        core.ConfirmationNeededError,
+        core.PruneConfirmationNeededError,
+        core.ReparentConfirmationNeededError,
+    ):
         _finish(engine, proposal_id, models.ProposalStatus.STALE)
         return models.ProposalStatus.STALE
     except Exception:
         _finish(engine, proposal_id, models.ProposalStatus.STALE)
         raise
-    # A change that changed nothing has no commit: mark it here too.
+    output = ""
+    try:
+        output = run.output(result)
+    finally:
+        # Always written: the waiting command returns once it sees the output.
+        _write_output(engine, proposal_id, output)
+    return models.ProposalStatus.ACCEPTED
+
+
+def _write_output(engine: sqlalchemy.Engine, proposal_id: int, output: str) -> None:
+    """Mark accepted with ``output``; also marks a change that changed nothing (it has
+    no commit, so ``mark_accepted`` never ran), unless the user rejected it meanwhile."""
     with db.locked_session(engine) as session:
-        _set(
-            session,
-            proposal_id,
-            status=models.ProposalStatus.ACCEPTED,
-            output=run.output(result),
+        session.connection().execute(
+            sqlalchemy.update(_table)
+            .where(
+                _table.c.id == proposal_id,
+                _table.c.status.in_(
+                    [models.ProposalStatus.PENDING, models.ProposalStatus.ACCEPTED]
+                ),
+            )
+            .values(status=models.ProposalStatus.ACCEPTED, output=output)
         )
         session.commit()
-    return models.ProposalStatus.ACCEPTED
 
 
 def reject(engine: sqlalchemy.Engine, proposal_id: int, reason: str) -> None:
@@ -304,14 +332,26 @@ def _finish(
         session.commit()
 
 
+OUTPUT_GRACE_SECONDS = 5.0
+"""How long ``await_proposal`` waits for the output of an accepted proposal."""
+
+
 def await_proposal(
-    engine: sqlalchemy.Engine, proposal_id: int, *, poll_seconds: float = 0.5
+    engine: sqlalchemy.Engine,
+    proposal_id: int,
+    *,
+    poll_seconds: float = 0.5,
+    output_grace_seconds: float = OUTPUT_GRACE_SECONDS,
 ) -> models.Proposal:
     """Wait until the user answers the proposal; return it (detached).
 
-    An accepted proposal is returned once its output is written. Leaving while it is
-    still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No timeout.
+    An accepted proposal is returned once its output is written, or with ``output``
+    ``None`` when it is not written within ``output_grace_seconds`` (the web UI stopped
+    between applying and writing it): the change is applied either way. Leaving while it
+    is still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No timeout while
+    pending.
     """
+    accepted_at: float | None = None
     with engine.connect() as watcher:
         version = db.data_version(watcher)
         try:
@@ -319,12 +359,21 @@ def await_proposal(
                 with sqlalchemy.orm.Session(engine) as session:
                     proposal = _get(session, proposal_id)
                     session.expunge(proposal)
-                answered = proposal.status is not models.ProposalStatus.PENDING
-                if answered and (
+                if proposal.status is models.ProposalStatus.PENDING:
+                    version = db.wait_for_commit(watcher, version, poll_seconds)
+                    continue
+                if (
                     proposal.status is not models.ProposalStatus.ACCEPTED
                     or proposal.output is not None
                 ):
                     return proposal
-                version = db.wait_for_commit(watcher, version, poll_seconds)
+                if accepted_at is None:
+                    accepted_at = time.monotonic()
+                remaining = accepted_at + output_grace_seconds - time.monotonic()
+                if remaining <= 0:
+                    return proposal
+                version = db.wait_for_commit(
+                    watcher, version, poll_seconds, timeout=remaining
+                )
         finally:
             _finish(engine, proposal_id, models.ProposalStatus.WITHDRAWN)

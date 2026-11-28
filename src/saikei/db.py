@@ -182,13 +182,20 @@ def data_version(watcher: sqlalchemy.Connection) -> int:
 
 
 def wait_for_commit(
-    watcher: sqlalchemy.Connection, version: int, poll_seconds: float
+    watcher: sqlalchemy.Connection,
+    version: int,
+    poll_seconds: float,
+    *,
+    timeout: float | None = None,
 ) -> int:
-    """Block until another connection commits after ``data_version`` was ``version``;
-    return the new version. Read the starting version before checking the state, so a
-    commit between the check and the wait is not missed."""
+    """Block until another connection commits after ``data_version`` was ``version``, or
+    ``timeout`` seconds pass; return the current version. Read the starting version
+    before checking the state, so a commit between the check and the wait is not missed."""
+    deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         time.sleep(poll_seconds)
         current = data_version(watcher)
-        if current != version:
+        if current != version or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
             return current

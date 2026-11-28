@@ -1029,3 +1029,22 @@ def test_proposal_reject_on_enter(
     answer = waiting.answer()
     assert answer.status is models.ProposalStatus.REJECTED
     assert answer.reason == "later"
+
+
+def test_proposal_reason_survives_other_commits(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, "edit_goal", branch_id=2, goal="g")
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    reason = proposal.get_by_role("textbox", name="Reason")
+    reason.fill("half typ")
+
+    engine = db.open_database(database)
+    core.edit_title(engine, 3, "Renamed meanwhile")
+    engine.dispose()
+
+    expect(page.locator("#tree")).to_contain_text("Renamed meanwhile")
+    expect(reason).to_have_value("half typ")
+    reason.press("Enter")
+    assert waiting.answer().reason == "half typ"
