@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0017"
+        assert _current_revision(engine) == _head(engine) == "0018"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -660,3 +660,14 @@ class TestDraftProposalsMigration:
         assert json.loads(row[1]) == ["Set goal of #2: g"]
         assert row[2] == "accepted"
         assert changes == 0
+
+
+def test_proposal_ids_never_reused(tmp_path: pathlib.Path) -> None:
+    engine = db.open_database(tmp_path / "x.db")
+
+    with engine.connect() as connection:
+        sql = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_master WHERE name = 'proposal'"
+        ).scalar_one()
+
+    assert "AUTOINCREMENT" in sql

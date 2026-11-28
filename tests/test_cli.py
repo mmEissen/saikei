@@ -1700,8 +1700,9 @@ class TestProposalWaiting:
 
 
 HINT = (
-    "Added to a draft proposal. Add more changes, then run bonsai commit to send it "
-    "to the user (bonsai discard drops it)."
+    "Added to a draft proposal; nothing is applied yet. Add more changes, then send it "
+    "to the user with bonsai commit (it waits for the answer: run it in the "
+    "background), or drop it with bonsai discard."
 )
 
 
@@ -1719,7 +1720,8 @@ class TestDrafts:
 
         result = runner.invoke(cli.main, ["edit", "title", "2", "X"])
 
-        assert (result.exit_code, result.output) == (0, "")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert "(2 changes)" in result.stderr
 
     def test_commit_accepted(self, tree: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -1777,7 +1779,10 @@ class TestDrafts:
 
         result = runner.invoke(cli.main, ["edit", "estimate", "2", "s"])
 
-        assert (result.exit_code, result.output) == (0, "")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert result.stderr == (
+            "Added to draft proposal #1 (2 changes); nothing is applied yet.\n"
+        )
         assert "Estimate: -" in runner.invoke(cli.main, ["show", "2"]).output
 
     def test_free_command_refused_while_waiting(self, tree: pathlib.Path) -> None:

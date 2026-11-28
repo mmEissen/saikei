@@ -422,8 +422,9 @@ def await_proposal(
 ) -> models.Proposal:
     """Wait until the user answers the proposal; return it (detached).
 
-    Leaving while it is still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No
-    timeout.
+    Leaving while it is still pending (SIGTERM as ``SystemExit``, Ctrl-C) takes it back
+    into the draft, so its changes are not lost (withdrawn if another draft was opened
+    meanwhile). No timeout.
     """
     with engine.connect() as watcher:
         version = db.data_version(watcher)
@@ -436,7 +437,26 @@ def await_proposal(
                     return proposal
                 version = db.wait_for_commit(watcher, version, poll_seconds)
         finally:
-            _finish(engine, proposal_id, models.ProposalStatus.WITHDRAWN)
+            _back_to_draft(engine, proposal_id)
+
+
+def _back_to_draft(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+    """Make a still pending proposal the draft again, or withdraw it if there is one."""
+    with db.locked_session(engine) as session:
+        status = (
+            models.ProposalStatus.WITHDRAWN
+            if _current_draft(session) is not None
+            else models.ProposalStatus.DRAFT
+        )
+        session.connection().execute(
+            sqlalchemy.update(_table)
+            .where(
+                _table.c.id == proposal_id,
+                _table.c.status == models.ProposalStatus.PENDING,
+            )
+            .values(status=status, waiting_pid=None)
+        )
+        session.commit()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -446,6 +466,8 @@ class Drafted:
     """This change opened the draft."""
     output: str
     """What the command prints for the change, e.g. the id the new branch will get."""
+    changes: int
+    """How many changes the draft holds now."""
 
 
 def _current_draft(session: sqlalchemy.orm.Session) -> models.Proposal | None:
@@ -525,7 +547,7 @@ def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
             proposal_id = draft.id
             _set(session, proposal_id, **values)
         session.commit()
-    return Drafted(proposal_id, draft is None, replayed[-1].output)
+    return Drafted(proposal_id, draft is None, replayed[-1].output, len(replayed))
 
 
 def commit(engine: sqlalchemy.Engine) -> int:

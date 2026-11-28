@@ -69,15 +69,16 @@ def _open_project() -> sqlalchemy.Engine:
 
 
 DRAFT_HINT = (
-    "Added to a draft proposal. Add more changes, then run bonsai commit to send it "
-    "to the user (bonsai discard drops it)."
+    "Added to a draft proposal; nothing is applied yet. Add more changes, then send it "
+    "to the user with bonsai commit (it waits for the answer: run it in the "
+    "background), or drop it with bonsai discard."
 )
 
 
 def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bool:
     """Add the change to the draft proposal when it asks first or a draft is open, and
-    print what a direct run prints (on stdout) and, for the first change, how to send
-    the draft (on stderr). Returns ``False`` when the caller applies it directly.
+    print what a direct run prints (on stdout) and, on stderr, that it is drafted (for
+    the first change, how to send the draft). Returns ``False`` when the caller applies it directly.
 
     Errors of an invalid change come through as the operation raises them.
     """
@@ -93,6 +94,13 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
         click.echo(drafted.output)
     if drafted.opened:
         click.echo(DRAFT_HINT, err=True)
+    else:
+        # A forgotten draft must not swallow a change silently.
+        click.echo(
+            f"Added to draft proposal #{drafted.proposal_id} ({drafted.changes} changes);"
+            " nothing is applied yet.",
+            err=True,
+        )
     return True
 
 

@@ -220,7 +220,7 @@ def test_await_returns_after_reject(
     assert proposal.reason == "later"
 
 
-def test_withdrawn_on_exit(
+def test_back_to_draft_on_exit(
     engine: sqlalchemy.Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proposal_id = _rename(engine)
@@ -232,7 +232,9 @@ def test_withdrawn_on_exit(
     with pytest.raises(SystemExit):
         proposals.await_proposal(engine, proposal_id, poll_seconds=0.02)
 
-    assert _proposal(engine, proposal_id).status is models.ProposalStatus.WITHDRAWN
+    proposal = _proposal(engine, proposal_id)
+    assert proposal.status is models.ProposalStatus.DRAFT
+    assert proposal.waiting_pid is None
 
 
 _Setup = collections.abc.Callable[[sqlalchemy.Engine], None]
@@ -530,3 +532,12 @@ class TestDraft:
             core.prune_branch(engine, 2)
         assert stored["confirmed"] == needed.value.prune.token
         assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
+
+
+def test_drafted_counts_changes(engine: sqlalchemy.Engine) -> None:
+    _drafted(engine, "edit_title", branch_id=2, title="X")
+
+    drafted = _drafted(engine, "edit_estimate", branch_id=2, size="s")
+
+    assert drafted is not None
+    assert drafted.changes == 2
