@@ -2291,3 +2291,22 @@ class TestProposals:
         assert response.status_code == 409
         assert "tree changed" in response.text
         assert _title(database, 2) == "A"
+
+
+def test_panel_lists_every_change(database: pathlib.Path) -> None:
+    engine = db.open_database(database)
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+    )
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_goal", {"branch_id": 3, "goal": "g"})
+    )
+    proposals.commit(engine)
+    engine.dispose()
+    client = web.create_app(database).test_client()
+
+    response = client.get("/proposals")
+
+    assert "<li>Rename #2 to &#34;X&#34;</li>" in response.text
+    assert "<li>Set goal of #3: g</li>" in response.text
+    assert response.text.count(">Accept<") == 1

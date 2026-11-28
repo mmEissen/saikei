@@ -959,13 +959,15 @@ def test_panel_footer_at_bottom_edge(
 
 
 class _Waiting:
-    """The agent's side of a proposal: propose, then wait for the answer in a thread."""
+    """The agent's side of a proposal: draft the changes, commit, then wait for the
+    answer in a thread."""
 
     def __init__(
-        self, database: pathlib.Path, operation: str, **arguments: object
+        self, database: pathlib.Path, *steps: tuple[str, dict[str, object]]
     ) -> None:
         self.engine = db.open_database(database)
-        proposals.draft_if_needed(self.engine, proposals.Step(operation, arguments))
+        for operation, arguments in steps:
+            proposals.draft_if_needed(self.engine, proposals.Step(operation, arguments))
         self.proposal_id = proposals.commit(self.engine)
         self.answers: list[models.Proposal] = []
         self.thread = threading.Thread(
@@ -989,7 +991,7 @@ def test_proposal_accept(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
-    waiting = _Waiting(database, "edit_title", branch_id=2, title="X")
+    waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
     expect(proposal).to_contain_text('Rename #2 to "X"')
 
@@ -1004,7 +1006,7 @@ def test_proposal_reject_with_reason(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
-    waiting = _Waiting(database, "prune_branch", branch_id=3)
+    waiting = _Waiting(database, ("prune_branch", {"branch_id": 3}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
 
     proposal.get_by_role("textbox", name="Reason").fill("no")
@@ -1020,7 +1022,7 @@ def test_proposal_reject_on_enter(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
-    waiting = _Waiting(database, "edit_goal", branch_id=2, goal="g")
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
 
     proposal.get_by_role("textbox", name="Reason").fill("later")
@@ -1036,7 +1038,7 @@ def test_proposal_reason_survives_other_commits(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
-    waiting = _Waiting(database, "edit_goal", branch_id=2, goal="g")
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
     reason = proposal.get_by_role("textbox", name="Reason")
     reason.fill("half typ")
@@ -1049,3 +1051,24 @@ def test_proposal_reason_survives_other_commits(
     expect(reason).to_have_value("half typ")
     reason.press("Enter")
     assert waiting.answer().reason == "half typ"
+
+
+def test_two_change_proposal_accept(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database,
+        ("edit_title", {"branch_id": 2, "title": "X"}),
+        ("edit_goal", {"branch_id": 3, "goal": "g"}),
+    )
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    expect(proposal.get_by_role("listitem")).to_have_text(
+        ['Rename #2 to "X"', "Set goal of #3: g"]
+    )
+
+    proposal.get_by_role("button", name="Accept").click()
+
+    expect(proposal).to_have_count(0)
+    expect(page.locator("#tree")).to_contain_text("X")
+    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
