@@ -1,4 +1,5 @@
 import concurrent.futures
+import json
 import multiprocessing
 import pathlib
 import shutil
@@ -83,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0016"
+        assert _current_revision(engine) == _head(engine) == "0017"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -140,9 +141,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0007")
 
         with engine.connect() as connection:
             assert (
@@ -170,9 +171,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0009")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql("SELECT estimate FROM branch").one() == (
@@ -191,9 +192,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0008")
 
         with engine.connect() as connection:
             assert (
@@ -219,9 +220,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0012")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
@@ -249,9 +250,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0013")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
@@ -511,7 +512,7 @@ class TestCompostMigration:
         engine = self._at_0004(tmp_path / "bonsai.db")
         self._seed(engine, "done")
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         statuses, changes = self._state(engine)
         assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
@@ -523,7 +524,7 @@ class TestCompostMigration:
         with engine.begin() as connection:
             connection.exec_driver_sql("UPDATE branch SET status='todo' WHERE id=3")
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         statuses, changes = self._state(engine)
         assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
@@ -543,7 +544,7 @@ class TestCompostMigration:
                 " VALUES ('prune #2', 'user', '2026-01-02', 1, '[]')"
             )
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         with engine.connect() as connection:
             labels = (
@@ -625,3 +626,37 @@ class TestBatch:
         thread.join(timeout=5)
 
         assert finished == ["batch", "other"]
+
+
+class TestDraftProposalsMigration:
+    def test_0017_converts_proposal(self, tmp_path: pathlib.Path) -> None:
+        engine = sqlalchemy.create_engine(f"sqlite:///{tmp_path / 'x.db'}")
+        alembic.command.upgrade(db.alembic_config(engine), "0016")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows) "
+                "VALUES ('x', 'agent', '2026-11-28', 0, '[]')"
+            )
+            connection.execute(
+                sqlalchemy.text(
+                    "INSERT INTO proposal (operation, arguments, summary, fingerprint, "
+                    "status, reason, output, waiting_pid, created_at) VALUES "
+                    "('edit_goal', :arguments, 'Set goal of #2: g', 'f', 'accepted', "
+                    "'', '', NULL, '2026-11-28')"
+                ),
+                {"arguments": json.dumps({"branch_id": 2, "goal": "g"})},
+            )
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT operations, summaries, status FROM proposal"
+            ).one()
+            changes = connection.exec_driver_sql("SELECT count(*) FROM change").scalar()
+        assert json.loads(row[0]) == [
+            {"operation": "edit_goal", "arguments": {"branch_id": 2, "goal": "g"}}
+        ]
+        assert json.loads(row[1]) == ["Set goal of #2: g"]
+        assert row[2] == "accepted"
+        assert changes == 0

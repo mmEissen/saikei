@@ -96,6 +96,9 @@ def track(session: sqlalchemy.orm.Session, label: str) -> None:
 
     @sqlalchemy.event.listens_for(session, "before_commit")
     def before_commit(committing: sqlalchemy.orm.Session) -> None:
+        # Releasing a savepoint fires before_commit too: the step is the outer commit.
+        if committing.in_nested_transaction():
+            return
         committing.flush()
         rows: list[Image] = []
         for entry in captured.values():

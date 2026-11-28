@@ -9,8 +9,8 @@ proposal was made on, or ``reject``.
 import collections.abc
 import dataclasses
 import hashlib
+import logging
 import os
-import time
 import typing
 
 import sqlalchemy
@@ -18,6 +18,7 @@ import sqlalchemy.orm
 
 from saikei import core, db, models
 
+_logger = logging.getLogger(__name__)
 _table = typing.cast("sqlalchemy.Table", models.Proposal.__table__)
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
 
@@ -147,10 +148,117 @@ def fingerprint(session: sqlalchemy.orm.Session) -> str:
     return hashlib.sha256(repr([tuple(row) for row in rows]).encode()).hexdigest()
 
 
+@dataclasses.dataclass(frozen=True)
+class Step:
+    """One change of a proposal: an operation and its keyword arguments (JSON values)."""
+
+    operation: str
+    arguments: dict[str, object]
+
+    def as_json(self) -> dict[str, object]:
+        return {"operation": self.operation, "arguments": self.arguments}
+
+    @classmethod
+    def from_json(cls, value: dict[str, object]) -> Step:
+        arguments = value["arguments"]
+        assert isinstance(arguments, dict)
+        return cls(str(value["operation"]), dict(arguments))  # pyright: ignore[reportUnknownArgumentType]
+
+
+@dataclasses.dataclass(frozen=True)
+class Replayed:
+    step: Step
+    """The step as run: with the confirmation token it needed."""
+    summary: str
+    output: str
+    """What the command prints for it, e.g. the id of a new branch."""
+
+
+class ReplayError(Exception):
+    """Step ``index`` of a proposal failed with ``error``."""
+
+    def __init__(self, index: int, error: Exception) -> None:
+        super().__init__(f"change {index + 1} failed: {error}")
+        self.index = index
+        self.error = error
+
+
+def _replay(
+    engine: sqlalchemy.Engine,
+    session: sqlalchemy.orm.Session,
+    steps: collections.abc.Sequence[Step],
+    *,
+    new_tokens: bool,
+) -> list[Replayed]:
+    """Run ``steps`` in order inside ``session`` (a ``db.batch``), each in a savepoint.
+
+    With ``new_tokens``, a step that needs a confirmation token gets the token of the tree
+    as it is now (checking a proposal); without, the stored token must still match
+    (accepting it).
+
+    Raises
+    ------
+    ReplayError
+        A step failed; its savepoint is rolled back, earlier steps stay in ``session``.
+    """
+    replayed: list[Replayed] = []
+    for index, step in enumerate(steps):
+        run = _operation(step.operation)
+        arguments = dict(step.arguments)
+        if new_tokens:
+            arguments.pop("confirmed", None)
+        summary = run.summary(arguments)
+        savepoint = session.begin_nested()
+        try:
+            try:
+                result = run.run(engine, **arguments)
+            except _CONFIRMATIONS as needed:
+                if not new_tokens:
+                    raise
+                savepoint.rollback()
+                token, summary = _confirmation(needed, summary)
+                arguments["confirmed"] = token
+                savepoint = session.begin_nested()
+                result = run.run(engine, **arguments)
+        except Exception as error:
+            if savepoint.is_active:
+                savepoint.rollback()
+            raise ReplayError(index, error) from error
+        savepoint.commit()
+        replayed.append(
+            Replayed(Step(step.operation, arguments), summary, run.output(result))
+        )
+    return replayed
+
+
+_CONFIRMATIONS = (
+    core.ConfirmationNeededError,
+    core.PruneConfirmationNeededError,
+    core.ReparentConfirmationNeededError,
+)
+
+
+def _confirmation(needed: Exception, summary: str) -> tuple[str, str]:
+    """The token a confirmation error asks for, and the summary that shows its effect."""
+    if isinstance(needed, core.ConfirmationNeededError):
+        return needed.change.token, f"{summary}: {needed.change.summary}"
+    if isinstance(needed, core.PruneConfirmationNeededError):
+        return needed.prune.token, _summary_text(needed.prune)
+    assert isinstance(needed, core.ReparentConfirmationNeededError)
+    return needed.reparent.token, _summary_text(needed.reparent)
+
+
+@dataclasses.dataclass(frozen=True)
+class Proposed:
+    proposal_id: int
+    output: str
+    """What the command prints, from the check (e.g. the id the new branch will get)."""
+
+
 def propose(
     engine: sqlalchemy.Engine, operation: str, arguments: dict[str, object]
-) -> int:
-    """Check the change with a dry run and store it as a pending proposal; return its id.
+) -> Proposed:
+    """Check the change with a dry run and store it as a pending proposal.
 
     The check, the fingerprint and the insert run under one write lock, so the stored
     fingerprint is of the tree that was checked. A change that needs a confirmation token
@@ -166,33 +274,25 @@ def propose(
     Exception
         Whatever the operation raises for an invalid change. Nothing is stored.
     """
-    run = _operation(operation)
-    arguments = dict(arguments)
-    summary = run.summary(arguments)
+    _operation(operation)
     with db.batch(engine, None) as session:
         waiting = next(iter(_pending(session)), None)
         if waiting is not None:
             raise ProposalWaitingError(waiting.id)
         tree = fingerprint(session)
-        savepoint = session.begin_nested()
+        check = session.begin_nested()
         try:
-            run.run(engine, **arguments)
-        except core.ConfirmationNeededError as needed:
-            arguments["confirmed"] = needed.change.token
-            summary = f"{summary}: {needed.change.summary}"
-        except core.PruneConfirmationNeededError as needed:
-            arguments["confirmed"] = needed.prune.token
-            summary = _summary_text(needed.prune)
-        except core.ReparentConfirmationNeededError as needed:
-            arguments["confirmed"] = needed.reparent.token
-            summary = _summary_text(needed.reparent)
+            (replayed,) = _replay(
+                engine, session, [Step(operation, dict(arguments))], new_tokens=True
+            )
+        except ReplayError as failed:
+            raise failed.error from None
         finally:
-            savepoint.rollback()
+            check.rollback()
         result = session.connection().execute(
             sqlalchemy.insert(_table).values(
-                operation=operation,
-                arguments=arguments,
-                summary=summary,
+                operations=[replayed.step.as_json()],
+                summaries=[replayed.summary],
                 fingerprint=tree,
                 status=models.ProposalStatus.PENDING,
                 reason="",
@@ -203,7 +303,7 @@ def propose(
         session.commit()
     (proposal_id,) = result.inserted_primary_key or (None,)
     assert isinstance(proposal_id, int)
-    return proposal_id
+    return Proposed(proposal_id, replayed.output)
 
 
 def _get(session: sqlalchemy.orm.Session, proposal_id: int) -> models.Proposal:
@@ -245,23 +345,16 @@ def pending(engine: sqlalchemy.Engine) -> list[models.Proposal]:
 
 
 def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus:
-    """Apply the proposal through ``engine`` (the user's) if the tree is unchanged.
+    """Apply every change of the proposal through ``engine`` (the user's) if the tree is
+    unchanged: all or nothing, in one commit that is one undo step.
 
-    The check, the change and marking it accepted are one commit and one undo step. A
-    changed tree marks it stale and changes nothing.
+    A changed tree, or a change that fails, marks it stale and changes nothing.
 
     Raises
     ------
     NotPendingError
         Already answered, or its command stopped waiting. Nothing is changed.
-    Exception
-        An error of the operation (the tree is unchanged, so not expected): the proposal is
-        marked stale, nothing is changed, and the error raised.
     """
-    with sqlalchemy.orm.Session(engine) as session:
-        proposal = _get(session, proposal_id)
-        operation, arguments = proposal.operation, dict(proposal.arguments)
-    run = _operation(operation)
     try:
         with db.batch(engine, f"proposal #{proposal_id}") as session:
             proposal = _get(session, proposal_id)
@@ -269,29 +362,17 @@ def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus
                 raise NotPendingError(proposal_id)
             if proposal.fingerprint != fingerprint(session):
                 raise StaleError
+            steps = [Step.from_json(step) for step in proposal.operations]
             session.expunge(proposal)
-            result = run.run(engine, **arguments)
-            _set(
-                session,
-                proposal_id,
-                status=models.ProposalStatus.ACCEPTED,
-                output=run.output(result),
-            )
+            _replay(engine, session, steps, new_tokens=False)
+            _set(session, proposal_id, status=models.ProposalStatus.ACCEPTED)
             session.commit()
-    except NotPendingError:
-        raise
-    except (
-        StaleError,
-        # The token no longer matches: the change is not the one shown.
-        core.ConfirmationNeededError,
-        core.PruneConfirmationNeededError,
-        core.ReparentConfirmationNeededError,
-    ):
+    except (StaleError, ReplayError) as error:
+        _logger.info(
+            "proposal #%s not applied: %s", proposal_id, error or "tree changed"
+        )
         _finish(engine, proposal_id, models.ProposalStatus.STALE)
         return models.ProposalStatus.STALE
-    except Exception:
-        _finish(engine, proposal_id, models.ProposalStatus.STALE)
-        raise
     return models.ProposalStatus.ACCEPTED
 
 
@@ -326,26 +407,14 @@ def _finish(
         session.commit()
 
 
-OUTPUT_GRACE_SECONDS = 5.0
-"""How long ``await_proposal`` waits for the output of an accepted proposal."""
-
-
 def await_proposal(
-    engine: sqlalchemy.Engine,
-    proposal_id: int,
-    *,
-    poll_seconds: float = 0.5,
-    output_grace_seconds: float = OUTPUT_GRACE_SECONDS,
+    engine: sqlalchemy.Engine, proposal_id: int, *, poll_seconds: float = 0.5
 ) -> models.Proposal:
     """Wait until the user answers the proposal; return it (detached).
 
-    An accepted proposal is returned once its output is written, or with ``output``
-    ``None`` when it is not written within ``output_grace_seconds`` (the web UI stopped
-    between applying and writing it): the change is applied either way. Leaving while it
-    is still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No timeout while
-    pending.
+    Leaving while it is still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No
+    timeout.
     """
-    accepted_at: float | None = None
     with engine.connect() as watcher:
         version = db.data_version(watcher)
         try:
@@ -353,21 +422,8 @@ def await_proposal(
                 with sqlalchemy.orm.Session(engine) as session:
                     proposal = _get(session, proposal_id)
                     session.expunge(proposal)
-                if proposal.status is models.ProposalStatus.PENDING:
-                    version = db.wait_for_commit(watcher, version, poll_seconds)
-                    continue
-                if (
-                    proposal.status is not models.ProposalStatus.ACCEPTED
-                    or proposal.output is not None
-                ):
+                if proposal.status is not models.ProposalStatus.PENDING:
                     return proposal
-                if accepted_at is None:
-                    accepted_at = time.monotonic()
-                remaining = accepted_at + output_grace_seconds - time.monotonic()
-                if remaining <= 0:
-                    return proposal
-                version = db.wait_for_commit(
-                    watcher, version, poll_seconds, timeout=remaining
-                )
+                version = db.wait_for_commit(watcher, version, poll_seconds)
         finally:
             _finish(engine, proposal_id, models.ProposalStatus.WITHDRAWN)

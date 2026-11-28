@@ -2,7 +2,7 @@
 {%- for proposal in proposals %}
 {#- Enter in the reason field rejects, like the Reject button. #}
 <form class="proposal" aria-label="Proposal #{{ proposal.id }}" hx-post="/proposals/{{ proposal.id }}/reject" hx-target="#proposals" hx-swap="innerHTML">
-  <span class="proposal-summary">{{ proposal.summary }}</span>
+  <span class="proposal-summary">{{ proposal.summaries | join("; ") }}</span>
   <button type="button" class="proposal-accept" hx-post="/proposals/{{ proposal.id }}/accept">Accept</button>
   <input type="text" name="reason" class="proposal-reason" aria-label="Reason" placeholder="Reason…">
   <button type="submit" class="proposal-reject">Reject</button>

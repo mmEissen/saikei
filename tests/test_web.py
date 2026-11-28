@@ -2198,7 +2198,7 @@ def _propose_rename(database: pathlib.Path) -> int:
     engine = db.open_database(database)
     proposal_id = proposals.propose(
         engine, "edit_title", {"branch_id": 2, "title": "X"}
-    )
+    ).proposal_id
     engine.dispose()
     return proposal_id
 

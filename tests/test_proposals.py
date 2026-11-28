@@ -1,4 +1,5 @@
 import collections.abc
+import os
 import pathlib
 import threading
 
@@ -44,7 +45,9 @@ def _proposal_count(engine: sqlalchemy.Engine) -> int:
 
 
 def _rename(engine: sqlalchemy.Engine) -> int:
-    return proposals.propose(engine, "edit_title", {"branch_id": 2, "title": "X"})
+    return proposals.propose(
+        engine, "edit_title", {"branch_id": 2, "title": "X"}
+    ).proposal_id
 
 
 def test_propose_changes_nothing(engine: sqlalchemy.Engine) -> None:
@@ -53,7 +56,7 @@ def test_propose_changes_nothing(engine: sqlalchemy.Engine) -> None:
     assert _branch(engine, 2).title == "A"
     proposal = _proposal(engine, proposal_id)
     assert proposal.status is models.ProposalStatus.PENDING
-    assert proposal.summary == 'Rename #2 to "X"'
+    assert proposal.summaries == ['Rename #2 to "X"']
 
 
 def test_propose_invalid_raises_and_stores_nothing(engine: sqlalchemy.Engine) -> None:
@@ -75,7 +78,6 @@ def test_accept_applies(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) -> N
 
     assert status is models.ProposalStatus.ACCEPTED
     assert _branch(engine, 2).title == "X"
-    assert _proposal(engine, proposal_id).output == ""
     with sqlalchemy.orm.Session(engine) as session:
         latest = session.scalars(
             sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
@@ -87,24 +89,25 @@ def test_accept_applies(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) -> N
 def test_create_branch_output_is_new_id(
     engine: sqlalchemy.Engine, user: sqlalchemy.Engine
 ) -> None:
-    proposal_id = proposals.propose(
+    proposed = proposals.propose(
         engine, "create_branch", {"parent_id": 1, "title": "New"}
     )
 
-    proposals.accept(user, proposal_id)
+    proposals.accept(user, proposed.proposal_id)
 
-    output = _proposal(engine, proposal_id).output
-    assert output is not None
-    assert _branch(engine, int(output)).title == "New"
+    assert proposed.output == "5"
+    assert _branch(engine, 5).title == "New"
 
 
 def test_prune_round_trip(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) -> None:
     with pytest.raises(core.PruneConfirmationNeededError) as needed:
         core.prune_branch(engine, 2)
 
-    proposal_id = proposals.propose(engine, "prune_branch", {"branch_id": 2})
+    proposal_id = proposals.propose(
+        engine, "prune_branch", {"branch_id": 2}
+    ).proposal_id
 
-    assert _proposal(engine, proposal_id).summary == "Prunes #2 and sub-branches #4"
+    assert _proposal(engine, proposal_id).summaries == ["Prunes #2 and sub-branches #4"]
     assert needed.value.prune.summary == "prunes #2 and sub-branches #4"
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
     assert _branch(engine, 2).pruned_at is not None
@@ -193,7 +196,6 @@ def test_await_returns_after_accept(
 
     (proposal,) = answers
     assert proposal.status is models.ProposalStatus.ACCEPTED
-    assert proposal.output == ""
 
 
 def test_await_returns_after_reject(
@@ -267,27 +269,9 @@ def test_every_operation_round_trips(
     setup, arguments = _CASES[operation]
     setup(engine)
 
-    proposal_id = proposals.propose(engine, operation, arguments)
+    proposal_id = proposals.propose(engine, operation, arguments).proposal_id
 
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
-
-
-def test_await_returns_when_output_never_written(engine: sqlalchemy.Engine) -> None:
-    proposal_id = _rename(engine)
-    with db.locked_session(engine) as session:
-        session.connection().execute(
-            sqlalchemy.update(models.Proposal)
-            .where(models.Proposal.id == proposal_id)
-            .values(status=models.ProposalStatus.ACCEPTED)
-        )
-        session.commit()
-
-    proposal = proposals.await_proposal(
-        engine, proposal_id, poll_seconds=0.02, output_grace_seconds=0.1
-    )
-
-    assert proposal.status is models.ProposalStatus.ACCEPTED
-    assert proposal.output is None
 
 
 def test_second_proposal_refused_while_one_waits(engine: sqlalchemy.Engine) -> None:
@@ -316,3 +300,72 @@ def test_proposal_allowed_when_waiting_command_died(engine: sqlalchemy.Engine) -
     proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
 
     assert _proposal_count(engine) == 2
+
+
+def _insert_pending(engine: sqlalchemy.Engine, *steps: proposals.Step) -> int:
+    with db.batch(engine, None) as session:
+        result = session.connection().execute(
+            sqlalchemy.insert(models.Proposal).values(
+                operations=[step.as_json() for step in steps],
+                summaries=["s"] * len(steps),
+                fingerprint=proposals.fingerprint(session),
+                status=models.ProposalStatus.PENDING,
+                reason="",
+                waiting_pid=os.getpid(),
+                created_at=models.utc_now(),
+            )
+        )
+        session.commit()
+    (proposal_id,) = result.inserted_primary_key or (None,)
+    assert isinstance(proposal_id, int)
+    return proposal_id
+
+
+def _change_count(engine: sqlalchemy.Engine) -> int:
+    with sqlalchemy.orm.Session(engine) as session:
+        return (
+            session.scalar(
+                sqlalchemy.select(sqlalchemy.func.count()).select_from(models.Change)
+            )
+            or 0
+        )
+
+
+def test_accept_all_or_nothing(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    proposal_id = _insert_pending(
+        engine,
+        proposals.Step("edit_title", {"branch_id": 2, "title": "X"}),
+        proposals.Step("edit_title", {"branch_id": 99, "title": "Y"}),
+        proposals.Step("edit_goal", {"branch_id": 3, "goal": "g"}),
+    )
+    changes = _change_count(engine)
+
+    assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE
+
+    assert _branch(engine, 2).title == "A"
+    assert _branch(engine, 3).goal == ""
+    assert _change_count(engine) == changes
+
+
+def test_accept_is_one_undo_step(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    proposal_id = _insert_pending(
+        engine,
+        proposals.Step("edit_title", {"branch_id": 2, "title": "X"}),
+        proposals.Step("edit_goal", {"branch_id": 3, "goal": "g"}),
+    )
+    changes = _change_count(engine)
+
+    assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
+
+    assert (_branch(engine, 2).title, _branch(engine, 3).goal) == ("X", "g")
+    assert _change_count(engine) == changes + 1
+    with sqlalchemy.orm.Session(engine) as session:
+        latest = session.scalars(
+            sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+        ).first()
+    assert latest is not None
+    assert latest.label == f"proposal #{proposal_id}"

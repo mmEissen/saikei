@@ -965,7 +965,9 @@ class _Waiting:
         self, database: pathlib.Path, operation: str, **arguments: object
     ) -> None:
         self.engine = db.open_database(database)
-        self.proposal_id = proposals.propose(self.engine, operation, arguments)
+        self.proposal_id = proposals.propose(
+            self.engine, operation, arguments
+        ).proposal_id
         self.answers: list[models.Proposal] = []
         self.thread = threading.Thread(
             target=lambda: self.answers.append(
