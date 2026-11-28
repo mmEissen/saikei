@@ -215,3 +215,51 @@ class WorkSpan(Base):
     agent_id: sqlalchemy.orm.Mapped[str | None]
     """The subagent whose tokens this row holds; ``None`` for a turn span. An agent span has
     zero duration and is confirmed when recorded."""
+
+
+class ProposalStatus(enum.StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    STALE = "stale"
+    """The tree changed before the user accepted; nothing was applied."""
+    WITHDRAWN = "withdrawn"
+    """The command that waited for the answer stopped."""
+
+
+class Proposal(Base):
+    """A tree change the agent proposed; the user accepts or rejects it in the web UI.
+
+    Written only by ``proposals`` through Core statements, outside the undo history: undo
+    never takes back an answer the agent may already have read.
+    """
+
+    __tablename__ = "proposal"
+    # Ids are printed to the agent and posted back by the UI.
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    operation: sqlalchemy.orm.Mapped[str]
+    """A name in ``proposals.OPERATIONS``."""
+    arguments: sqlalchemy.orm.Mapped[dict[str, object]] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.JSON
+    )
+    """Keyword arguments of the operation, as JSON values."""
+    summary: sqlalchemy.orm.Mapped[str]
+    fingerprint: sqlalchemy.orm.Mapped[str]
+    """``proposals.fingerprint`` of the tree when proposed."""
+    status: sqlalchemy.orm.Mapped[ProposalStatus] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Enum(
+            ProposalStatus, native_enum=False, values_callable=_enum_values
+        ),
+        default=ProposalStatus.PENDING,
+    )
+    reason: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
+    """Why the user rejected it; may be empty."""
+    output: sqlalchemy.orm.Mapped[str | None]
+    """What the command prints once accepted; written right after the change commits."""
+    waiting_pid: sqlalchemy.orm.Mapped[int | None]
+    """The pid of the command waiting for the answer; stale if it was killed."""
+    created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=utc_now
+    )

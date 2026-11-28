@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import db, models
+from saikei import core, db, models
 
 
 def _make_project(root: pathlib.Path) -> pathlib.Path:
@@ -82,7 +82,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0015"
+        assert _current_revision(engine) == _head(engine) == "0016"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -549,3 +549,103 @@ class TestCompostMigration:
                 connection.exec_driver_sql("SELECT label FROM change").scalars().all()
             )
         assert labels == ["x"]
+
+
+def _title(engine: sqlalchemy.Engine, branch_id: int) -> str:
+    with sqlalchemy.orm.Session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        assert branch is not None
+        return branch.title
+
+
+def _change_count(engine: sqlalchemy.Engine) -> int:
+    with sqlalchemy.orm.Session(engine) as session:
+        return (
+            session.scalar(
+                sqlalchemy.select(sqlalchemy.func.count()).select_from(models.Change)
+            )
+            or 0
+        )
+
+
+class TestDryRun:
+    def test_dry_run_changes_nothing(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        changes = _change_count(engine)
+
+        with pytest.raises(db.DryRunCommit), db.dry_run():
+            core.edit_title(engine, 2, "X")
+
+        assert _title(engine, 2) == "A"
+        assert _change_count(engine) == changes
+
+    def test_dry_run_raises_validation_errors(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+
+        with pytest.raises(core.EmptyTitleError), db.dry_run():
+            core.edit_title(engine, 2, "")
+
+    def test_commits_after_dry_run_apply(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        with pytest.raises(db.DryRunCommit), db.dry_run():
+            core.edit_title(engine, 2, "X")
+
+        core.edit_title(engine, 2, "Y")
+
+        assert _title(engine, 2) == "Y"
+
+
+class TestGuarded:
+    def test_guarded_check_refuses(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+
+        def check(_session: sqlalchemy.orm.Session) -> None:
+            raise RuntimeError("refused")
+
+        with pytest.raises(RuntimeError), db.guarded(check, lambda _session: None):
+            core.edit_title(engine, 2, "X")
+
+        assert _title(engine, 2) == "A"
+
+    def test_guarded_before_commit_in_same_commit(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        seen: list[str] = []
+
+        def before_commit(session: sqlalchemy.orm.Session) -> None:
+            branch = session.get(models.Branch, 2)
+            assert branch is not None
+            seen.append(branch.title)
+
+        with db.guarded(lambda _session: None, before_commit):
+            core.edit_title(engine, 2, "X")
+
+        assert seen == ["X"]
+        assert _title(engine, 2) == "X"
+
+    def test_guarded_hooks_only_first_session(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        calls: list[str] = []
+
+        with db.guarded(lambda _s: calls.append("check"), lambda _s: None):
+            core.edit_title(engine, 2, "X")
+            core.edit_title(engine, 3, "Y")
+
+        assert calls == ["check"]
+
+    def test_guarded_check_runs_under_lock(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        errors: list[str] = []
+
+        def check(_session: sqlalchemy.orm.Session) -> None:
+            other = sqlite3.connect(database, timeout=0)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as error:
+                errors.append(str(error))
+            finally:
+                other.close()
+
+        with db.guarded(check, lambda _session: None):
+            core.edit_title(engine, 2, "X")
+
+        assert errors == ["database is locked"]

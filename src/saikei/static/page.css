@@ -218,3 +218,23 @@ h1 { font-size: 1.4rem; margin: 0; }
 .compost-panel .compost-entry + .compost-entry { border-top: 1px solid var(--line); }
 .compost-branch { touch-action: none; user-select: none; -webkit-user-select: none; }
 .compost-ghost { position: fixed; z-index: 20; pointer-events: none; opacity: .8; background: var(--panel); }
+/* Changes the agent proposed, waiting for the user's answer: a sticky bar above the tree. */
+#proposals { position: sticky; top: 0; left: 0; z-index: 5; }
+#proposals:empty { display: none; }
+#proposals .proposal, #proposals .proposal-message {
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px;
+  border-bottom: 1px solid var(--line); background: var(--panel);
+}
+#proposals .proposal { border-left: 4px solid var(--doing); }
+#proposals .proposal-message { font-size: .8rem; color: var(--danger); }
+#proposals .proposal-summary { flex: 1; }
+#proposals .proposal-reason {
+  font: inherit; color: inherit; width: 12em; padding: 2px 6px;
+  border: 1px solid var(--line); border-radius: 4px; background: none;
+}
+#proposals button {
+  font: inherit; color: inherit; padding: 2px 10px; border: 1px solid var(--line);
+  border-radius: 999px; background: none; cursor: pointer;
+}
+#proposals .proposal-accept { border-color: var(--done); }
+#proposals button:hover, #proposals button:focus-visible { background: var(--line); }

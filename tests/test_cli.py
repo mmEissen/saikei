@@ -1,3 +1,4 @@
+import collections.abc
 import datetime
 import json
 import logging
@@ -9,10 +10,10 @@ import click.testing
 import pytest
 import sqlalchemy
 import sqlalchemy.orm
-from conftest import make_project, wait_for
+from conftest import answering, make_project, wait_for
 
 import saikei
-from saikei import cli, core, db, history, models, plugin, upgrade, web
+from saikei import cli, core, db, history, models, plugin, proposals, upgrade, web
 
 
 class TestVersion:
@@ -51,9 +52,10 @@ def in_tmp_path(
 
 
 @pytest.fixture
-def project(in_tmp_path: pathlib.Path) -> pathlib.Path:
-    make_project(in_tmp_path)
-    return in_tmp_path
+def project(in_tmp_path: pathlib.Path) -> collections.abc.Generator[pathlib.Path]:
+    """Root (1) only; proposals are accepted."""
+    with answering(make_project(in_tmp_path), proposals.accept):
+        yield in_tmp_path
 
 
 class TestUi:
@@ -820,10 +822,17 @@ class TestEditEstimate:
 
 
 @pytest.fixture
-def move_project(in_tmp_path: pathlib.Path) -> pathlib.Path:
-    """Rows top first: C (4, child of A), A (2), B (3), Root (1)."""
-    make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
-    return in_tmp_path
+def move_project(in_tmp_path: pathlib.Path) -> collections.abc.Generator[pathlib.Path]:
+    """Rows top first: C (4, child of A), A (2), B (3), Root (1); proposals are accepted."""
+    database = make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
+    with answering(database, proposals.accept):
+        yield in_tmp_path
+
+
+def _edit_title_as_agent(project: pathlib.Path, branch_id: int, title: str) -> None:
+    engine = core.open_project(project)
+    core.edit_title(engine, branch_id, title)
+    engine.dispose()
 
 
 def _order(project: pathlib.Path) -> list[tuple[int, int]]:
@@ -1030,22 +1039,19 @@ class TestReparent:
         assert result.exit_code == 0
         assert [branch_id for _, branch_id in _order(move_project)] == expected
 
-    def test_doing_needs_confirm(self, move_project: pathlib.Path) -> None:
+    def test_doing_applies_side_effects_once_accepted(
+        self, move_project: pathlib.Path
+    ) -> None:
         engine = core.open_project(move_project)
         core.set_status(engine, 4, models.Status.DOING)
         engine.dispose()
         runner = click.testing.CliRunner()
-        token = core.Reparent(4, 3, (3,), (2,)).token
-        refused = runner.invoke(cli.main, ["reparent", "4", "3"])
-        assert refused.exit_code == 1
-        assert refused.output == (
-            "Error: #4 now under #3; #3 now doing; #2 back to todo. "
-            f"Run again with --confirm {token}\n"
-        )
 
-        result = runner.invoke(cli.main, ["reparent", "4", "3", "--confirm", token])
+        result = runner.invoke(cli.main, ["reparent", "4", "3"])
 
         assert result.exit_code == 0
+        show = runner.invoke(cli.main, ["show", "3"]).output
+        assert "Status: doing\n" in show
         assert "Parent: #3 B\n" in runner.invoke(cli.main, ["show", "4"]).output
 
     def test_cycle_refused(self, move_project: pathlib.Path) -> None:
@@ -1064,15 +1070,8 @@ class TestPrune:
 
     def test_happy_path(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
-        token = core.Prune(2, (4,)).token
-        refused = runner.invoke(cli.main, ["prune", "2"])
-        assert refused.exit_code == 1
-        assert refused.output == (
-            f"Error: prunes #2 and sub-branches #4. Run again with --confirm {token}\n"
-        )
-        assert [branch_id for _, branch_id in _order(move_project)] == [4, 2, 3, 1]
 
-        result = runner.invoke(cli.main, ["prune", "2", "--confirm", token])
+        result = runner.invoke(cli.main, ["prune", "2"])
 
         assert result.exit_code == 0
         assert result.output == ""
@@ -1117,7 +1116,7 @@ def _edit_title_as_user(project: pathlib.Path, branch_id: int, title: str) -> No
 class TestUndo:
     def test_happy_path(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
-        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+        _edit_title_as_agent(move_project, 2, "A2")
 
         result = runner.invoke(cli.main, ["undo"])
 
@@ -1166,7 +1165,7 @@ class TestUndo:
 
     def test_mismatch(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
-        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+        _edit_title_as_agent(move_project, 2, "A2")
         engine = core.open_project(move_project)
         with engine.begin() as connection:
             connection.execute(
@@ -1185,7 +1184,7 @@ class TestUndo:
 class TestRedo:
     def test_happy_path(self, move_project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
-        runner.invoke(cli.main, ["edit", "title", "2", "A2"])
+        _edit_title_as_agent(move_project, 2, "A2")
         runner.invoke(cli.main, ["undo"])
 
         result = runner.invoke(cli.main, ["redo"])
@@ -1589,3 +1588,96 @@ class TestRestore:
 
         assert result.exit_code == 1
         assert message in result.output
+
+
+@pytest.fixture
+def tree(in_tmp_path: pathlib.Path) -> pathlib.Path:
+    """Root (1) with A (2) and B (3), C (4) under A; nobody answers proposals."""
+    return make_project(in_tmp_path, (1, "A"), (1, "B"), (2, "C"))
+
+
+def _proposal_count(database: pathlib.Path) -> int:
+    engine = db.open_database(database)
+    with sqlalchemy.orm.Session(engine) as session:
+        count = session.scalar(
+            sqlalchemy.select(sqlalchemy.func.count()).select_from(models.Proposal)
+        )
+    engine.dispose()
+    return count or 0
+
+
+class TestProposals:
+    def test_branch_prints_id_after_accept(self, tree: pathlib.Path) -> None:
+        with answering(tree, proposals.accept):
+            result = click.testing.CliRunner().invoke(cli.main, ["branch", "1", "New"])
+
+        assert result.exit_code == 0
+        assert result.output == "5\n"
+
+    def test_rejected_prints_reason(self, tree: pathlib.Path) -> None:
+        def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+            proposals.reject(engine, proposal_id, "later")
+
+        with answering(tree, reject):
+            result = click.testing.CliRunner().invoke(
+                cli.main, ["edit", "title", "2", "X"]
+            )
+
+        assert result.exit_code == 1
+        assert "Rejected: later" in result.output
+
+    def test_rejected_without_reason(self, tree: pathlib.Path) -> None:
+        def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+            proposals.reject(engine, proposal_id, "")
+
+        with answering(tree, reject):
+            result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
+
+        assert result.exit_code == 1
+        assert result.output.strip().endswith("Rejected")
+
+    def test_stale_prints_not_applied(self, tree: pathlib.Path) -> None:
+        def edit_then_accept(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+            core.edit_goal(engine, 3, "changed")
+            proposals.accept(engine, proposal_id)
+
+        with answering(tree, edit_then_accept):
+            result = click.testing.CliRunner().invoke(
+                cli.main, ["edit", "title", "2", "X"]
+            )
+
+        assert result.exit_code == 1
+        assert "Not applied: the tree changed" in result.output
+
+    def test_invalid_change_fails_without_proposal(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["reparent", "2", "4"])
+
+        assert result.exit_code == 1
+        assert _proposal_count(tree) == 0
+
+    def test_status_doing_is_direct(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["status", "4", "doing"])
+
+        assert result.exit_code == 0
+        assert _proposal_count(tree) == 0
+
+    def test_edit_details_append_is_direct(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["edit", "details", "2", "more", "--append"]
+        )
+
+        assert result.exit_code == 0
+        assert _proposal_count(tree) == 0
+
+
+class TestProposalWaiting:
+    def test_second_change_refused(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        first = proposals.propose(engine, "edit_title", {"branch_id": 2, "title": "X"})
+        engine.dispose()
+
+        result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
+
+        assert result.exit_code == 1
+        assert f"proposal #{first} is waiting for the user's answer" in result.output
+        assert _proposal_count(tree) == 1

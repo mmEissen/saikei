@@ -17,7 +17,7 @@ import syrupy.assertion
 from conftest import make_project, wait_for
 
 import saikei
-from saikei import core, models, web
+from saikei import core, db, models, proposals, web
 
 
 def _set(database: pathlib.Path, branch_id: int, **values: object) -> None:
@@ -2192,3 +2192,101 @@ def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
         ).all()
     engine.dispose()
     assert open_spans == [2]
+
+
+def _propose_rename(database: pathlib.Path) -> int:
+    engine = db.open_database(database)
+    proposal_id = proposals.propose(
+        engine, "edit_title", {"branch_id": 2, "title": "X"}
+    )
+    engine.dispose()
+    return proposal_id
+
+
+def _proposal(database: pathlib.Path, proposal_id: int) -> models.Proposal:
+    engine = db.open_database(database)
+    with sqlalchemy.orm.Session(engine) as session:
+        proposal = session.get(models.Proposal, proposal_id)
+        assert proposal is not None
+        session.expunge(proposal)
+    engine.dispose()
+    return proposal
+
+
+class TestProposals:
+    def test_panel_lists_pending(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.get("/proposals")
+
+        assert response.status_code == 200
+        assert "Rename #2 to &#34;X&#34;" in response.text
+        assert ">Accept<" in response.text
+
+    def test_panel_empty(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.get("/proposals")
+
+        assert response.status_code == 200
+        assert "Accept" not in response.text
+
+    def test_index_has_panel(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.get("/")
+
+        assert 'id="proposals"' in response.text
+
+    def test_accept_route_applies(self, database: pathlib.Path) -> None:
+        proposal_id = _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.post(f"/proposals/{proposal_id}/accept", headers=HTMX)
+
+        assert response.status_code == 200
+        assert _title(database, 2) == "X"
+        assert _proposal(database, proposal_id).status is models.ProposalStatus.ACCEPTED
+
+    def test_reject_route_stores_reason(self, database: pathlib.Path) -> None:
+        proposal_id = _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            f"/proposals/{proposal_id}/reject", data={"reason": "no"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        proposal = _proposal(database, proposal_id)
+        assert proposal.status is models.ProposalStatus.REJECTED
+        assert proposal.reason == "no"
+
+    def test_accept_without_htmx_header_forbidden(self, database: pathlib.Path) -> None:
+        proposal_id = _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.post(f"/proposals/{proposal_id}/accept")
+
+        assert response.status_code == 403
+        assert _title(database, 2) == "A"
+
+    def test_accept_not_pending_409(self, database: pathlib.Path) -> None:
+        proposal_id = _propose_rename(database)
+        client = web.create_app(database).test_client()
+        client.post(f"/proposals/{proposal_id}/accept", headers=HTMX)
+
+        response = client.post(f"/proposals/{proposal_id}/accept", headers=HTMX)
+
+        assert response.status_code == 409
+
+    def test_stale_accept_shows_message(self, database: pathlib.Path) -> None:
+        proposal_id = _propose_rename(database)
+        client = web.create_app(database).test_client()
+        client.post("/branches/3/goal", data={"goal": "g"}, headers=HTMX)
+
+        response = client.post(f"/proposals/{proposal_id}/accept", headers=HTMX)
+
+        assert response.status_code == 409
+        assert "tree changed" in response.text
+        assert _title(database, 2) == "A"

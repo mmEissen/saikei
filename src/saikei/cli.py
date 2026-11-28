@@ -11,7 +11,7 @@ import typing
 import click
 import sqlalchemy
 
-from saikei import core, db, history, models, plugin, upgrade, web
+from saikei import core, db, history, models, plugin, proposals, upgrade, web
 
 _logger = logging.getLogger(__name__)
 
@@ -68,6 +68,33 @@ def _open_project() -> sqlalchemy.Engine:
         raise click.ClickException(f"{error} — run `bonsai init` first") from error
 
 
+def _propose(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> None:
+    """Propose the change to the user, wait for the answer in the web UI, and print it.
+
+    Errors of an invalid change come through before anything is proposed.
+    """
+    try:
+        proposal_id = proposals.propose(engine, operation, arguments)
+    except proposals.ProposalWaitingError as error:
+        raise click.ClickException(str(error)) from error
+    # Claude Code stops background tasks with SIGTERM; exiting through SystemExit runs
+    # await_proposal's cleanup, which withdraws the proposal.
+    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    try:
+        proposal = proposals.await_proposal(engine, proposal_id)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if proposal.status is models.ProposalStatus.ACCEPTED:
+        if proposal.output:
+            click.echo(proposal.output)
+    elif proposal.status is models.ProposalStatus.REJECTED:
+        raise click.ClickException(
+            f"Rejected: {proposal.reason}" if proposal.reason else "Rejected"
+        )
+    else:
+        raise click.ClickException("Not applied: the tree changed")
+
+
 @main.command(context_settings=_FREE_TEXT)
 @click.argument("title")
 @click.option(
@@ -91,11 +118,12 @@ def init(title: str, goal: str) -> None:
 def branch(parent_id: int, title: str, goal: str) -> None:
     """Create a sub-branch of PARENT_ID titled TITLE and print its id.
 
-    The new branch is to do and ranks directly above its parent.
+    The new branch is to do and ranks directly above its parent. Waits until the user
+    accepts or rejects it in the web UI.
     """
     engine = _open_project()
     try:
-        branch_id = core.create_branch(engine, parent_id, title, goal)
+        _propose(engine, "create_branch", parent_id=parent_id, title=title, goal=goal)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
     except (
@@ -106,7 +134,6 @@ def branch(parent_id: int, title: str, goal: str) -> None:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
-    click.echo(branch_id)
 
 
 @main.command()
@@ -130,7 +157,7 @@ def move(
 
     A branch stays above its parent and below the done branches; sub-branches that would end
     up below it move up with it (all of them with --with-children). Prints a note when the
-    branch was placed elsewhere.
+    branch was placed elsewhere. Waits until the user accepts or rejects it in the web UI.
     """
     given = [
         (placement, target)
@@ -146,8 +173,13 @@ def move(
     [(placement, target_id)] = given
     engine = _open_project()
     try:
-        result = core.move_branch(
-            engine, branch_id, placement, target_id, with_descendants=with_children
+        _propose(
+            engine,
+            "move_branch",
+            branch_id=branch_id,
+            placement=placement.value,
+            target_id=target_id,
+            with_descendants=with_children,
         )
     except (
         core.BranchNotFoundError,
@@ -159,8 +191,6 @@ def move(
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
-    if result.message is not None:
-        click.echo(result.message)
 
 
 @main.command()
@@ -180,23 +210,19 @@ def reparent(
     """Make PARENT the parent of branch ID; it moves directly above its new parent, with
     its open sub-branches directly above it when --with-children is given.
 
-    When a doing branch moves, the doing path changes with it: nothing changes on the first
-    run, it prints the change and a token. Run again with --confirm TOKEN to apply exactly
-    that change. Done branches are not reparented.
+    When a doing branch moves, the doing path changes with it. Done branches are not
+    reparented. Waits until the user accepts or rejects it in the web UI; --confirm is
+    ignored.
     """
     engine = _open_project()
     try:
-        core.reparent_branch(
+        _propose(
             engine,
-            branch_id,
-            parent_id,
-            confirmed=confirm,
+            "reparent_branch",
+            branch_id=branch_id,
+            parent_id=parent_id,
             with_descendants=with_children,
         )
-    except core.ReparentConfirmationNeededError as error:
-        raise click.ClickException(
-            f"{error.reparent.summary}. Run again with --confirm {error.reparent.token}"
-        ) from error
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
@@ -220,11 +246,15 @@ def status(branch_id: int, status: str, confirm: str | None) -> None:
 
     Doing moves the branch to the top priority and makes it the only focus; when that moves
     it or sets other branches back to todo, nothing changes and the change is printed with a
-    token: run again with --confirm TOKEN to apply exactly that change.
+    token: run again with --confirm TOKEN to apply exactly that change. Todo waits until
+    the user accepts or rejects it in the web UI.
     """
     engine = _open_project()
     try:
-        core.set_status(engine, branch_id, models.Status(status), confirmed=confirm)
+        if status == models.Status.TODO:
+            _propose(engine, "set_status", branch_id=branch_id, status=status)
+        else:
+            core.set_status(engine, branch_id, models.Status(status), confirmed=confirm)
     except core.ConfirmationNeededError as error:
         raise click.ClickException(
             f"{error.change.summary}. Run again with --confirm {error.change.token}"
@@ -249,16 +279,12 @@ def prune(branch_id: int, confirm: str | None) -> None:
     """Prune branch ID and its sub-branches from the tree into the compost.
 
     Branches with done branches below them cannot be pruned; doing branches go back to todo.
-    Nothing changes on the first run: it prints what would be pruned and a token. Run again
-    with --confirm TOKEN to prune exactly that. `bonsai restore` takes it back.
+    Waits until the user accepts or rejects it in the web UI; --confirm is ignored.
+    `bonsai restore` takes it back.
     """
     engine = _open_project()
     try:
-        core.prune_branch(engine, branch_id, confirmed=confirm)
-    except core.PruneConfirmationNeededError as error:
-        raise click.ClickException(
-            f"{error.prune.summary}. Run again with --confirm {error.prune.token}"
-        ) from error
+        _propose(engine, "prune_branch", branch_id=branch_id)
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
@@ -349,11 +375,12 @@ def restore(branch_id: int, parent_id: int) -> None:
     """Take branch ID out of the compost and put it under PARENT, with its sub-branches.
 
     ID may be a compost entry or a branch inside one. It moves directly above PARENT, its
-    sub-branches directly above it. Statuses stay to-do.
+    sub-branches directly above it. Statuses stay to-do. Waits until the user accepts or
+    rejects it in the web UI.
     """
     engine = _open_project()
     try:
-        core.restore_branch(engine, branch_id, parent_id)
+        _propose(engine, "restore_branch", branch_id=branch_id, parent_id=parent_id)
     except (
         core.BranchNotFoundError,
         core.NotInCompostError,
@@ -475,10 +502,10 @@ def edit() -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_title(branch_id: int, text: str) -> None:
-    """Set the title of branch ID to TEXT."""
+    """Set the title of branch ID to TEXT, once the user accepts it in the web UI."""
     engine = _open_project()
     try:
-        core.edit_title(engine, branch_id, text)
+        _propose(engine, "edit_title", branch_id=branch_id, title=text)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TEXT") from error
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
@@ -491,10 +518,11 @@ def edit_title(branch_id: int, text: str) -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_goal(branch_id: int, text: str) -> None:
-    """Set the goal text of branch ID to TEXT (may be empty or span lines)."""
+    """Set the goal text of branch ID to TEXT (may be empty or span lines), once the user
+    accepts it in the web UI."""
     engine = _open_project()
     try:
-        core.edit_goal(engine, branch_id, text)
+        _propose(engine, "edit_goal", branch_id=branch_id, goal=text)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
@@ -510,10 +538,16 @@ def edit_goal(branch_id: int, text: str) -> None:
     help="Add TEXT after the existing details, separated by a blank line.",
 )
 def edit_details(branch_id: int, text: str, append: bool) -> None:
-    """Set the details of branch ID to TEXT (markdown; may be empty or span lines)."""
+    """Set the details of branch ID to TEXT (markdown; may be empty or span lines).
+
+    Replacing waits until the user accepts it in the web UI; --append applies at once.
+    """
     engine = _open_project()
     try:
-        core.edit_details(engine, branch_id, text, append=append)
+        if append:
+            core.edit_details(engine, branch_id, text, append=True)
+        else:
+            _propose(engine, "edit_details", branch_id=branch_id, details=text)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:

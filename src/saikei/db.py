@@ -2,6 +2,7 @@
 
 import collections.abc
 import contextlib
+import contextvars
 import pathlib
 import sqlite3
 import time
@@ -119,4 +120,82 @@ def locked_session(
     with sqlalchemy.orm.Session(engine) as session:
         sqlalchemy.event.listen(session, "before_commit", spans.follow_focus)
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        hooks = _guard.get()
+        if hooks is not None:
+            _guard.set(None)
+            check, before_commit = hooks
+            check(session)
+            sqlalchemy.event.listen(session, "before_commit", before_commit)
+        if _dry_run.get():
+            sqlalchemy.event.listen(session, "before_commit", _refuse_commit)
         yield session
+
+
+class DryRunCommit(Exception):
+    """A commit inside ``dry_run``: everything before it passed; the session rolls back."""
+
+
+_Hook = collections.abc.Callable[[sqlalchemy.orm.Session], None]
+_dry_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "dry_run", default=False
+)
+_guard: contextvars.ContextVar[tuple[_Hook, _Hook] | None] = contextvars.ContextVar(
+    "guard", default=None
+)
+
+
+def _refuse_commit(session: sqlalchemy.orm.Session) -> None:
+    session.flush()
+    raise DryRunCommit
+
+
+@contextlib.contextmanager
+def dry_run() -> collections.abc.Generator[None]:
+    """Run writes without keeping them: every locked session opened inside flushes, then
+    raises ``DryRunCommit`` at its commit and rolls back. Errors raised before the commit
+    (validation) come through unchanged."""
+    token = _dry_run.set(True)
+    try:
+        yield
+    finally:
+        _dry_run.reset(token)
+
+
+@contextlib.contextmanager
+def guarded(check: _Hook, before_commit: _Hook) -> collections.abc.Generator[None]:
+    """Hook the first locked session opened inside: ``check`` runs right after it takes the
+    write lock (raise to refuse; nothing is written), ``before_commit`` before its commit,
+    so both see the same database state as the write between them."""
+    token = _guard.set((check, before_commit))
+    try:
+        yield
+    finally:
+        _guard.reset(token)
+
+
+def data_version(watcher: sqlalchemy.Connection) -> int:
+    """SQLite's ``data_version`` on ``watcher``: it changes when another connection commits."""
+    version: int = watcher.exec_driver_sql("PRAGMA data_version").scalar_one()
+    # Leave no read transaction open: inside one the version never changes.
+    watcher.rollback()
+    return version
+
+
+def wait_for_commit(
+    watcher: sqlalchemy.Connection,
+    version: int,
+    poll_seconds: float,
+    *,
+    timeout: float | None = None,
+) -> int:
+    """Block until another connection commits after ``data_version`` was ``version``, or
+    ``timeout`` seconds pass; return the current version. Read the starting version
+    before checking the state, so a commit between the check and the wait is not missed."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        time.sleep(poll_seconds)
+        current = data_version(watcher)
+        if current != version or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            return current
