@@ -68,31 +68,87 @@ def _open_project() -> sqlalchemy.Engine:
         raise click.ClickException(f"{error} — run `bonsai init` first") from error
 
 
-def _propose(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> None:
-    """Propose the change to the user, wait for the answer in the web UI, and print it.
+DRAFT_HINT = (
+    "Added to a draft proposal; nothing is applied yet. Add more changes, then send it "
+    "to the user with bonsai commit (it waits for the answer: run it in the "
+    "background), or drop it with bonsai discard."
+)
 
-    Errors of an invalid change come through before anything is proposed.
+
+def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bool:
+    """Add the change to the draft proposal when it asks first or a draft is open, and
+    print what a direct run prints (on stdout) and, on stderr, that it is drafted (for
+    the first change, how to send the draft). Returns ``False`` when the caller applies it directly.
+
+    Errors of an invalid change come through as the operation raises them.
     """
     try:
-        proposal_id = proposals.propose(engine, operation, arguments)
-    except proposals.ProposalWaitingError as error:
+        drafted = proposals.draft_if_needed(
+            engine, proposals.Step(operation, arguments)
+        )
+    except (proposals.ProposalWaitingError, proposals.DraftBrokenError) as error:
         raise click.ClickException(str(error)) from error
-    # Claude Code stops background tasks with SIGTERM; exiting through SystemExit runs
-    # await_proposal's cleanup, which withdraws the proposal.
-    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    if drafted is None:
+        return False
+    if drafted.output:
+        click.echo(drafted.output)
+    if drafted.opened:
+        click.echo(DRAFT_HINT, err=True)
+    else:
+        # A forgotten draft must not swallow a change silently.
+        click.echo(
+            f"Added to draft proposal #{drafted.proposal_id} ({drafted.changes} changes);"
+            " nothing is applied yet.",
+            err=True,
+        )
+    return True
+
+
+@main.command(name="commit")
+def commit_() -> None:
+    """Send the draft proposal to the user and wait for the answer in the web UI.
+
+    Blocks without timeout: run it in the background. Exits 1 when the user rejects it
+    (printing the reason) or the tree changed before the user accepted it.
+    """
+    engine = _open_project()
     try:
-        proposal = proposals.await_proposal(engine, proposal_id)
+        try:
+            proposal_id = proposals.commit(engine)
+        except (
+            proposals.NoDraftError,
+            proposals.ProposalWaitingError,
+            proposals.DraftBrokenError,
+        ) as error:
+            raise click.ClickException(str(error)) from error
+        # Claude Code stops background tasks with SIGTERM; exiting through SystemExit
+        # runs await_proposal's cleanup, which withdraws the proposal.
+        previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+        try:
+            proposal = proposals.await_proposal(engine, proposal_id)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     finally:
-        signal.signal(signal.SIGTERM, previous)
-    if proposal.status is models.ProposalStatus.ACCEPTED:
-        if proposal.output:
-            click.echo(proposal.output)
-    elif proposal.status is models.ProposalStatus.REJECTED:
+        engine.dispose()
+    if proposal.status is models.ProposalStatus.REJECTED:
         raise click.ClickException(
             f"Rejected: {proposal.reason}" if proposal.reason else "Rejected"
         )
-    else:
+    if proposal.status is not models.ProposalStatus.ACCEPTED:
         raise click.ClickException("Not applied: the tree changed")
+
+
+@main.command()
+def discard() -> None:
+    """Drop the draft proposal."""
+    engine = _open_project()
+    try:
+        count = proposals.discard(engine)
+    except proposals.NoDraftError as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+    click.echo(f"Discarded the draft ({count} change{'' if count == 1 else 's'}).")
 
 
 @main.command(context_settings=_FREE_TEXT)
@@ -118,12 +174,12 @@ def init(title: str, goal: str) -> None:
 def branch(parent_id: int, title: str, goal: str) -> None:
     """Create a sub-branch of PARENT_ID titled TITLE and print its id.
 
-    The new branch is to do and ranks directly above its parent. Waits until the user
-    accepts or rejects it in the web UI.
+    The new branch is to do and ranks directly above its parent. Joins the draft proposal
+    (see `bonsai commit`).
     """
     engine = _open_project()
     try:
-        _propose(engine, "create_branch", parent_id=parent_id, title=title, goal=goal)
+        _draft(engine, "create_branch", parent_id=parent_id, title=title, goal=goal)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
     except (
@@ -157,7 +213,7 @@ def move(
 
     A branch stays above its parent and below the done branches; sub-branches that would end
     up below it move up with it (all of them with --with-children). Prints a note when the
-    branch was placed elsewhere. Waits until the user accepts or rejects it in the web UI.
+    branch was placed elsewhere. Goes into the draft proposal (see `bonsai commit`).
     """
     given = [
         (placement, target)
@@ -173,7 +229,7 @@ def move(
     [(placement, target_id)] = given
     engine = _open_project()
     try:
-        _propose(
+        _draft(
             engine,
             "move_branch",
             branch_id=branch_id,
@@ -211,12 +267,12 @@ def reparent(
     its open sub-branches directly above it when --with-children is given.
 
     When a doing branch moves, the doing path changes with it. Done branches are not
-    reparented. Waits until the user accepts or rejects it in the web UI; --confirm is
+    reparented. Goes into the draft proposal (see `bonsai commit`). --confirm is
     ignored.
     """
     engine = _open_project()
     try:
-        _propose(
+        _draft(
             engine,
             "reparent_branch",
             branch_id=branch_id,
@@ -246,14 +302,12 @@ def status(branch_id: int, status: str, confirm: str | None) -> None:
 
     Doing moves the branch to the top priority and makes it the only focus; when that moves
     it or sets other branches back to todo, nothing changes and the change is printed with a
-    token: run again with --confirm TOKEN to apply exactly that change. Todo waits until
-    the user accepts or rejects it in the web UI.
+    token: run again with --confirm TOKEN to apply exactly that change. Todo goes into the
+    draft proposal (see `bonsai commit`), and so does every status while a draft is open.
     """
     engine = _open_project()
     try:
-        if status == models.Status.TODO:
-            _propose(engine, "set_status", branch_id=branch_id, status=status)
-        else:
+        if not _draft(engine, "set_status", branch_id=branch_id, status=status):
             core.set_status(engine, branch_id, models.Status(status), confirmed=confirm)
     except core.ConfirmationNeededError as error:
         raise click.ClickException(
@@ -279,12 +333,12 @@ def prune(branch_id: int, confirm: str | None) -> None:
     """Prune branch ID and its sub-branches from the tree into the compost.
 
     Branches with done branches below them cannot be pruned; doing branches go back to todo.
-    Waits until the user accepts or rejects it in the web UI; --confirm is ignored.
+    Goes into the draft proposal (see `bonsai commit`). --confirm is ignored.
     `bonsai restore` takes it back.
     """
     engine = _open_project()
     try:
-        _propose(engine, "prune_branch", branch_id=branch_id)
+        _draft(engine, "prune_branch", branch_id=branch_id)
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
@@ -375,12 +429,12 @@ def restore(branch_id: int, parent_id: int) -> None:
     """Take branch ID out of the compost and put it under PARENT, with its sub-branches.
 
     ID may be a compost entry or a branch inside one. It moves directly above PARENT, its
-    sub-branches directly above it. Statuses stay to-do. Waits until the user accepts or
-    rejects it in the web UI.
+    sub-branches directly above it. Statuses stay to-do.
+    Goes into the draft proposal (see `bonsai commit`).
     """
     engine = _open_project()
     try:
-        _propose(engine, "restore_branch", branch_id=branch_id, parent_id=parent_id)
+        _draft(engine, "restore_branch", branch_id=branch_id, parent_id=parent_id)
     except (
         core.BranchNotFoundError,
         core.NotInCompostError,
@@ -502,10 +556,10 @@ def edit() -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_title(branch_id: int, text: str) -> None:
-    """Set the title of branch ID to TEXT, once the user accepts it in the web UI."""
+    """Set the title of branch ID to TEXT. Goes into the draft proposal (see `bonsai commit`)."""
     engine = _open_project()
     try:
-        _propose(engine, "edit_title", branch_id=branch_id, title=text)
+        _draft(engine, "edit_title", branch_id=branch_id, title=text)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TEXT") from error
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
@@ -518,11 +572,13 @@ def edit_title(branch_id: int, text: str) -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("text")
 def edit_goal(branch_id: int, text: str) -> None:
-    """Set the goal text of branch ID to TEXT (may be empty or span lines), once the user
-    accepts it in the web UI."""
+    """Set the goal text of branch ID to TEXT (may be empty or span lines).
+
+    Goes into the draft proposal (see `bonsai commit`).
+    """
     engine = _open_project()
     try:
-        _propose(engine, "edit_goal", branch_id=branch_id, goal=text)
+        _draft(engine, "edit_goal", branch_id=branch_id, goal=text)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
@@ -540,14 +596,15 @@ def edit_goal(branch_id: int, text: str) -> None:
 def edit_details(branch_id: int, text: str, append: bool) -> None:
     """Set the details of branch ID to TEXT (markdown; may be empty or span lines).
 
-    Replacing waits until the user accepts it in the web UI; --append applies at once.
+    Replacing goes into the draft proposal (see `bonsai commit`); --append applies at
+    once unless a draft is open.
     """
     engine = _open_project()
     try:
-        if append:
+        if not _draft(
+            engine, "edit_details", branch_id=branch_id, details=text, append=append
+        ):
             core.edit_details(engine, branch_id, text, append=True)
-        else:
-            _propose(engine, "edit_details", branch_id=branch_id, details=text)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:
@@ -572,7 +629,13 @@ def edit_estimate(branch_id: int, size: str) -> None:
     estimate = None if size == "-" else models.Size(size.lower())
     engine = _open_project()
     try:
-        core.edit_estimate(engine, branch_id, estimate)
+        if not _draft(
+            engine,
+            "edit_estimate",
+            branch_id=branch_id,
+            size=None if estimate is None else estimate.value,
+        ):
+            core.edit_estimate(engine, branch_id, estimate)
     except (core.BranchNotFoundError, core.BranchPrunedError) as error:
         raise click.ClickException(str(error)) from error
     finally:

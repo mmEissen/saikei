@@ -99,9 +99,12 @@ def write_session(
     engine: sqlalchemy.Engine, label: str
 ) -> collections.abc.Generator[sqlalchemy.orm.Session]:
     """Open a locked session (see ``locked_session``) whose commit is recorded in the undo
-    history as one step named ``label``."""
+    history as one step named ``label``. Inside ``batch`` it joins the batch's session,
+    which the batch records instead."""
+    joined = _batch.get() is not None
     with locked_session(engine) as session:
-        history.track(session, label)
+        if not joined:
+            history.track(session, label)
         yield session
 
 
@@ -116,61 +119,52 @@ def locked_session(
     same time). Other writers wait (busy timeout) until the caller commits or leaves the block.
 
     Each commit first moves running agent turns to the current focus (``spans.follow_focus``).
+
+    Inside ``batch`` (same context) it yields the batch's session instead, whose ``commit``
+    only flushes until the block ends: the batch's owner commits or rolls back.
     """
+    outer = _batch.get()
+    if outer is not None:
+        saved = outer.__dict__.get("commit")
+        outer.commit = outer.flush  # type: ignore[method-assign]
+        try:
+            yield outer
+        finally:
+            if saved is None:
+                del outer.commit  # back to Session.commit
+            else:
+                outer.commit = saved  # type: ignore[method-assign]
+        return
     with sqlalchemy.orm.Session(engine) as session:
         sqlalchemy.event.listen(session, "before_commit", spans.follow_focus)
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        hooks = _guard.get()
-        if hooks is not None:
-            _guard.set(None)
-            check, before_commit = hooks
-            check(session)
-            sqlalchemy.event.listen(session, "before_commit", before_commit)
-        if _dry_run.get():
-            sqlalchemy.event.listen(session, "before_commit", _refuse_commit)
         yield session
 
 
-class DryRunCommit(Exception):
-    """A commit inside ``dry_run``: everything before it passed; the session rolls back."""
-
-
-_Hook = collections.abc.Callable[[sqlalchemy.orm.Session], None]
-_dry_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "dry_run", default=False
-)
-_guard: contextvars.ContextVar[tuple[_Hook, _Hook] | None] = contextvars.ContextVar(
-    "guard", default=None
+_batch: contextvars.ContextVar[sqlalchemy.orm.Session | None] = contextvars.ContextVar(
+    "batch", default=None
 )
 
 
-def _refuse_commit(session: sqlalchemy.orm.Session) -> None:
-    session.flush()
-    raise DryRunCommit
-
-
 @contextlib.contextmanager
-def dry_run() -> collections.abc.Generator[None]:
-    """Run writes without keeping them: every locked session opened inside flushes, then
-    raises ``DryRunCommit`` at its commit and rolls back. Errors raised before the commit
-    (validation) come through unchanged."""
-    token = _dry_run.set(True)
-    try:
-        yield
-    finally:
-        _dry_run.reset(token)
+def batch(
+    engine: sqlalchemy.Engine, label: str | None
+) -> collections.abc.Generator[sqlalchemy.orm.Session]:
+    """Run several writes in one locked session: every ``locked_session`` and
+    ``write_session`` opened inside (same context) joins it, and their commits only flush.
 
-
-@contextlib.contextmanager
-def guarded(check: _Hook, before_commit: _Hook) -> collections.abc.Generator[None]:
-    """Hook the first locked session opened inside: ``check`` runs right after it takes the
-    write lock (raise to refuse; nothing is written), ``before_commit`` before its commit,
-    so both see the same database state as the write between them."""
-    token = _guard.set((check, before_commit))
-    try:
-        yield
-    finally:
-        _guard.reset(token)
+    The caller commits; leaving the block without committing rolls everything back. With a
+    ``label``, the commit is one undo step of that name; with ``None`` nothing is recorded
+    (for checks that roll back, and for rows outside the history).
+    """
+    with locked_session(engine) as session:
+        if label is not None:
+            history.track(session, label)
+        token = _batch.set(session)
+        try:
+            yield session
+        finally:
+            _batch.reset(token)
 
 
 def data_version(watcher: sqlalchemy.Connection) -> int:

@@ -227,7 +227,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 #proposals .proposal { border-left: 4px solid var(--doing); }
 #proposals .proposal-message { font-size: .8rem; color: var(--danger); }
-#proposals .proposal-summary { flex: 1; }
+#proposals .proposal-summaries { flex: 1; margin: 0; padding-left: 1.2em; }
 #proposals .proposal-reason {
   font: inherit; color: inherit; width: 12em; padding: 2px 6px;
   border: 1px solid var(--line); border-radius: 4px; background: none;

@@ -1,8 +1,10 @@
 import concurrent.futures
+import json
 import multiprocessing
 import pathlib
 import shutil
 import sqlite3
+import threading
 
 import alembic.autogenerate
 import alembic.command
@@ -82,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0016"
+        assert _current_revision(engine) == _head(engine) == "0018"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -139,9 +141,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0007")
 
         with engine.connect() as connection:
             assert (
@@ -169,9 +171,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0009")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql("SELECT estimate FROM branch").one() == (
@@ -190,9 +192,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0008")
 
         with engine.connect() as connection:
             assert (
@@ -218,9 +220,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0012")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
@@ -248,9 +250,9 @@ class TestOpenDatabase:
                 "INSERT INTO change (label, actor, created_at, undone, rows)"
                 " VALUES ('x', 'agent', '2026-11-25', 0, '[]')"
             )
-        engine.dispose()
 
-        engine = db.open_database(path)
+        # Up to the migration under test: 0017 clears the history.
+        alembic.command.upgrade(db.alembic_config(engine), "0013")
 
         with engine.connect() as connection:
             assert connection.exec_driver_sql(
@@ -510,7 +512,7 @@ class TestCompostMigration:
         engine = self._at_0004(tmp_path / "bonsai.db")
         self._seed(engine, "done")
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         statuses, changes = self._state(engine)
         assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
@@ -522,7 +524,7 @@ class TestCompostMigration:
         with engine.begin() as connection:
             connection.exec_driver_sql("UPDATE branch SET status='todo' WHERE id=3")
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         statuses, changes = self._state(engine)
         assert statuses == {"Root": "doing", "A": "todo", "C": "todo", "B": "done"}
@@ -542,7 +544,7 @@ class TestCompostMigration:
                 " VALUES ('prune #2', 'user', '2026-01-02', 1, '[]')"
             )
 
-        alembic.command.upgrade(db.alembic_config(engine), "head")
+        alembic.command.upgrade(db.alembic_config(engine), "0005")
 
         with engine.connect() as connection:
             labels = (
@@ -568,84 +570,104 @@ def _change_count(engine: sqlalchemy.Engine) -> int:
         )
 
 
-class TestDryRun:
-    def test_dry_run_changes_nothing(self, database: pathlib.Path) -> None:
+class TestBatch:
+    def test_inner_writes_join(self, database: pathlib.Path) -> None:
         engine = db.open_database(database)
         changes = _change_count(engine)
 
-        with pytest.raises(db.DryRunCommit), db.dry_run():
-            core.edit_title(engine, 2, "X")
-
-        assert _title(engine, 2) == "A"
-        assert _change_count(engine) == changes
-
-    def test_dry_run_raises_validation_errors(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-
-        with pytest.raises(core.EmptyTitleError), db.dry_run():
-            core.edit_title(engine, 2, "")
-
-    def test_commits_after_dry_run_apply(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        with pytest.raises(db.DryRunCommit), db.dry_run():
-            core.edit_title(engine, 2, "X")
-
-        core.edit_title(engine, 2, "Y")
-
-        assert _title(engine, 2) == "Y"
-
-
-class TestGuarded:
-    def test_guarded_check_refuses(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-
-        def check(_session: sqlalchemy.orm.Session) -> None:
-            raise RuntimeError("refused")
-
-        with pytest.raises(RuntimeError), db.guarded(check, lambda _session: None):
-            core.edit_title(engine, 2, "X")
-
-        assert _title(engine, 2) == "A"
-
-    def test_guarded_before_commit_in_same_commit(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        seen: list[str] = []
-
-        def before_commit(session: sqlalchemy.orm.Session) -> None:
-            branch = session.get(models.Branch, 2)
-            assert branch is not None
-            seen.append(branch.title)
-
-        with db.guarded(lambda _session: None, before_commit):
-            core.edit_title(engine, 2, "X")
-
-        assert seen == ["X"]
-        assert _title(engine, 2) == "X"
-
-    def test_guarded_hooks_only_first_session(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        calls: list[str] = []
-
-        with db.guarded(lambda _s: calls.append("check"), lambda _s: None):
+        with db.batch(engine, "x") as session:
             core.edit_title(engine, 2, "X")
             core.edit_title(engine, 3, "Y")
+            session.commit()
 
-        assert calls == ["check"]
+        assert (_title(engine, 2), _title(engine, 3)) == ("X", "Y")
+        assert _change_count(engine) == changes + 1
+        with sqlalchemy.orm.Session(engine) as session:
+            latest = session.scalars(
+                sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+            ).first()
+        assert latest is not None
+        assert latest.label == "x"
 
-    def test_guarded_check_runs_under_lock(self, database: pathlib.Path) -> None:
+    def test_rollback_without_commit(self, database: pathlib.Path) -> None:
         engine = db.open_database(database)
-        errors: list[str] = []
 
-        def check(_session: sqlalchemy.orm.Session) -> None:
-            other = sqlite3.connect(database, timeout=0)
-            try:
-                other.execute("BEGIN IMMEDIATE")
-            except sqlite3.OperationalError as error:
-                errors.append(str(error))
-            finally:
-                other.close()
-
-        with db.guarded(check, lambda _session: None):
+        with db.batch(engine, "x"):
             core.edit_title(engine, 2, "X")
 
-        assert errors == ["database is locked"]
+        assert _title(engine, 2) == "A"
+
+    def test_untracked_records_no_history(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        changes = _change_count(engine)
+
+        with db.batch(engine, None) as session:
+            core.edit_title(engine, 2, "X")
+            session.commit()
+
+        assert _title(engine, 2) == "X"
+        assert _change_count(engine) == changes
+
+    def test_other_threads_not_joined(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        finished: list[str] = []
+
+        def other() -> None:
+            core.edit_goal(engine, 3, "g")
+            finished.append("other")
+
+        with db.batch(engine, "x") as session:
+            core.edit_title(engine, 2, "X")
+            thread = threading.Thread(target=other)
+            thread.start()
+            thread.join(timeout=0.3)
+            finished.append("batch")
+            session.commit()
+        thread.join(timeout=5)
+
+        assert finished == ["batch", "other"]
+
+
+class TestDraftProposalsMigration:
+    def test_0017_converts_proposal(self, tmp_path: pathlib.Path) -> None:
+        engine = sqlalchemy.create_engine(f"sqlite:///{tmp_path / 'x.db'}")
+        alembic.command.upgrade(db.alembic_config(engine), "0016")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows) "
+                "VALUES ('x', 'agent', '2026-11-28', 0, '[]')"
+            )
+            connection.execute(
+                sqlalchemy.text(
+                    "INSERT INTO proposal (operation, arguments, summary, fingerprint, "
+                    "status, reason, output, waiting_pid, created_at) VALUES "
+                    "('edit_goal', :arguments, 'Set goal of #2: g', 'f', 'accepted', "
+                    "'', '', NULL, '2026-11-28')"
+                ),
+                {"arguments": json.dumps({"branch_id": 2, "goal": "g"})},
+            )
+
+        alembic.command.upgrade(db.alembic_config(engine), "head")
+
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT operations, summaries, status FROM proposal"
+            ).one()
+            changes = connection.exec_driver_sql("SELECT count(*) FROM change").scalar()
+        assert json.loads(row[0]) == [
+            {"operation": "edit_goal", "arguments": {"branch_id": 2, "goal": "g"}}
+        ]
+        assert json.loads(row[1]) == ["Set goal of #2: g"]
+        assert row[2] == "accepted"
+        assert changes == 0
+
+
+def test_proposal_ids_never_reused(tmp_path: pathlib.Path) -> None:
+    engine = db.open_database(tmp_path / "x.db")
+
+    with engine.connect() as connection:
+        sql = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_master WHERE name = 'proposal'"
+        ).scalar_one()
+
+    assert "AUTOINCREMENT" in sql

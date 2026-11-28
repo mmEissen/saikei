@@ -218,6 +218,8 @@ class WorkSpan(Base):
 
 
 class ProposalStatus(enum.StrEnum):
+    DRAFT = "draft"
+    """Still being put together by the agent; not shown to the user."""
     PENDING = "pending"
     ACCEPTED = "accepted"
     REJECTED = "rejected"
@@ -239,13 +241,15 @@ class Proposal(Base):
     __table_args__ = ({"sqlite_autoincrement": True},)
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
-    operation: sqlalchemy.orm.Mapped[str]
-    """A name in ``proposals.OPERATIONS``."""
-    arguments: sqlalchemy.orm.Mapped[dict[str, object]] = sqlalchemy.orm.mapped_column(
+    operations: sqlalchemy.orm.Mapped[list[dict[str, object]]] = (
+        sqlalchemy.orm.mapped_column(sqlalchemy.JSON)
+    )
+    """The changes in order: ``{"operation": a name in proposals.OPERATIONS,
+    "arguments": its keyword arguments as JSON values}``."""
+    summaries: sqlalchemy.orm.Mapped[list[str]] = sqlalchemy.orm.mapped_column(
         sqlalchemy.JSON
     )
-    """Keyword arguments of the operation, as JSON values."""
-    summary: sqlalchemy.orm.Mapped[str]
+    """One line per change, for the user."""
     fingerprint: sqlalchemy.orm.Mapped[str]
     """``proposals.fingerprint`` of the tree when proposed."""
     status: sqlalchemy.orm.Mapped[ProposalStatus] = sqlalchemy.orm.mapped_column(
@@ -256,8 +260,6 @@ class Proposal(Base):
     )
     reason: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
     """Why the user rejected it; may be empty."""
-    output: sqlalchemy.orm.Mapped[str | None]
-    """What the command prints once accepted; written right after the change commits."""
     waiting_pid: sqlalchemy.orm.Mapped[int | None]
     """The pid of the command waiting for the answer; stale if it was killed."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(

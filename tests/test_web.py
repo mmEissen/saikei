@@ -2196,9 +2196,10 @@ def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
 
 def _propose_rename(database: pathlib.Path) -> int:
     engine = db.open_database(database)
-    proposal_id = proposals.propose(
-        engine, "edit_title", {"branch_id": 2, "title": "X"}
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
     )
+    proposal_id = proposals.commit(engine)
     engine.dispose()
     return proposal_id
 
@@ -2290,3 +2291,22 @@ class TestProposals:
         assert response.status_code == 409
         assert "tree changed" in response.text
         assert _title(database, 2) == "A"
+
+
+def test_panel_lists_every_change(database: pathlib.Path) -> None:
+    engine = db.open_database(database)
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+    )
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_goal", {"branch_id": 3, "goal": "g"})
+    )
+    proposals.commit(engine)
+    engine.dispose()
+    client = web.create_app(database).test_client()
+
+    response = client.get("/proposals")
+
+    assert "<li>Rename #2 to &#34;X&#34;</li>" in response.text
+    assert "<li>Set goal of #3: g</li>" in response.text
+    assert response.text.count(">Accept<") == 1

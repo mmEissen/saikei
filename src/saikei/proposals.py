@@ -9,8 +9,8 @@ proposal was made on, or ``reject``.
 import collections.abc
 import dataclasses
 import hashlib
+import logging
 import os
-import time
 import typing
 
 import sqlalchemy
@@ -18,6 +18,7 @@ import sqlalchemy.orm
 
 from saikei import core, db, models
 
+_logger = logging.getLogger(__name__)
 _table = typing.cast("sqlalchemy.Table", models.Proposal.__table__)
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
 
@@ -40,6 +41,21 @@ def _set_status(
     engine: sqlalchemy.Engine, status: str, **arguments: typing.Any
 ) -> object:
     return core.set_status(engine, status=models.Status(status), **arguments)
+
+
+def _edit_estimate(
+    engine: sqlalchemy.Engine, branch_id: int, size: str | None
+) -> object:
+    return core.edit_estimate(engine, branch_id, models.Size(size) if size else None)
+
+
+def _estimate_summary(arguments: dict[str, object]) -> str:
+    size = arguments.get("size")
+    if not size:
+        return f"Clear estimate of #{arguments['branch_id']}"
+    return (
+        f"Set estimate of #{arguments['branch_id']} to {models.Size(str(size)).label}"
+    )
 
 
 def _move_summary(arguments: dict[str, object]) -> str:
@@ -90,9 +106,37 @@ OPERATIONS: dict[str, Operation] = {
         core.edit_goal, lambda a: f"Set goal of #{a['branch_id']}: {a['goal']}"
     ),
     "edit_details": Operation(
-        core.edit_details, lambda a: f"Replace details of #{a['branch_id']}"
+        core.edit_details,
+        lambda a: (
+            f"Add to details of #{a['branch_id']}"
+            if a.get("append")
+            else f"Replace details of #{a['branch_id']}"
+        ),
     ),
+    "edit_estimate": Operation(_edit_estimate, _estimate_summary),
 }
+
+_ASK_FIRST = frozenset(
+    {
+        "create_branch",
+        "move_branch",
+        "reparent_branch",
+        "prune_branch",
+        "restore_branch",
+        "edit_title",
+        "edit_goal",
+    }
+)
+
+
+def asks_first(step: Step) -> bool:
+    """Whether the change needs the user's OK, so it opens a draft (the others apply at
+    once unless a draft is open)."""
+    if step.operation == "set_status":
+        return step.arguments.get("status") == models.Status.TODO.value
+    if step.operation == "edit_details":
+        return not step.arguments.get("append")
+    return step.operation in _ASK_FIRST
 
 
 class UnknownOperationError(ValueError):
@@ -115,6 +159,23 @@ class ProposalWaitingError(Exception):
             f"proposal #{proposal_id} is waiting for the user's answer; "
             "propose the next change once it is answered"
         )
+
+
+class NoDraftError(Exception):
+    def __init__(self) -> None:
+        super().__init__("there is no draft proposal")
+
+
+class DraftBrokenError(Exception):
+    """A change already in the draft no longer works on the tree."""
+
+    def __init__(self, index: int, error: Exception) -> None:
+        super().__init__(
+            f"the draft no longer works: change {index + 1} fails: {error}; "
+            "run bonsai discard to drop the draft"
+        )
+        self.index = index
+        self.error = error
 
 
 class StaleError(Exception):
@@ -141,73 +202,118 @@ def fingerprint(session: sqlalchemy.orm.Session) -> str:
         _branch.c.rank,
         _branch.c.pruned_at,
     )
-    rows = session.connection().execute(
-        sqlalchemy.select(*columns).order_by(_branch.c.id)
-    )
-    return hashlib.sha256(repr([tuple(row) for row in rows]).encode()).hexdigest()
+    connection = session.connection()
+    rows = [
+        tuple(row)
+        for row in connection.execute(
+            sqlalchemy.select(*columns).order_by(_branch.c.id)
+        )
+    ]
+    # The next branch id: ids printed while drafting must be the ids accept creates.
+    next_id = connection.exec_driver_sql(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'branch'"
+    ).scalar()
+    return hashlib.sha256(repr((rows, next_id)).encode()).hexdigest()
 
 
-def propose(
-    engine: sqlalchemy.Engine, operation: str, arguments: dict[str, object]
-) -> int:
-    """Check the change with a dry run and store it as a pending proposal; return its id.
+@dataclasses.dataclass(frozen=True)
+class Step:
+    """One change of a proposal: an operation and its keyword arguments (JSON values)."""
 
-    A change that needs a confirmation token stores the token: accepting the proposal is
-    the confirmation, and the token makes sure the change is still the one shown.
+    operation: str
+    arguments: dict[str, object]
+
+    def as_json(self) -> dict[str, object]:
+        return {"operation": self.operation, "arguments": self.arguments}
+
+    @classmethod
+    def from_json(cls, value: dict[str, object]) -> Step:
+        arguments = value["arguments"]
+        assert isinstance(arguments, dict)
+        return cls(str(value["operation"]), dict(arguments))  # pyright: ignore[reportUnknownArgumentType]
+
+
+@dataclasses.dataclass(frozen=True)
+class Replayed:
+    step: Step
+    """The step as run: with the confirmation token it needed."""
+    summary: str
+    output: str
+    """What the command prints for it, e.g. the id of a new branch."""
+
+
+class ReplayError(Exception):
+    """Step ``index`` of a proposal failed with ``error``."""
+
+    def __init__(self, index: int, error: Exception) -> None:
+        super().__init__(f"change {index + 1} failed: {error}")
+        self.index = index
+        self.error = error
+
+
+def _replay(
+    engine: sqlalchemy.Engine,
+    session: sqlalchemy.orm.Session,
+    steps: collections.abc.Sequence[Step],
+    *,
+    new_tokens: bool,
+) -> list[Replayed]:
+    """Run ``steps`` in order inside ``session`` (a ``db.batch``), each in a savepoint.
+
+    With ``new_tokens``, a step that needs a confirmation token gets the token of the tree
+    as it is now (checking a proposal); without, the stored token must still match
+    (accepting it).
 
     Raises
     ------
-    UnknownOperationError
-        ``operation`` is not in ``OPERATIONS``.
-    ProposalWaitingError
-        Another proposal still waits for the user's answer. Nothing is stored.
-    Exception
-        Whatever the operation raises for an invalid change. Nothing is stored.
+    ReplayError
+        A step failed; its savepoint is rolled back, earlier steps stay in ``session``.
     """
-    run = _operation(operation)
-    arguments = dict(arguments)
-    summary = run.summary(arguments)
-    checked: list[str] = []
-
-    def take_fingerprint(session: sqlalchemy.orm.Session) -> None:
-        checked.append(fingerprint(session))
-
-    # The fingerprint is of the tree the dry run checked (same lock), so a change in
-    # between makes the proposal stale instead of applying to a tree nobody checked.
-    try:
-        with db.dry_run(), db.guarded(take_fingerprint, lambda _session: None):
-            run.run(engine, **arguments)
-    except db.DryRunCommit:
-        pass
-    except core.ConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.change.token
-        summary = f"{summary}: {needed.change.summary}"
-    except core.PruneConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.prune.token
-        summary = _summary_text(needed.prune)
-    except core.ReparentConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.reparent.token
-        summary = _summary_text(needed.reparent)
-    with db.locked_session(engine) as session:
-        waiting = next(iter(_pending(session)), None)
-        if waiting is not None:
-            raise ProposalWaitingError(waiting.id)
-        result = session.connection().execute(
-            sqlalchemy.insert(_table).values(
-                operation=operation,
-                arguments=arguments,
-                summary=summary,
-                fingerprint=checked[0],
-                status=models.ProposalStatus.PENDING,
-                reason="",
-                waiting_pid=os.getpid(),
-                created_at=models.utc_now(),
-            )
+    replayed: list[Replayed] = []
+    for index, step in enumerate(steps):
+        run = _operation(step.operation)
+        arguments = dict(step.arguments)
+        if new_tokens:
+            arguments.pop("confirmed", None)
+        summary = run.summary(arguments)
+        savepoint = session.begin_nested()
+        try:
+            try:
+                result = run.run(engine, **arguments)
+            except _CONFIRMATIONS as needed:
+                if not new_tokens:
+                    raise
+                savepoint.rollback()
+                token, summary = _confirmation(needed, summary)
+                arguments["confirmed"] = token
+                savepoint = session.begin_nested()
+                result = run.run(engine, **arguments)
+        except Exception as error:
+            if savepoint.is_active:
+                savepoint.rollback()
+            raise ReplayError(index, error) from error
+        savepoint.commit()
+        replayed.append(
+            Replayed(Step(step.operation, arguments), summary, run.output(result))
         )
-        session.commit()
-    (proposal_id,) = result.inserted_primary_key or (None,)
-    assert isinstance(proposal_id, int)
-    return proposal_id
+    return replayed
+
+
+_CONFIRMATIONS = (
+    core.ConfirmationNeededError,
+    core.PruneConfirmationNeededError,
+    core.ReparentConfirmationNeededError,
+)
+
+
+def _confirmation(needed: Exception, summary: str) -> tuple[str, str]:
+    """The token a confirmation error asks for, and the summary that shows its effect."""
+    if isinstance(needed, core.ConfirmationNeededError):
+        return needed.change.token, f"{summary}: {needed.change.summary}"
+    if isinstance(needed, core.PruneConfirmationNeededError):
+        return needed.prune.token, _summary_text(needed.prune)
+    assert isinstance(needed, core.ReparentConfirmationNeededError)
+    return needed.reparent.token, _summary_text(needed.reparent)
 
 
 def _get(session: sqlalchemy.orm.Session, proposal_id: int) -> models.Proposal:
@@ -249,76 +355,35 @@ def pending(engine: sqlalchemy.Engine) -> list[models.Proposal]:
 
 
 def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus:
-    """Apply the proposal through ``engine`` (the user's) if the tree is unchanged.
+    """Apply every change of the proposal through ``engine`` (the user's) if the tree is
+    unchanged: all or nothing, in one commit that is one undo step.
 
-    The check and the change run under one write lock, and the proposal is marked accepted
-    in the change's commit. A changed tree marks it stale and changes nothing.
+    A changed tree, or a change that fails, marks it stale and changes nothing.
 
     Raises
     ------
     NotPendingError
         Already answered, or its command stopped waiting. Nothing is changed.
-    Exception
-        An error of the operation (the tree is unchanged, so not expected): the proposal is
-        marked stale and the error raised.
     """
-    with sqlalchemy.orm.Session(engine) as session:
-        proposal = _get(session, proposal_id)
-        operation, arguments = proposal.operation, dict(proposal.arguments)
-    run = _operation(operation)
-
-    def check(session: sqlalchemy.orm.Session) -> None:
-        proposal = _get(session, proposal_id)
-        if not _is_pending(proposal):
-            raise NotPendingError(proposal_id)
-        if proposal.fingerprint != fingerprint(session):
-            raise StaleError
-        session.expunge(proposal)
-
-    def mark_accepted(session: sqlalchemy.orm.Session) -> None:
-        _set(session, proposal_id, status=models.ProposalStatus.ACCEPTED)
-
     try:
-        with db.guarded(check, mark_accepted):
-            result = run.run(engine, **arguments)
-    except NotPendingError:
-        raise
-    except (
-        StaleError,
-        # The token no longer matches: the change is not the one shown.
-        core.ConfirmationNeededError,
-        core.PruneConfirmationNeededError,
-        core.ReparentConfirmationNeededError,
-    ):
+        with db.batch(engine, f"proposal #{proposal_id}") as session:
+            proposal = _get(session, proposal_id)
+            if not _is_pending(proposal):
+                raise NotPendingError(proposal_id)
+            if proposal.fingerprint != fingerprint(session):
+                raise StaleError
+            steps = [Step.from_json(step) for step in proposal.operations]
+            session.expunge(proposal)
+            _replay(engine, session, steps, new_tokens=False)
+            _set(session, proposal_id, status=models.ProposalStatus.ACCEPTED)
+            session.commit()
+    except (StaleError, ReplayError) as error:
+        _logger.info(
+            "proposal #%s not applied: %s", proposal_id, error or "tree changed"
+        )
         _finish(engine, proposal_id, models.ProposalStatus.STALE)
         return models.ProposalStatus.STALE
-    except Exception:
-        _finish(engine, proposal_id, models.ProposalStatus.STALE)
-        raise
-    output = ""
-    try:
-        output = run.output(result)
-    finally:
-        # Always written: the waiting command returns once it sees the output.
-        _write_output(engine, proposal_id, output)
     return models.ProposalStatus.ACCEPTED
-
-
-def _write_output(engine: sqlalchemy.Engine, proposal_id: int, output: str) -> None:
-    """Mark accepted with ``output``; also marks a change that changed nothing (it has
-    no commit, so ``mark_accepted`` never ran), unless the user rejected it meanwhile."""
-    with db.locked_session(engine) as session:
-        session.connection().execute(
-            sqlalchemy.update(_table)
-            .where(
-                _table.c.id == proposal_id,
-                _table.c.status.in_(
-                    [models.ProposalStatus.PENDING, models.ProposalStatus.ACCEPTED]
-                ),
-            )
-            .values(status=models.ProposalStatus.ACCEPTED, output=output)
-        )
-        session.commit()
 
 
 def reject(engine: sqlalchemy.Engine, proposal_id: int, reason: str) -> None:
@@ -352,26 +417,15 @@ def _finish(
         session.commit()
 
 
-OUTPUT_GRACE_SECONDS = 5.0
-"""How long ``await_proposal`` waits for the output of an accepted proposal."""
-
-
 def await_proposal(
-    engine: sqlalchemy.Engine,
-    proposal_id: int,
-    *,
-    poll_seconds: float = 0.5,
-    output_grace_seconds: float = OUTPUT_GRACE_SECONDS,
+    engine: sqlalchemy.Engine, proposal_id: int, *, poll_seconds: float = 0.5
 ) -> models.Proposal:
     """Wait until the user answers the proposal; return it (detached).
 
-    An accepted proposal is returned once its output is written, or with ``output``
-    ``None`` when it is not written within ``output_grace_seconds`` (the web UI stopped
-    between applying and writing it): the change is applied either way. Leaving while it
-    is still pending (SIGTERM as ``SystemExit``, Ctrl-C) withdraws it. No timeout while
-    pending.
+    Leaving while it is still pending (SIGTERM as ``SystemExit``, Ctrl-C) takes it back
+    into the draft, so its changes are not lost (withdrawn if another draft was opened
+    meanwhile). No timeout.
     """
-    accepted_at: float | None = None
     with engine.connect() as watcher:
         version = db.data_version(watcher)
         try:
@@ -379,21 +433,172 @@ def await_proposal(
                 with sqlalchemy.orm.Session(engine) as session:
                     proposal = _get(session, proposal_id)
                     session.expunge(proposal)
-                if proposal.status is models.ProposalStatus.PENDING:
-                    version = db.wait_for_commit(watcher, version, poll_seconds)
-                    continue
-                if (
-                    proposal.status is not models.ProposalStatus.ACCEPTED
-                    or proposal.output is not None
-                ):
+                if proposal.status is not models.ProposalStatus.PENDING:
                     return proposal
-                if accepted_at is None:
-                    accepted_at = time.monotonic()
-                remaining = accepted_at + output_grace_seconds - time.monotonic()
-                if remaining <= 0:
-                    return proposal
-                version = db.wait_for_commit(
-                    watcher, version, poll_seconds, timeout=remaining
-                )
+                version = db.wait_for_commit(watcher, version, poll_seconds)
         finally:
-            _finish(engine, proposal_id, models.ProposalStatus.WITHDRAWN)
+            _back_to_draft(engine, proposal_id)
+
+
+def _back_to_draft(engine: sqlalchemy.Engine, proposal_id: int) -> None:
+    """Make a still pending proposal the draft again, or withdraw it if there is one."""
+    with db.locked_session(engine) as session:
+        status = (
+            models.ProposalStatus.WITHDRAWN
+            if _current_draft(session) is not None
+            else models.ProposalStatus.DRAFT
+        )
+        session.connection().execute(
+            sqlalchemy.update(_table)
+            .where(
+                _table.c.id == proposal_id,
+                _table.c.status == models.ProposalStatus.PENDING,
+            )
+            .values(status=status, waiting_pid=None)
+        )
+        session.commit()
+
+
+@dataclasses.dataclass(frozen=True)
+class Drafted:
+    proposal_id: int
+    opened: bool
+    """This change opened the draft."""
+    output: str
+    """What the command prints for the change, e.g. the id the new branch will get."""
+    changes: int
+    """How many changes the draft holds now."""
+
+
+def _current_draft(session: sqlalchemy.orm.Session) -> models.Proposal | None:
+    return session.scalars(
+        sqlalchemy.select(models.Proposal).where(
+            models.Proposal.status == models.ProposalStatus.DRAFT
+        )
+    ).one_or_none()
+
+
+def _refuse_while_waiting(session: sqlalchemy.orm.Session) -> None:
+    waiting = next(iter(_pending(session)), None)
+    if waiting is not None:
+        raise ProposalWaitingError(waiting.id)
+
+
+def _check(
+    engine: sqlalchemy.Engine,
+    session: sqlalchemy.orm.Session,
+    steps: list[Step],
+) -> list[Replayed]:
+    """Replay ``steps`` and roll them back; tokens are taken from the tree as it is."""
+    check = session.begin_nested()
+    try:
+        return _replay(engine, session, steps, new_tokens=True)
+    finally:
+        check.rollback()
+
+
+def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
+    """Add the change to the draft proposal, opening one if the change asks first.
+
+    Returns ``None`` when no draft is open and the change does not ask first: the caller
+    applies it directly. Before it is added, the whole draft and the change are checked
+    together on the current tree.
+
+    Raises
+    ------
+    ProposalWaitingError
+        A committed proposal waits for the user's answer.
+    DraftBrokenError
+        A change already in the draft fails now. The draft stays as it was.
+    Exception
+        The new change is invalid (the operation's error). The draft stays as it was.
+    """
+    _operation(step.operation)
+    with db.batch(engine, None) as session:
+        _refuse_while_waiting(session)
+        draft = _current_draft(session)
+        if draft is None and not asks_first(step):
+            return None
+        steps = [] if draft is None else [Step.from_json(s) for s in draft.operations]
+        tree = fingerprint(session)
+        try:
+            replayed = _check(engine, session, [*steps, step])
+        except ReplayError as failed:
+            if failed.index == len(steps):
+                raise failed.error from None
+            raise DraftBrokenError(failed.index, failed.error) from failed
+        values = {
+            "operations": [r.step.as_json() for r in replayed],
+            "summaries": [r.summary for r in replayed],
+            "fingerprint": tree,
+        }
+        if draft is None:
+            result = session.connection().execute(
+                sqlalchemy.insert(_table).values(
+                    **values,
+                    status=models.ProposalStatus.DRAFT,
+                    reason="",
+                    created_at=models.utc_now(),
+                )
+            )
+            (proposal_id,) = result.inserted_primary_key or (None,)
+            assert isinstance(proposal_id, int)
+        else:
+            proposal_id = draft.id
+            _set(session, proposal_id, **values)
+        session.commit()
+    return Drafted(proposal_id, draft is None, replayed[-1].output, len(replayed))
+
+
+def commit(engine: sqlalchemy.Engine) -> int:
+    """Send the draft to the user: check it on the current tree, store its fingerprint and
+    make it pending, waited for by this process. Returns its id.
+
+    Raises
+    ------
+    ProposalWaitingError, NoDraftError
+        Nothing is changed.
+    DraftBrokenError
+        A change in the draft fails now. The draft stays as it was.
+    """
+    with db.batch(engine, None) as session:
+        _refuse_while_waiting(session)
+        draft = _current_draft(session)
+        if draft is None:
+            raise NoDraftError
+        tree = fingerprint(session)
+        steps = [Step.from_json(s) for s in draft.operations]
+        try:
+            replayed = _check(engine, session, steps)
+        except ReplayError as failed:
+            raise DraftBrokenError(failed.index, failed.error) from failed
+        _set(
+            session,
+            draft.id,
+            operations=[r.step.as_json() for r in replayed],
+            summaries=[r.summary for r in replayed],
+            fingerprint=tree,
+            status=models.ProposalStatus.PENDING,
+            waiting_pid=os.getpid(),
+        )
+        session.commit()
+        return draft.id
+
+
+def discard(engine: sqlalchemy.Engine) -> int:
+    """Drop the draft; return how many changes it held.
+
+    Raises
+    ------
+    NoDraftError
+    """
+    with db.locked_session(engine) as session:
+        draft = _current_draft(session)
+        if draft is None:
+            raise NoDraftError
+        count = len(draft.operations)
+        session.connection().execute(
+            sqlalchemy.delete(_table).where(_table.c.id == draft.id)
+        )
+        session.commit()
+    return count
