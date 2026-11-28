@@ -152,8 +152,10 @@ def propose(
 ) -> int:
     """Check the change with a dry run and store it as a pending proposal; return its id.
 
-    A change that needs a confirmation token stores the token: accepting the proposal is
-    the confirmation, and the token makes sure the change is still the one shown.
+    The check, the fingerprint and the insert run under one write lock, so the stored
+    fingerprint is of the tree that was checked. A change that needs a confirmation token
+    stores the token: accepting the proposal is the confirmation, and the token makes sure
+    the change is still the one shown.
 
     Raises
     ------
@@ -167,37 +169,31 @@ def propose(
     run = _operation(operation)
     arguments = dict(arguments)
     summary = run.summary(arguments)
-    checked: list[str] = []
-
-    def take_fingerprint(session: sqlalchemy.orm.Session) -> None:
-        checked.append(fingerprint(session))
-
-    # The fingerprint is of the tree the dry run checked (same lock), so a change in
-    # between makes the proposal stale instead of applying to a tree nobody checked.
-    try:
-        with db.dry_run(), db.guarded(take_fingerprint, lambda _session: None):
-            run.run(engine, **arguments)
-    except db.DryRunCommit:
-        pass
-    except core.ConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.change.token
-        summary = f"{summary}: {needed.change.summary}"
-    except core.PruneConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.prune.token
-        summary = _summary_text(needed.prune)
-    except core.ReparentConfirmationNeededError as needed:
-        arguments["confirmed"] = needed.reparent.token
-        summary = _summary_text(needed.reparent)
-    with db.locked_session(engine) as session:
+    with db.batch(engine, None) as session:
         waiting = next(iter(_pending(session)), None)
         if waiting is not None:
             raise ProposalWaitingError(waiting.id)
+        tree = fingerprint(session)
+        savepoint = session.begin_nested()
+        try:
+            run.run(engine, **arguments)
+        except core.ConfirmationNeededError as needed:
+            arguments["confirmed"] = needed.change.token
+            summary = f"{summary}: {needed.change.summary}"
+        except core.PruneConfirmationNeededError as needed:
+            arguments["confirmed"] = needed.prune.token
+            summary = _summary_text(needed.prune)
+        except core.ReparentConfirmationNeededError as needed:
+            arguments["confirmed"] = needed.reparent.token
+            summary = _summary_text(needed.reparent)
+        finally:
+            savepoint.rollback()
         result = session.connection().execute(
             sqlalchemy.insert(_table).values(
                 operation=operation,
                 arguments=arguments,
                 summary=summary,
-                fingerprint=checked[0],
+                fingerprint=tree,
                 status=models.ProposalStatus.PENDING,
                 reason="",
                 waiting_pid=os.getpid(),
@@ -251,8 +247,8 @@ def pending(engine: sqlalchemy.Engine) -> list[models.Proposal]:
 def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus:
     """Apply the proposal through ``engine`` (the user's) if the tree is unchanged.
 
-    The check and the change run under one write lock, and the proposal is marked accepted
-    in the change's commit. A changed tree marks it stale and changes nothing.
+    The check, the change and marking it accepted are one commit and one undo step. A
+    changed tree marks it stale and changes nothing.
 
     Raises
     ------
@@ -260,27 +256,28 @@ def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus
         Already answered, or its command stopped waiting. Nothing is changed.
     Exception
         An error of the operation (the tree is unchanged, so not expected): the proposal is
-        marked stale and the error raised.
+        marked stale, nothing is changed, and the error raised.
     """
     with sqlalchemy.orm.Session(engine) as session:
         proposal = _get(session, proposal_id)
         operation, arguments = proposal.operation, dict(proposal.arguments)
     run = _operation(operation)
-
-    def check(session: sqlalchemy.orm.Session) -> None:
-        proposal = _get(session, proposal_id)
-        if not _is_pending(proposal):
-            raise NotPendingError(proposal_id)
-        if proposal.fingerprint != fingerprint(session):
-            raise StaleError
-        session.expunge(proposal)
-
-    def mark_accepted(session: sqlalchemy.orm.Session) -> None:
-        _set(session, proposal_id, status=models.ProposalStatus.ACCEPTED)
-
     try:
-        with db.guarded(check, mark_accepted):
+        with db.batch(engine, f"proposal #{proposal_id}") as session:
+            proposal = _get(session, proposal_id)
+            if not _is_pending(proposal):
+                raise NotPendingError(proposal_id)
+            if proposal.fingerprint != fingerprint(session):
+                raise StaleError
+            session.expunge(proposal)
             result = run.run(engine, **arguments)
+            _set(
+                session,
+                proposal_id,
+                status=models.ProposalStatus.ACCEPTED,
+                output=run.output(result),
+            )
+            session.commit()
     except NotPendingError:
         raise
     except (
@@ -295,30 +292,7 @@ def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus
     except Exception:
         _finish(engine, proposal_id, models.ProposalStatus.STALE)
         raise
-    output = ""
-    try:
-        output = run.output(result)
-    finally:
-        # Always written: the waiting command returns once it sees the output.
-        _write_output(engine, proposal_id, output)
     return models.ProposalStatus.ACCEPTED
-
-
-def _write_output(engine: sqlalchemy.Engine, proposal_id: int, output: str) -> None:
-    """Mark accepted with ``output``; also marks a change that changed nothing (it has
-    no commit, so ``mark_accepted`` never ran), unless the user rejected it meanwhile."""
-    with db.locked_session(engine) as session:
-        session.connection().execute(
-            sqlalchemy.update(_table)
-            .where(
-                _table.c.id == proposal_id,
-                _table.c.status.in_(
-                    [models.ProposalStatus.PENDING, models.ProposalStatus.ACCEPTED]
-                ),
-            )
-            .values(status=models.ProposalStatus.ACCEPTED, output=output)
-        )
-        session.commit()
 
 
 def reject(engine: sqlalchemy.Engine, proposal_id: int, reason: str) -> None:

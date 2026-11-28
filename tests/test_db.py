@@ -3,6 +3,7 @@ import multiprocessing
 import pathlib
 import shutil
 import sqlite3
+import threading
 
 import alembic.autogenerate
 import alembic.command
@@ -568,84 +569,59 @@ def _change_count(engine: sqlalchemy.Engine) -> int:
         )
 
 
-class TestDryRun:
-    def test_dry_run_changes_nothing(self, database: pathlib.Path) -> None:
+class TestBatch:
+    def test_inner_writes_join(self, database: pathlib.Path) -> None:
         engine = db.open_database(database)
         changes = _change_count(engine)
 
-        with pytest.raises(db.DryRunCommit), db.dry_run():
-            core.edit_title(engine, 2, "X")
-
-        assert _title(engine, 2) == "A"
-        assert _change_count(engine) == changes
-
-    def test_dry_run_raises_validation_errors(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-
-        with pytest.raises(core.EmptyTitleError), db.dry_run():
-            core.edit_title(engine, 2, "")
-
-    def test_commits_after_dry_run_apply(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        with pytest.raises(db.DryRunCommit), db.dry_run():
-            core.edit_title(engine, 2, "X")
-
-        core.edit_title(engine, 2, "Y")
-
-        assert _title(engine, 2) == "Y"
-
-
-class TestGuarded:
-    def test_guarded_check_refuses(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-
-        def check(_session: sqlalchemy.orm.Session) -> None:
-            raise RuntimeError("refused")
-
-        with pytest.raises(RuntimeError), db.guarded(check, lambda _session: None):
-            core.edit_title(engine, 2, "X")
-
-        assert _title(engine, 2) == "A"
-
-    def test_guarded_before_commit_in_same_commit(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        seen: list[str] = []
-
-        def before_commit(session: sqlalchemy.orm.Session) -> None:
-            branch = session.get(models.Branch, 2)
-            assert branch is not None
-            seen.append(branch.title)
-
-        with db.guarded(lambda _session: None, before_commit):
-            core.edit_title(engine, 2, "X")
-
-        assert seen == ["X"]
-        assert _title(engine, 2) == "X"
-
-    def test_guarded_hooks_only_first_session(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        calls: list[str] = []
-
-        with db.guarded(lambda _s: calls.append("check"), lambda _s: None):
+        with db.batch(engine, "x") as session:
             core.edit_title(engine, 2, "X")
             core.edit_title(engine, 3, "Y")
+            session.commit()
 
-        assert calls == ["check"]
+        assert (_title(engine, 2), _title(engine, 3)) == ("X", "Y")
+        assert _change_count(engine) == changes + 1
+        with sqlalchemy.orm.Session(engine) as session:
+            latest = session.scalars(
+                sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+            ).first()
+        assert latest is not None
+        assert latest.label == "x"
 
-    def test_guarded_check_runs_under_lock(self, database: pathlib.Path) -> None:
+    def test_rollback_without_commit(self, database: pathlib.Path) -> None:
         engine = db.open_database(database)
-        errors: list[str] = []
 
-        def check(_session: sqlalchemy.orm.Session) -> None:
-            other = sqlite3.connect(database, timeout=0)
-            try:
-                other.execute("BEGIN IMMEDIATE")
-            except sqlite3.OperationalError as error:
-                errors.append(str(error))
-            finally:
-                other.close()
-
-        with db.guarded(check, lambda _session: None):
+        with db.batch(engine, "x"):
             core.edit_title(engine, 2, "X")
 
-        assert errors == ["database is locked"]
+        assert _title(engine, 2) == "A"
+
+    def test_untracked_records_no_history(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        changes = _change_count(engine)
+
+        with db.batch(engine, None) as session:
+            core.edit_title(engine, 2, "X")
+            session.commit()
+
+        assert _title(engine, 2) == "X"
+        assert _change_count(engine) == changes
+
+    def test_other_threads_not_joined(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        finished: list[str] = []
+
+        def other() -> None:
+            core.edit_goal(engine, 3, "g")
+            finished.append("other")
+
+        with db.batch(engine, "x") as session:
+            core.edit_title(engine, 2, "X")
+            thread = threading.Thread(target=other)
+            thread.start()
+            thread.join(timeout=0.3)
+            finished.append("batch")
+            session.commit()
+        thread.join(timeout=5)
+
+        assert finished == ["batch", "other"]
