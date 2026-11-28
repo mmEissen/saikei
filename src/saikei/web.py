@@ -13,7 +13,7 @@ import flask
 import markupsafe
 import sqlalchemy
 
-from saikei import core, db, history, layout, markdown, models
+from saikei import core, db, history, layout, markdown, models, proposals
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -39,6 +39,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             "tree": layout.layout_tree(nodes),
             "root_title": root_title,
             "version": core.version(),
+            "proposals": proposals.pending(engine),
         }
 
     @app.get("/")
@@ -48,6 +49,37 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     @app.get("/tree")
     def tree() -> str:
         return flask.render_template("tree.html", **render_context())
+
+    def proposal_panel(message: str | None = None) -> str:
+        return flask.render_template(
+            "proposals.html", proposals=proposals.pending(engine), message=message
+        )
+
+    @app.get("/proposals")
+    def proposal_list() -> str:
+        return proposal_panel()
+
+    @app.post("/proposals/<int:proposal_id>/accept")
+    def accept_proposal(proposal_id: int) -> tuple[str, int]:
+        try:
+            status = proposals.accept(engine, proposal_id)
+        except proposals.NotPendingError as error:
+            return proposal_panel(str(error)), 409
+        if status is models.ProposalStatus.STALE:
+            return proposal_panel(
+                "Not applied: the tree changed since it was proposed"
+            ), 409
+        return proposal_panel(), 200
+
+    @app.post("/proposals/<int:proposal_id>/reject")
+    def reject_proposal(proposal_id: int) -> tuple[str, int]:
+        try:
+            proposals.reject(
+                engine, proposal_id, flask.request.form.get("reason", "").strip()
+            )
+        except proposals.NotPendingError as error:
+            return proposal_panel(str(error)), 409
+        return proposal_panel(), 200
 
     @app.get("/compost")
     def compost() -> str:
