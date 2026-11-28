@@ -73,7 +73,10 @@ def _propose(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> 
 
     Errors of an invalid change come through before anything is proposed.
     """
-    proposal_id = proposals.propose(engine, operation, arguments)
+    try:
+        proposal_id = proposals.propose(engine, operation, arguments)
+    except proposals.ProposalWaitingError as error:
+        raise click.ClickException(str(error)) from error
     # Claude Code stops background tasks with SIGTERM; exiting through SystemExit runs
     # await_proposal's cleanup, which withdraws the proposal.
     previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)

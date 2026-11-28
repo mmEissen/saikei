@@ -107,6 +107,16 @@ class NotPendingError(Exception):
         super().__init__(f"proposal #{proposal_id} is no longer pending")
 
 
+class ProposalWaitingError(Exception):
+    """Another proposal still waits for the user's answer: one at a time."""
+
+    def __init__(self, proposal_id: int) -> None:
+        super().__init__(
+            f"proposal #{proposal_id} is waiting for the user's answer; "
+            "propose the next change once it is answered"
+        )
+
+
 class StaleError(Exception):
     """The tree changed since the proposal was made."""
 
@@ -149,6 +159,8 @@ def propose(
     ------
     UnknownOperationError
         ``operation`` is not in ``OPERATIONS``.
+    ProposalWaitingError
+        Another proposal still waits for the user's answer. Nothing is stored.
     Exception
         Whatever the operation raises for an invalid change. Nothing is stored.
     """
@@ -177,6 +189,9 @@ def propose(
         arguments["confirmed"] = needed.reparent.token
         summary = _summary_text(needed.reparent)
     with db.locked_session(engine) as session:
+        waiting = next(iter(_pending(session)), None)
+        if waiting is not None:
+            raise ProposalWaitingError(waiting.id)
         result = session.connection().execute(
             sqlalchemy.insert(_table).values(
                 operation=operation,
@@ -216,16 +231,21 @@ def _set(session: sqlalchemy.orm.Session, proposal_id: int, **values: object) ->
     )
 
 
+def _pending(session: sqlalchemy.orm.Session) -> list[models.Proposal]:
+    proposals = session.scalars(
+        sqlalchemy.select(models.Proposal)
+        .where(models.Proposal.status == models.ProposalStatus.PENDING)
+        .order_by(models.Proposal.id)
+    ).all()
+    return [proposal for proposal in proposals if _is_pending(proposal)]
+
+
 def pending(engine: sqlalchemy.Engine) -> list[models.Proposal]:
     """Pending proposals whose command still waits, oldest first."""
     with sqlalchemy.orm.Session(engine) as session:
-        proposals = session.scalars(
-            sqlalchemy.select(models.Proposal)
-            .where(models.Proposal.status == models.ProposalStatus.PENDING)
-            .order_by(models.Proposal.id)
-        ).all()
+        proposals = _pending(session)
         session.expunge_all()
-    return [proposal for proposal in proposals if _is_pending(proposal)]
+    return proposals
 
 
 def accept(engine: sqlalchemy.Engine, proposal_id: int) -> models.ProposalStatus:

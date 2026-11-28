@@ -106,3 +106,7 @@ Until #139 the skills still ask in chat first, so the user would confirm twice. 
 - Summary wording beyond the plan
 - Panel markup and styling within `page.css`.
 - Whether the fingerprint is computed in SQL or Python.
+
+## Addendum (2026-11-28, after trying it)
+
+Accepting one proposal made every other waiting proposal stale. Decision (user): one proposal at a time. While a proposal waits for its answer (its command alive), `propose` refuses another with "proposal #N is waiting for the user's answer". Several changes at once come with #137: every ask-first command opens or extends a draft, the first one's output says to finalise it with `bonsai commit`, and `commit` waits for the answer.

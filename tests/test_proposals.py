@@ -335,3 +335,31 @@ def test_fingerprint_is_of_the_checked_tree(
 
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE
     assert _branch(engine, 2).title == "A"
+
+
+def test_second_proposal_refused_while_one_waits(engine: sqlalchemy.Engine) -> None:
+    first = _rename(engine)
+
+    with pytest.raises(proposals.ProposalWaitingError) as refused:
+        proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+
+    assert f"#{first}" in str(refused.value)
+    assert _proposal_count(engine) == 1
+
+
+def test_proposal_allowed_after_answer(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    proposals.reject(user, _rename(engine), "")
+
+    proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+
+    assert _proposal_count(engine) == 2
+
+
+def test_proposal_allowed_when_waiting_command_died(engine: sqlalchemy.Engine) -> None:
+    _set_waiting_pid(engine, _rename(engine), 2**22 + 12345)
+
+    proposals.propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
+
+    assert _proposal_count(engine) == 2

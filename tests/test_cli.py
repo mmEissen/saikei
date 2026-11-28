@@ -1668,3 +1668,16 @@ class TestProposals:
 
         assert result.exit_code == 0
         assert _proposal_count(tree) == 0
+
+
+class TestProposalWaiting:
+    def test_second_change_refused(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        first = proposals.propose(engine, "edit_title", {"branch_id": 2, "title": "X"})
+        engine.dispose()
+
+        result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
+
+        assert result.exit_code == 1
+        assert f"proposal #{first} is waiting for the user's answer" in result.output
+        assert _proposal_count(tree) == 1
