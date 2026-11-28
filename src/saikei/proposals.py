@@ -72,7 +72,6 @@ OPERATIONS: dict[str, Operation] = {
     "reparent_branch": Operation(
         core.reparent_branch,
         lambda a: f"Move #{a['branch_id']} under #{a['parent_id']}",
-        _summary_text,
     ),
     "prune_branch": Operation(core.prune_branch, lambda a: f"Prune #{a['branch_id']}"),
     "restore_branch": Operation(
@@ -82,7 +81,6 @@ OPERATIONS: dict[str, Operation] = {
     "set_status": Operation(
         _set_status,
         lambda a: f"Set #{a['branch_id']} to {a['status']}",
-        _summary_text,
     ),
     "edit_title": Operation(
         core.edit_title, lambda a: f'Rename #{a["branch_id"]} to "{a["title"]}"'

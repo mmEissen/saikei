@@ -1,4 +1,5 @@
 import collections.abc
+import contextlib
 import functools
 import pathlib
 import shutil
@@ -8,11 +9,12 @@ import time
 
 import playwright.sync_api
 import pytest
+import sqlalchemy
 import syrupy.assertion
 import syrupy.extensions.single_file
 import werkzeug.serving
 
-from saikei import core, db, web
+from saikei import core, db, models, proposals, web
 
 
 class HTMLSnapshotExtension(syrupy.extensions.single_file.SingleFileSnapshotExtension):
@@ -120,3 +122,38 @@ def live_url(
     yield f"http://127.0.0.1:{server.port}"
     server.shutdown()
     thread.join()
+
+
+def _answer_proposals(
+    engine: sqlalchemy.Engine,
+    answer: collections.abc.Callable[[sqlalchemy.Engine, int], object],
+    stop: threading.Event,
+) -> None:
+    while not stop.wait(0.02):
+        for proposal in proposals.pending(engine):
+            answer(engine, proposal.id)
+
+
+@contextlib.contextmanager
+def answering(
+    database: pathlib.Path,
+    answer: collections.abc.Callable[[sqlalchemy.Engine, int], object],
+) -> collections.abc.Generator[None]:
+    """While the block runs, give every pending proposal in ``database`` to ``answer`` (as
+    the user), as the person at the web UI would.
+
+    The engine is opened here, not in the thread: alembic's upgrade in ``open_database`` is
+    not thread-safe.
+    """
+    engine = db.open_database(database, actor=models.Actor.USER)
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=_answer_proposals, args=(engine, answer, stop), daemon=True
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+        engine.dispose()
