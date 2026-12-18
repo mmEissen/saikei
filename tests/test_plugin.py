@@ -137,7 +137,7 @@ class TestSessionStartOutput:
         context = _context(tmp_path / cwd)
 
         assert "the tree is the user's plan" in context.lower()
-        assert "## What you can do without asking" in context
+        assert "## Changes to the tree" in context
         assert "## Which skill to use" in context
         assert "bonsai:using-bonsai" in context
         assert "## Commands" not in context
@@ -149,7 +149,7 @@ class TestSessionStartOutput:
         # the hook already put them in context: the skill must not load them again
         skill = _skill_files()["using-bonsai"]
 
-        assert "## What you can do without asking" not in skill
+        assert "## Changes to the tree" not in skill
         assert "## Which skill to use" not in skill
 
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
@@ -176,7 +176,7 @@ class TestSessionStartOutput:
 
         context = _context(tmp_path)
 
-        assert "## What you can do without asking" in context
+        assert "## Changes to the tree" in context
         assert "Current focus" not in context
         assert "Nothing is in progress" not in context
 

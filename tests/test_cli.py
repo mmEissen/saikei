@@ -859,12 +859,6 @@ def move_project(in_tmp_path: pathlib.Path, accept_drafts: None) -> pathlib.Path
     return in_tmp_path
 
 
-def _edit_title_as_agent(project: pathlib.Path, branch_id: int, title: str) -> None:
-    engine = core.open_project(project)
-    core.edit_title(engine, branch_id, title)
-    engine.dispose()
-
-
 def _order(project: pathlib.Path) -> list[tuple[int, int]]:
     engine = core.open_project(project)
     try:
@@ -991,22 +985,23 @@ class TestStatus:
         assert result.output == ""
         assert _status(move_project, 4) is models.Status.DOING
 
-    def test_needs_confirm(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
-        refused = runner.invoke(cli.main, ["status", "3", "doing"])
-        assert refused.exit_code == 1
-        assert refused.output == (
-            "Error: #3 moves to top priority; #1 now doing. "
-            f"Run again with --confirm {token}\n"
-        )
-        assert _order(move_project) == [(0, 4), (1, 2), (2, 3), (3, 1)]
-
-        result = runner.invoke(cli.main, ["status", "3", "doing", "--confirm", token])
+    def test_doing_with_side_effects_applies_once_accepted(
+        self, move_project: pathlib.Path
+    ) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["status", "3", "doing"])
 
         assert result.exit_code == 0
+        assert result.stderr == HINT + "\n"
         assert _order(move_project)[0] == (0, 3)
         assert _status(move_project, 3) is models.Status.DOING
+
+    def test_no_confirm_option(self, move_project: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["status", "3", "doing", "--confirm", "abc"]
+        )
+
+        assert result.exit_code == 2
+        assert "No such option '--confirm'" in result.output
 
     @pytest.mark.parametrize(
         ("args", "message"),
@@ -1129,119 +1124,12 @@ class TestPrune:
         assert message in result.output
 
 
-def _title(project: pathlib.Path, branch_id: int) -> str:
-    engine = core.open_project(project)
-    try:
-        return core.get_branch(engine, branch_id).title
-    finally:
-        engine.dispose()
+@pytest.mark.parametrize("command", ["undo", "redo"])
+def test_no_undo_redo(project: pathlib.Path, command: str) -> None:
+    result = click.testing.CliRunner().invoke(cli.main, [command])
 
-
-def _edit_title_as_user(project: pathlib.Path, branch_id: int, title: str) -> None:
-    engine = db.open_database(db.find_database(project), actor=models.Actor.USER)
-    core.edit_title(engine, branch_id, title)
-    engine.dispose()
-
-
-class TestUndo:
-    def test_happy_path(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        _edit_title_as_agent(move_project, 2, "A2")
-
-        result = runner.invoke(cli.main, ["undo"])
-
-        assert result.exit_code == 0
-        assert result.output == "undid: title #2 (agent)\n"
-        assert _title(move_project, 2) == "A"
-
-    def test_user_change_needs_confirm(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        _edit_title_as_user(move_project, 2, "A2")
-        engine = core.open_project(move_project)
-        with pytest.raises(history.StepConfirmationNeededError) as raised:
-            core.undo(engine)
-        engine.dispose()
-        token = raised.value.step.token
-
-        refused = runner.invoke(cli.main, ["undo"])
-
-        assert refused.exit_code == 1
-        assert refused.output == (
-            f"Error: undo title #2 (user). Run again with --confirm {token}\n"
-        )
-        assert _title(move_project, 2) == "A2"
-        result = runner.invoke(cli.main, ["undo", "--confirm", token])
-        assert result.exit_code == 0
-        assert result.output == "undid: title #2 (user)\n"
-        assert _title(move_project, 2) == "A"
-
-    def test_nothing_to_undo(self, project: pathlib.Path) -> None:
-        result = click.testing.CliRunner().invoke(cli.main, ["undo"])
-
-        assert result.exit_code == 1
-        assert result.output == "Error: nothing to undo\n"
-
-    def test_branch_with_comments(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        engine = core.open_project(move_project)
-        branch_id = core.create_branch(engine, 1, "D")
-        core.start_thread(engine, branch_id, "Q?")
-        engine.dispose()
-
-        result = runner.invoke(cli.main, ["undo"])
-
-        assert result.exit_code == 1
-        assert f"branch #{branch_id} has comments" in result.output
-
-    def test_mismatch(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        _edit_title_as_agent(move_project, 2, "A2")
-        engine = core.open_project(move_project)
-        with engine.begin() as connection:
-            connection.execute(
-                sqlalchemy.update(models.Branch)
-                .where(models.Branch.id == 2)
-                .values(title="outside")
-            )
-        engine.dispose()
-
-        result = runner.invoke(cli.main, ["undo"])
-
-        assert result.exit_code == 1
-        assert "the tree changed outside the history" in result.output
-
-
-class TestRedo:
-    def test_happy_path(self, move_project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        _edit_title_as_agent(move_project, 2, "A2")
-        runner.invoke(cli.main, ["undo"])
-
-        result = runner.invoke(cli.main, ["redo"])
-
-        assert result.exit_code == 0
-        assert result.output == "redid: title #2 (agent)\n"
-        assert _title(move_project, 2) == "A2"
-
-    def test_user_change_needs_confirm(self, move_project: pathlib.Path) -> None:
-        _edit_title_as_user(move_project, 2, "A2")
-        engine = db.open_database(
-            db.find_database(move_project), actor=models.Actor.USER
-        )
-        core.undo(engine)
-        engine.dispose()
-
-        refused = click.testing.CliRunner().invoke(cli.main, ["redo"])
-
-        assert refused.exit_code == 1
-        assert refused.output.startswith("Error: redo title #2 (user). Run again")
-        assert _title(move_project, 2) == "A"
-
-    def test_nothing_to_redo(self, project: pathlib.Path) -> None:
-        result = click.testing.CliRunner().invoke(cli.main, ["redo"])
-
-        assert result.exit_code == 1
-        assert result.output == "Error: nothing to redo\n"
+    assert result.exit_code == 2
+    assert "No such command" in result.output
 
 
 class TestHookSessionStart:
@@ -1730,7 +1618,7 @@ class TestDrafts:
         with answering(tree, proposals.accept):
             result = runner.invoke(cli.main, ["commit"])
 
-        assert (result.exit_code, result.output) == (0, "")
+        assert (result.exit_code, result.output) == (0, "Accepted\n")
         assert "# New (#5)" in runner.invoke(cli.main, ["show", "5"]).output
 
     def test_commit_rejected_prints_reason(self, tree: pathlib.Path) -> None:
@@ -1745,6 +1633,34 @@ class TestDrafts:
 
         assert result.exit_code == 1
         assert "Rejected: later" in result.output
+
+    def test_doing_with_side_effects_is_drafted(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["status", "3", "doing"])
+
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert result.stderr == HINT + "\n"
+        assert "Status: todo\n" in runner.invoke(cli.main, ["show", "3"]).output
+        assert _proposal_count(tree) == 1
+
+    def test_doing_without_side_effects_applies(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["status", "4", "doing"])
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert "Status: doing\n" in runner.invoke(cli.main, ["show", "4"]).output
+        assert _proposal_count(tree) == 0
+
+    def test_done_applies(self, tree: pathlib.Path) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["status", "3", "done"])
+
+        assert (result.exit_code, result.output) == (0, "")
+        assert "Status: done\n" in runner.invoke(cli.main, ["show", "3"]).output
+        assert _proposal_count(tree) == 0
 
     def test_commit_without_draft(self, tree: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["commit"])

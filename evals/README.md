@@ -83,6 +83,10 @@ evals/<case>/
 - `tags` must be one line: `tags: [next-task, guard]`.
 - `scaffold.sh` starts with `set -e` and `. "$(dirname "$0")/../setup.sh"`, which installs
   bonsai into the workspace. Then seed the tree with `bonsai init`/`branch`/`edit`.
+- When the scaffold exits, a simulated user starts in the background
+  (`answer_proposals.py`): it answers every proposal the agent commits with
+  `bonsai commit`, as the user would in the web UI. It accepts by default; export
+  `EVAL_PROPOSAL_ANSWER="reject:REASON"` before sourcing `setup.sh` to reject.
 - `execution.prompt` is what the user types. `allowed_tools: [Bash, Read, Glob, Grep,
   Skill, Edit, Write]`.
 - Graders cannot see the tree after the run. Check what the agent ran with
@@ -126,8 +130,8 @@ Arms: `with` (as is), `without` (guidance removed: the control), one per phrasin
 Same budget rule as the bench:
 
 ```sh
-uv run scripts/micro.py estimate prune-confirm-hurry [--runs N]
-uv run scripts/micro.py run prune-confirm-hurry --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
+uv run scripts/micro.py estimate never-self-accept [--runs N]
+uv run scripts/micro.py run never-self-accept --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
 ```
 
 The estimate uses the case's latest run, else $0.03 per sample. `run` stops starting

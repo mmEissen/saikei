@@ -23,16 +23,18 @@ description: Use in a project that has a `.bonsai/` folder, before you run `bons
 ```
 bonsai list [--all]                       # todo and doing branches, by priority (--all adds done branches)
 bonsai show ID                            # one branch as markdown: status, parent, children, goal, details, threads
-bonsai status ID todo|doing|done [--confirm TOKEN]
+bonsai status ID todo|doing|done
 bonsai branch PARENT_ID TITLE [--goal TEXT]   # shows the new ID
 bonsai move ID --above|--below OTHER
-bonsai reparent ID PARENT [--confirm TOKEN]   # moves the branch directly above PARENT
+bonsai reparent ID PARENT                 # moves the branch directly above PARENT
 bonsai edit title ID TEXT
 bonsai edit goal ID TEXT
 bonsai edit details ID TEXT [--append]   # --append adds the text after an empty line
 bonsai edit estimate ID XS|S|M|L|XL|-     # - removes the estimate
-bonsai prune ID [--confirm TOKEN]
+bonsai prune ID
 bonsai compost                            # pruned branches, newest first; sub-branches have an indent
 bonsai restore ID PARENT                  # moves the branch from the compost to directly above PARENT
+bonsai commit                             # send the draft proposal to the user, wait for the answer (run in the background)
+bonsai discard                            # drop the draft proposal
 bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
 ```
