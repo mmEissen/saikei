@@ -29,7 +29,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .layout { display: flex; gap: 12px; min-height: 0; }
 .layout .canvas { flex: 1; }
 #panel {
-  width: 360px; flex: none; overflow: auto; box-sizing: border-box; padding: 16px;
+  font-size: .85rem; width: 360px; flex: none; overflow: auto; box-sizing: border-box; padding: 16px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
 }
 #panel:empty { display: none; }
@@ -40,17 +40,17 @@ h1 { font-size: 1.4rem; margin: 0; }
   }
 }
 .branch-panel header { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
-.branch-panel h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
-.branch-panel h3 { font-size: .9rem; margin: 16px 0 4px; color: var(--muted); }
+.branch-panel h2 { font-size: 1.1em; margin: 0; overflow-wrap: anywhere; }
+.branch-panel h3 { font-size: .9em; margin: 16px 0 4px; color: var(--muted); }
 .branch-panel .close {
-  font: inherit; font-size: 1.2rem; line-height: 1; border: none; background: none;
+  font: inherit; font-size: 1.2em; line-height: 1; border: none; background: none;
   color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
 .branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--line); }
 /* Status and estimate: the header's square and pie each open a menu. */
 .branch-panel .status-trigger, .branch-panel .estimate-trigger {
   border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
-  cursor: pointer; line-height: 0; font-size: 1.1rem;
+  cursor: pointer; line-height: 0; font-size: 1.1em;
 }
 .branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--line); outline: none; }
 .branch-panel .estimate-trigger { line-height: 1; color: var(--fg); }
@@ -62,7 +62,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
 }
 .panel-menu button {
-  display: block; width: 100%; text-align: left; font: inherit; font-size: .8rem; color: inherit;
+  display: block; width: 100%; text-align: left; font: inherit; font-size: .8em; color: inherit;
   padding: 2px 8px 2px 4px; border: none; border-radius: 4px; background: none; cursor: pointer; outline: none;
 }
 .panel-menu button:hover, .panel-menu button:focus-visible { background: var(--line); }
@@ -70,7 +70,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .panel-menu .pie-slot { display: inline-block; width: 1.2em; text-align: center; margin-right: 4px; }
 .panel-menu .time { color: var(--muted); }
 .branch-panel .prune {
-  font: inherit; font-size: .8rem; padding: 2px 10px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: .8em; padding: 2px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--danger); background: none; color: var(--danger);
 }
 /* The panel fills #panel's height and its footer (prune, save status) is pinned to the
@@ -82,9 +82,9 @@ h1 { font-size: 1.4rem; margin: 0; }
   position: sticky; bottom: -16px; margin: auto 0 -16px; padding: 8px 0 16px;
   border-top: 1px solid var(--line); background: var(--panel);
 }
-.branch-panel .confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
+.branch-panel .confirm { border: 1px solid var(--doing); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: .9em; }
 .branch-panel .confirm p { margin: 0 0 8px; }
-.branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
+.branch-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .9em; }
 .branch-panel dt { color: var(--muted); }
 .branch-panel dd { margin: 0; overflow-wrap: anywhere; }
 /* Branch labels, in the tree and the panel: status square, title, grey id; done branches greyed. */
@@ -134,25 +134,25 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
 .compost-tree .compost-branch:hover, .compost-tree .compost-branch:focus-visible { background: var(--line); }
 .branch-tree .branch.selected { outline: 1px solid var(--muted); z-index: 1; }
-.goal-text { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.goal-text { font-size: .9em; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .details-field, .new-child-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
   border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; margin: 0 -5px;
 }
 .title-field:hover, .goal-field:hover, .details-field:hover, .new-child-field:hover { border-color: var(--line); }
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
-.title-field { flex: 1; min-width: 0; font-size: 1.1rem; font-weight: 700; }
-.branch-panel header .id { font-size: .85rem; }
-.branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85rem; color: var(--muted); }
+.title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
+.branch-panel header .id { font-size: .85em; }
+.branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85em; color: var(--muted); }
 .branch-panel .worked > span { display: inline-flex; align-items: center; gap: 4px; }
 .branch-panel .worked svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .goal-field, .details-field {
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
-  field-sizing: content; font-size: .9rem; line-height: 1.5;
+  field-sizing: content; font-size: .9em; line-height: 1.5;
 }
 .details-field[hidden] { display: none; }
-.markdown { font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
-.markdown :is(h1, h2, h3, h4, h5, h6) { font-size: .95rem; margin: .8em 0 .3em; }
+.markdown { font-size: .9em; line-height: 1.5; overflow-wrap: anywhere; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1.05em; margin: .8em 0 .3em; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
 .markdown a { color: var(--todo); }
@@ -165,21 +165,21 @@ h1 { font-size: 1.4rem; margin: 0; }
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .edit-details:hover { color: inherit; }
-.comments .thread { margin: 0 0 .8rem; padding-left: 8px; border-left: 2px solid var(--line); }
-.comments .comment { margin: 0 0 .4rem; }
+.comments .thread { margin: 0 0 .8em; padding-left: 8px; border-left: 2px solid var(--line); }
+.comments .comment { margin: 0 0 .4em; }
 .awaiting-dot {
   display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%;
   background: var(--doing); vertical-align: 0; /* Centre on the title, like .square. */
 }
 .comments .thread > .awaiting-dot { float: right; margin-top: 4px; }
-.comments .comment-meta { font-size: .75rem; color: var(--muted); }
+.comments .comment-meta { font-size: .75em; color: var(--muted); }
 .comment-field {
   font: inherit; color: inherit; background: transparent; box-sizing: border-box;
   display: block; width: 100%; resize: none; field-sizing: content; min-height: 1lh;
-  font-size: .9rem; line-height: 1.5; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px;
+  font-size: .9em; line-height: 1.5; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px;
 }
 .comment-field:focus { border-color: var(--todo); outline: none; }
-.save-status { min-height: 1.2em; margin: 0; font-size: .8rem; color: var(--muted); }
+.save-status { min-height: 1.2em; margin: 0; font-size: .8em; color: var(--muted); }
 .save-status .error { color: var(--danger); }
 .new-child-line { display: flex; align-items: center; }
 .new-child-line .square { margin-right: 1px; }
@@ -188,7 +188,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   font: inherit; font-size: 10px; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .add-child:hover, .branch-panel .add-child:focus-visible { color: var(--fg); }
-.branch-panel .key-hints { margin: 2px 0 0; font-size: .75rem; color: var(--muted); }
+.branch-panel .key-hints { margin: 2px 0 0; font-size: .75em; color: var(--muted); }
 .branch-panel kbd {
   font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;
 }
@@ -208,7 +208,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 .status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
 .compost-panel header { justify-content: space-between; margin-bottom: 8px; }
-.compost-panel .compost-hint { font-size: .8rem; color: var(--muted); margin: 8px 0; }
+.compost-panel .compost-hint { font-size: .8em; color: var(--muted); margin: 8px 0; }
 /* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
    (layout.PAD, 20px) is pulled in: sideways by #panel's 16px padding, so the tree lines up
    with the panel's edge, and 12px above and below, so entries sit close (more would clip
@@ -263,5 +263,5 @@ h1 { font-size: 1.4rem; margin: 0; }
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.branch-panel .read-only-note { margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
+.branch-panel .read-only-note { margin: 8px 0 0; font-size: .8em; color: var(--muted); }
 .branch-panel :is(input, textarea, button):disabled { color: inherit; opacity: 1; cursor: default; }
