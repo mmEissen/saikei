@@ -262,7 +262,7 @@ def test_drag_onto_row_makes_new_row(
     a_box = _box(page, 'a.branch[data-branch-id="2"]')
     tree_box = _box(page, ".branch-tree")
 
-    _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2)
+    _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2 - 3)
 
     expect(page.locator("#move-status")).to_have_text(re.compile("Moved|placed"))
     rows = {

@@ -821,6 +821,7 @@ class TestBind:
         server = web.bind(database, "127.0.0.1", 0)
 
         try:
+            assert isinstance(server.app, flask.Flask)
             assert server.app.debug is False
         finally:
             server.server_close()
