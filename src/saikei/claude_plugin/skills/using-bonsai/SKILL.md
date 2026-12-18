@@ -36,5 +36,5 @@ bonsai compost                            # pruned branches, newest first; sub-b
 bonsai restore ID PARENT                  # moves the branch from the compost to directly above PARENT
 bonsai commit                             # send the draft proposal to the user, wait for the answer (run in the background)
 bonsai discard                            # drop the draft proposal
-bonsai ui                                 # web UI for the user, http://127.0.0.1:8765
+bonsai ui                                 # web UI for the user; prints its URL
 ```
