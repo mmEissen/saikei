@@ -26,7 +26,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel);
 }
-.layout { display: flex; gap: 12px; min-height: 0; }
+.layout { display: flex; gap: 12px; min-height: 0; min-width: 0; }
 .layout .canvas { flex: 1; }
 #panel {
   font-size: .85rem; width: var(--panel-width, 360px); flex: none; overflow: auto; box-sizing: border-box; padding: 16px;

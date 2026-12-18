@@ -1273,3 +1273,20 @@ def test_panel_resizer_hidden_when_closed(
     page.goto(live_url)
 
     expect(page.locator(".panel-resizer")).to_be_hidden()
+
+
+def test_panel_stays_in_window_with_wide_tree(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    engine = core.open_project(database.parent.parent)
+    core.edit_title(engine, 4, "A very long branch title " * 8)
+    engine.dispose()
+    page.set_viewport_size({"width": 900, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+
+    _drag_resizer(page, -2000)
+
+    panel = _box(page, "#panel")
+    assert panel["x"] + panel["width"] <= 900
+    assert page.evaluate("document.documentElement.scrollWidth") <= 900
