@@ -1172,11 +1172,11 @@ class TestStatusSquareSize:
 
         # tree: 9px square on 10px labels; the panel square keeps that ratio to the title
         assert "font-size: 10px" in css
-        assert ".title-field { flex: 1; min-width: 0; font-size: 1.1rem;" in css
+        assert ".title-field { flex: 1; min-width: 0; font-size: 1.1em;" in css
         rule = css.split(
             ".branch-panel .status-trigger, .branch-panel .estimate-trigger {", 1
         )[1].split("}", 1)[0]
-        assert "font-size: 1.1rem" in rule
+        assert "font-size: 1.1em" in rule
         square = css.split(".branch-panel .status-trigger .square {", 1)[1].split(
             "}", 1
         )[0]
