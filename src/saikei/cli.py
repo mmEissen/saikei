@@ -44,21 +44,26 @@ def version() -> None:
 @click.option(
     "--port",
     type=click.IntRange(1, 65535),
-    default=8765,
-    show_default=True,
-    help="Port to serve on.",
+    help=f"Port to serve on. [default: {web.DEFAULT_PORT}, or a free port if it is in use]",
 )
-def ui(host: str, port: int) -> None:
-    """Start the web UI."""
+def ui(host: str, port: int | None) -> None:
+    """Start the web UI and print its URL."""
     _open_project().dispose()
     database = db.find_database(pathlib.Path.cwd())
-    _logger.info("starting web ui url=http://%s:%d", host, port)
+    try:
+        server = web.bind(database, host, port)
+    except web.PortInUseError as error:
+        raise click.ClickException(str(error)) from error
+    shown_host = f"[{host}]" if ":" in host else host
+    url = f"http://{shown_host}:{server.port}"
+    _logger.info("starting web ui url=%s", url)
     if not core.is_local_host(host):
         _logger.warning(
             "web ui has no authentication and is reachable from the network host=%s",
             host,
         )
-    web.run(database, host, port)
+    click.echo(url)
+    server.serve_forever()
 
 
 def _open_project() -> sqlalchemy.Engine:

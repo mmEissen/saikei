@@ -2,10 +2,12 @@
 
 import collections.abc
 import dataclasses
+import errno
 import ipaddress
 import pathlib
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import time
@@ -14,6 +16,7 @@ import urllib.parse
 import flask
 import markupsafe
 import sqlalchemy
+import werkzeug.serving
 
 from saikei import core, db, history, layout, markdown, models, proposals
 
@@ -561,10 +564,60 @@ def _change_events(database: pathlib.Path) -> collections.abc.Iterator[str]:
         connection.close()
 
 
-def run(database: pathlib.Path, host: str, port: int) -> None:
-    """Serve the web UI with Flask's development server.
+DEFAULT_PORT = 8765
 
-    Blocks until the process is interrupted. Debug mode and ``.env`` loading are forced off,
-    so an exported ``FLASK_DEBUG`` cannot expose the Werkzeug debugger on a UI without auth.
+
+class PortInUseError(Exception):
+    def __init__(self, port: int) -> None:
+        super().__init__(f"port {port} is in use")
+        self.port = port
+
+
+def bind(
+    database: pathlib.Path, host: str, port: int | None
+) -> werkzeug.serving.BaseWSGIServer:
+    """Bind the web UI's server on ``port``; without one, on ``DEFAULT_PORT`` or, if that is
+    in use, on a free port. The caller serves it with ``serve_forever``.
+
+    The server never runs in debug mode, whatever ``FLASK_DEBUG`` says: the UI has no auth.
+
+    Raises
+    ------
+    PortInUseError
+        ``port`` was given and is in use.
     """
-    create_app(database).run(host=host, port=port, debug=False, load_dotenv=False)
+    try:
+        listening = _listen(host, DEFAULT_PORT if port is None else port)
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        if port is not None:
+            raise PortInUseError(port) from error
+        listening = _listen(host, 0)
+    app = create_app(database)
+    app.debug = False
+    with listening:
+        return werkzeug.serving.make_server(
+            host, listening.getsockname()[1], app, threaded=True, fd=listening.fileno()
+        )
+
+
+def _listen(host: str, port: int) -> socket.socket:
+    """Listen on ``port``; raise ``EADDRINUSE`` when a server already answers there.
+
+    The answer check catches what ``SO_REUSEADDR`` lets through on macOS: a bind on
+    127.0.0.1 succeeds while another server listens on 0.0.0.0, and the reverse.
+    """
+    if port and _answers(host, port):
+        raise OSError(errno.EADDRINUSE, f"port {port} is in use")
+    family = werkzeug.serving.select_address_family(host, port)
+    return socket.create_server((host, port), family=family)
+
+
+def _answers(host: str, port: int) -> bool:
+    target = {"0.0.0.0": "127.0.0.1", "::": "::1", "": "127.0.0.1"}.get(host, host)
+    try:
+        socket.create_connection((target, port), timeout=0.5).close()
+    except OSError:
+        return False
+    return True

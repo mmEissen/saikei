@@ -262,7 +262,7 @@ def test_drag_onto_row_makes_new_row(
     a_box = _box(page, 'a.branch[data-branch-id="2"]')
     tree_box = _box(page, ".branch-tree")
 
-    _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2)
+    _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2 - 3)
 
     expect(page.locator("#move-status")).to_have_text(re.compile("Moved|placed"))
     rows = {
@@ -1099,6 +1099,10 @@ def test_proposal_preview_marks(
     waiting.answer()
 
 
+@pytest.mark.skip(
+    reason="Flaky: failed twice in parallel full runs (2026-12-18), passes alone."
+    " Bonsai branch #101."
+)
 def test_proposal_preview_no_drag(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:

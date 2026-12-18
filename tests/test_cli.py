@@ -26,20 +26,38 @@ class TestVersion:
         assert result.output == f"{saikei.__version__}\n"
 
 
+class _FakeServer:
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.served = False
+
+    def serve_forever(self) -> None:
+        self.served = True
+
+
 class _FakeRun:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, int]] = []
+        self.calls: list[tuple[str, int | None]] = []
         self.databases: list[pathlib.Path] = []
+        self.servers: list[_FakeServer] = []
+        self.taken: set[int] = set()
 
-    def __call__(self, database: pathlib.Path, host: str, port: int) -> None:
+    def __call__(
+        self, database: pathlib.Path, host: str, port: int | None
+    ) -> _FakeServer:
         self.calls.append((host, port))
         self.databases.append(database)
+        if port in self.taken:
+            raise web.PortInUseError(port)
+        server = _FakeServer(9999 if port is None else port)
+        self.servers.append(server)
+        return server
 
 
 @pytest.fixture
 def fake_run(monkeypatch: pytest.MonkeyPatch) -> _FakeRun:
     fake = _FakeRun()
-    monkeypatch.setattr(web, "run", fake)
+    monkeypatch.setattr(web, "bind", fake)
     return fake
 
 
@@ -101,9 +119,24 @@ class TestUi:
         result = runner.invoke(cli.main, ["ui"])
 
         assert result.exit_code == 0
-        assert fake_run.calls == [("127.0.0.1", 8765)]
+        assert fake_run.calls == [("127.0.0.1", None)]
         assert fake_run.databases == [(project / ".bonsai" / "bonsai.db").resolve()]
-        assert "http://127.0.0.1:8765" in caplog.text
+        assert result.output == "http://127.0.0.1:9999\n"
+        assert "http://127.0.0.1:9999" in caplog.text
+        assert fake_run.servers[0].served
+
+    def test_ipv6_url(self, project: pathlib.Path, fake_run: _FakeRun) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["ui", "--host", "::1"])
+
+        assert result.output == "http://[::1]:9999\n"
+
+    def test_port_in_use(self, project: pathlib.Path, fake_run: _FakeRun) -> None:
+        fake_run.taken.add(8123)
+
+        result = click.testing.CliRunner().invoke(cli.main, ["ui", "--port", "8123"])
+
+        assert result.exit_code == 1
+        assert "port 8123 is in use" in result.output
 
     def test_custom_host_and_port(
         self, project: pathlib.Path, fake_run: _FakeRun
@@ -116,6 +149,7 @@ class TestUi:
 
         assert result.exit_code == 0
         assert fake_run.calls == [("localhost", 8123)]
+        assert result.output == "http://localhost:8123\n"
 
     @pytest.mark.parametrize(
         "port",

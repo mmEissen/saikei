@@ -1,12 +1,15 @@
+import collections.abc
 import datetime
 import html
 import html.parser
 import os
 import pathlib
 import re
+import socket
 import subprocess
 import sys
 import threading
+import urllib.request
 
 import flask
 import flask.testing
@@ -753,23 +756,81 @@ class TestPageScript:
         assert "scrollHeight" in script
 
 
-class TestRun:
-    def test_ignores_flask_debug_environment(
+@pytest.fixture
+def busy_port() -> collections.abc.Iterator[int]:
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        yield held.getsockname()[1]
+
+
+class TestBind:
+    def test_default_port(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert web.DEFAULT_PORT == 8765
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free = probe.getsockname()[1]
+        monkeypatch.setattr(web, "DEFAULT_PORT", free)
+
+        server = web.bind(database, "127.0.0.1", None)
+
+        try:
+            assert server.port == free
+        finally:
+            server.server_close()
+
+    def test_falls_back_when_default_taken(
+        self, database: pathlib.Path, busy_port: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(web, "DEFAULT_PORT", busy_port)
+
+        server = web.bind(database, "127.0.0.1", None)
+
+        try:
+            assert server.port not in (busy_port, 0)
+        finally:
+            server.server_close()
+
+    def test_serves(self, database: pathlib.Path) -> None:
+        server = web.bind(database, "127.0.0.1", 0)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}
+        )
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/") as page:
+                assert page.status == 200
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_port_taken_on_other_address_raises(
+        self, database: pathlib.Path, busy_port: int
+    ) -> None:
+        with pytest.raises(web.PortInUseError, match=str(busy_port)):
+            web.bind(database, "0.0.0.0", busy_port)
+
+    def test_debug_off_despite_environment(
         self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("FLASK_DEBUG", "1")
-        calls: list[dict[str, object]] = []
 
-        def fake_run(self: flask.Flask, **kwargs: object) -> None:
-            calls.append(kwargs)
+        server = web.bind(database, "127.0.0.1", 0)
 
-        monkeypatch.setattr(flask.Flask, "run", fake_run)
+        try:
+            assert isinstance(server.app, flask.Flask)
+            assert server.app.debug is False
+        finally:
+            server.server_close()
 
-        web.run(database, "127.0.0.1", 8765)
-
-        assert calls == [
-            {"host": "127.0.0.1", "port": 8765, "debug": False, "load_dotenv": False}
-        ]
+    def test_explicit_port_taken_raises(
+        self, database: pathlib.Path, busy_port: int
+    ) -> None:
+        with pytest.raises(web.PortInUseError, match=str(busy_port)):
+            web.bind(database, "127.0.0.1", busy_port)
 
 
 class TestPanelWiring:
