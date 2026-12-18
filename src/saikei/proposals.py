@@ -31,6 +31,10 @@ class Operation:
     """The change in one line for the user, from the arguments."""
     output: collections.abc.Callable[[object], str] = lambda _result: ""
     """What the command prints once accepted, from ``run``'s result."""
+    result_summary: (
+        collections.abc.Callable[[dict[str, object], object], str] | None
+    ) = None
+    """Replaces ``summary`` once the change ran, from the arguments and ``run``'s result."""
 
 
 def _move(engine: sqlalchemy.Engine, placement: str, **arguments: typing.Any) -> object:
@@ -80,6 +84,7 @@ OPERATIONS: dict[str, Operation] = {
         core.create_branch,
         lambda a: f'Add "{a["title"]}" under #{a["parent_id"]}',
         str,
+        lambda a, result: f"Add #{result} under #{a['parent_id']}",
     ),
     "move_branch": Operation(
         _move,
@@ -293,6 +298,8 @@ def _replay(
                 savepoint.rollback()
             raise ReplayError(index, error) from error
         savepoint.commit()
+        if run.result_summary is not None:
+            summary = run.result_summary(arguments, result)
         replayed.append(
             Replayed(Step(step.operation, arguments), summary, run.output(result))
         )

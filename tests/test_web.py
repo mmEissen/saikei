@@ -2222,7 +2222,7 @@ class TestProposals:
         response = client.get("/proposals")
 
         assert response.status_code == 200
-        assert "Rename #2 to &#34;X&#34;" in response.text
+        assert 'A <span class="id">#2</span></span> to &#34;X&#34;' in response.text
         assert ">Accept<" in response.text
 
     def test_panel_empty(self, database: pathlib.Path) -> None:
@@ -2277,6 +2277,22 @@ class TestProposals:
         assert "disabled" not in text
         assert "add-child" in text
         assert "Read-only" not in text
+
+    def test_panel_shows_branches_like_the_tree(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        proposals.draft_if_needed(
+            engine,
+            proposals.Step("create_branch", {"parent_id": 2, "title": "Newcomer"}),
+        )
+        proposals.commit(engine)
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        text = client.get("/proposals").text
+
+        assert 'Newcomer <span class="id">#5</span>' in text
+        assert 'A <span class="id">#2</span>' in text
+        assert 'class="square n-todo"' in text
 
     def test_index_has_panel(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -2352,6 +2368,7 @@ def test_panel_lists_every_change(database: pathlib.Path) -> None:
 
     response = client.get("/proposals")
 
-    assert "<li>Rename #2 to &#34;X&#34;</li>" in response.text
-    assert "<li>Set goal of #3: g</li>" in response.text
+    assert '<li>Rename <span class="ref mark-changed">' in response.text
+    assert 'A <span class="id">#2</span></span> to &#34;X&#34;</li>' in response.text
+    assert '<li>Set goal of <span class="ref mark-changed">' in response.text
     assert response.text.count(">Accept<") == 1

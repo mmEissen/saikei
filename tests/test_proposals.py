@@ -627,3 +627,11 @@ class TestPreview:
         proposal_id = _insert_pending(engine, proposals.Step("gone", {}))
 
         assert proposals.preview(engine, _proposal(engine, proposal_id)) is None
+
+
+def test_create_branch_summary_names_new_id(engine: sqlalchemy.Engine) -> None:
+    proposal_id = _propose(
+        engine, "create_branch", {"parent_id": 2, "title": "N"}
+    ).proposal_id
+
+    assert _proposal(engine, proposal_id).summaries == ["Add #5 under #2"]

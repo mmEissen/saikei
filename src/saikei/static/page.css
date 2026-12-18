@@ -227,10 +227,13 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 #proposals .proposal {
   display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px 8px;
-  border-left: 4px solid var(--doing); font-size: .85rem;
+  border-left: 4px solid var(--doing); font-size: .75rem;
 }
 #proposals .proposal-message { font-size: .8rem; color: var(--danger); }
-#proposals .proposal-summaries { grid-column: 1 / -1; margin: 0; padding-left: 1.2em; }
+#proposals :is(.proposal-legend, .proposal-summaries) { grid-column: 1 / -1; }
+#proposals .proposal-accept { grid-column: 2; }
+#proposals .proposal-summaries { margin: 0; padding-left: 1.2em; line-height: 17px; }
+#proposals .proposal-summaries .ref { cursor: default; margin: 0 2px; }
 #proposals .proposal-reason {
   font: inherit; color: inherit; width: 12em; padding: 2px 6px;
   border: 1px solid var(--line); border-radius: 4px; background: none;
@@ -242,17 +245,16 @@ h1 { font-size: 1.4rem; margin: 0; }
 #proposals .proposal-accept { border-color: var(--done); }
 #proposals button:hover, #proposals button:focus-visible { background: var(--line); }
 
-.branch-tree .branch:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned) {
-  background: linear-gradient(to right, transparent 15px, color-mix(in srgb, var(--mark) 35%, var(--panel)) 0);
-}
+.ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned) { background: color-mix(in srgb, var(--mark) 35%, var(--panel)); }
+.ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--mark) 55%, var(--panel)); }
 .mark-new { --mark: var(--done); }
 .mark-moved { --mark: var(--todo); }
 .mark-changed { --mark: var(--doing); }
 .mark-pruned { --mark: var(--faint); }
-.branch-tree .branch.mark-pruned { opacity: .6; text-decoration: line-through; }
+.ref.mark-pruned { opacity: .6; text-decoration: line-through; }
 .branch-tree.preview .branch { cursor: default; }
 .branch-tree.preview .branch[href] { cursor: pointer; }
-#proposals .proposal-legend { display: flex; align-items: center; gap: 10px; margin: 0; font-size: .75rem; color: var(--muted); }
+#proposals .proposal-legend { display: flex; align-items: center; gap: 10px; margin: 0; white-space: nowrap; font-size: .75rem; color: var(--muted); }
 #proposals .proposal-legend span::before {
   content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 4px;
   background: color-mix(in srgb, var(--mark) 35%, var(--panel)); border-radius: 2px; vertical-align: -.05em;

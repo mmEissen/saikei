@@ -1,8 +1,10 @@
 """Web UI entrypoint, used by the human."""
 
 import collections.abc
+import dataclasses
 import ipaddress
 import pathlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -29,21 +31,37 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app.add_template_global(core.format_worked, "format_worked")
     app.add_template_global(core.format_tokens, "format_tokens")
     app.add_template_global(core.format_cost, "format_cost")
+    app.add_template_global(_summary_parts, "summary_parts")
     app.context_processor(lambda: {"sizes": list(models.Size)})
     engine = db.open_database(database, actor=models.Actor.USER)
     app.add_template_global(lambda: bool(proposals.pending(engine)), "proposal_waiting")
 
-    def render_context() -> dict[str, object]:
+    def proposal_state() -> tuple[
+        dict[str, object], list[layout.Node] | None, list[layout.Node]
+    ]:
+        """The proposal panel's template values, the preview (if any) and the tree."""
         pending = proposals.pending(engine)
         preview = proposals.preview(engine, pending[0]) if pending else None
-        nodes = core.tree_nodes(engine) if preview is None else preview
+        current = core.tree_nodes(engine)
+        refs = {node.id: node for node in preview or ()}
+        refs.update(
+            (node.id, dataclasses.replace(node, mark=refs[node.id].mark))
+            if node.id in refs
+            else (node.id, node)
+            for node in current
+        )
+        return {"proposals": pending, "refs": refs}, preview, current
+
+    def render_context() -> dict[str, object]:
+        panel, preview, current = proposal_state()
+        nodes = current if preview is None else preview
         root_title = next((n.title for n in nodes if n.parent_id is None), "saikei")
         return {
+            **panel,
             "tree": layout.layout_tree(nodes),
             "preview": preview is not None,
             "root_title": root_title,
             "version": core.version(),
-            "proposals": pending,
         }
 
     @app.get("/")
@@ -56,7 +74,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     def proposal_panel(message: str | None = None) -> str:
         return flask.render_template(
-            "proposals.html", proposals=proposals.pending(engine), message=message
+            "proposals.html", **proposal_state()[0], message=message
         )
 
     @app.get("/proposals")
@@ -412,6 +430,23 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         )
 
     return app
+
+
+def _summary_parts(text: str, refs: dict[int, layout.Node]) -> list[str | layout.Node]:
+    """``text`` split into plain text and the branches its ``#id`` references name."""
+    parts: list[str | layout.Node] = []
+    for index, piece in enumerate(_REFERENCE.split(text)):
+        if index % 2 == 0:
+            if piece:
+                parts.append(piece)
+        elif int(piece) in refs:
+            parts.append(refs[int(piece)])
+        else:
+            parts.append(f"#{piece}")
+    return parts
+
+
+_REFERENCE = re.compile(r"#(\d+)")
 
 
 def _is_local_or_ip(hostname: str) -> bool:
