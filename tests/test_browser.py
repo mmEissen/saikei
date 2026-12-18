@@ -529,26 +529,6 @@ def test_move_status_clears(
     expect(page.locator("#move-status")).to_be_empty()
 
 
-def test_compost_drag_inside_overlay_panel_cancels(
-    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
-) -> None:
-    # At narrow widths the panel covers the tree: branches hidden under it are no targets.
-    posts = _record_posts(page)
-    _prune(database, 2)
-    page.set_viewport_size({"width": 380, "height": 700})
-    page.goto(f"{live_url}/#compost")
-    expect(page.locator("#panel .compost-panel")).to_be_visible()
-    hidden = _box(page, 'a.branch[data-branch-id="3"]')
-    panel = _box(page, "#panel")
-    assert panel["x"] <= hidden["x"] + 4 <= panel["x"] + panel["width"]
-
-    _drag_from_compost(page, 2, hidden["x"] + 4, hidden["y"] + hidden["height"] / 2)
-
-    assert not any(url.endswith("/restore") for url in posts)
-    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_count(0)
-    assert _parent_of(database, 2) == 1
-
-
 def test_compost_entries_sit_close(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
@@ -1206,3 +1186,90 @@ def test_proposal_summaries_use_full_width(
 
     page.get_by_role("button", name="Reject").click()
     waiting.answer()
+
+
+def _panel_width(page: playwright.sync_api.Page) -> float:
+    return _box(page, "#panel")["width"]
+
+
+def _drag_resizer(page: playwright.sync_api.Page, dx: float) -> None:
+    handle = _box(page, ".panel-resizer")
+    x = handle["x"] + handle["width"] / 2
+    y = handle["y"] + handle["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y, steps=5)
+    page.mouse.up()
+
+
+def test_panel_resize_by_drag(page: playwright.sync_api.Page, live_url: str) -> None:
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+    before = _panel_width(page)
+
+    _drag_resizer(page, -100)
+
+    assert abs(_panel_width(page) - (before + 100)) <= 2
+
+
+def test_panel_width_persists(page: playwright.sync_api.Page, live_url: str) -> None:
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+    _drag_resizer(page, -100)
+    width = _panel_width(page)
+
+    page.reload()
+    _open_panel(page, 2)
+
+    assert abs(_panel_width(page) - width) <= 1
+
+
+def test_panel_resize_keyboard_and_reset(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+    before = _panel_width(page)
+    handle = page.locator(".panel-resizer")
+
+    handle.focus()
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft")
+
+    assert abs(_panel_width(page) - (before + 32)) <= 1
+    handle.dblclick()
+    assert abs(_panel_width(page) - 360) <= 1
+
+
+def test_panel_width_clamped(page: playwright.sync_api.Page, live_url: str) -> None:
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+
+    _drag_resizer(page, 600)
+    assert abs(_panel_width(page) - 280) <= 1
+
+    _drag_resizer(page, -2000)
+    assert abs(_panel_width(page) - (1200 - 48)) <= 2
+
+
+def test_panel_beside_tree_on_narrow_window(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.set_viewport_size({"width": 700, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+
+    canvas = _box(page, ".canvas")
+    assert _box(page, "#panel")["x"] >= canvas["x"] + canvas["width"]
+
+
+def test_panel_resizer_hidden_when_closed(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+
+    expect(page.locator(".panel-resizer")).to_be_hidden()
