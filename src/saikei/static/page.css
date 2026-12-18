@@ -1,7 +1,7 @@
 :root {
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
   --bg: #ffebf8; --fg: #4a3a46; --muted: #82607a; --faint: #b897ad; --line: #f8d6ec; --panel: #ffffff;
-  --hover: #ffebf8; --edge: #e7b4d4; --code: #9b4a6a;
+  --hover: #ffebf8; --edge: #e7b4d4; --code: #843a58;
   --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b04265; --changed: #e8a33d;
   color-scheme: light dark;
 }
@@ -157,7 +157,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
 .markdown a { color: var(--todo); }
-.markdown code { font-size: .85em; color: var(--code); background: var(--line); border-radius: 3px; padding: 1px 4px; }
+.markdown code { font-size: .85em; color: var(--code); background: var(--hover); border-radius: 3px; padding: 1px 4px; }
 .markdown pre {
   overflow-x: auto; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--bg);
 }
