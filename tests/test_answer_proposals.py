@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy.orm
 from conftest import make_project, wait_for
 
-from saikei import db, models, proposals
+from saikei import core, db, models, proposals
 
 SCRIPT = pathlib.Path(__file__).parent.parent / "evals" / "answer_proposals.py"
 
@@ -142,3 +142,19 @@ def test_seed_without_draft(tmp_path: pathlib.Path) -> None:
     make_project(tmp_path, (1, "A"))
 
     subprocess.run([sys.executable, str(SCRIPT), "--seed"], cwd=tmp_path, check=True)
+
+
+def test_seed_fails_when_draft_breaks(tmp_path: pathlib.Path) -> None:
+    database = make_project(tmp_path, (1, "A"))
+    _draft_rename(database)
+    engine = db.open_database(database, actor=models.Actor.USER)
+    with pytest.raises(core.PruneConfirmationNeededError) as needed:
+        core.prune_branch(engine, 2)
+    core.prune_branch(engine, 2, confirmed=needed.value.prune.token)
+    engine.dispose()
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--seed"], check=False, cwd=tmp_path
+    )
+
+    assert result.returncode != 0

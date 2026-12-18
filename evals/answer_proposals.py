@@ -34,7 +34,9 @@ def seed() -> None:
         proposal_id = proposals.commit(engine)
     except proposals.NoDraftError:
         return
-    proposals.accept(engine, proposal_id)
+    status = proposals.accept(engine, proposal_id)
+    if status is not models.ProposalStatus.ACCEPTED:
+        raise SystemExit(f"seed proposal #{proposal_id} not accepted: {status.value}")
 
 
 def main() -> None:
