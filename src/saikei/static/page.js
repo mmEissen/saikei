@@ -119,6 +119,20 @@
     if (isPanelField(event.detail.elt)) showSaveError("Not saved: the server is not reachable");
   });
 
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("#proposals form");
+    if (!form || event.defaultPrevented) return;
+    event.preventDefault();
+    htmx.process(form);
+    htmx.trigger(form, "submit");
+  });
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id !== "proposals" || event.detail.requestConfig.verb !== "get") return;
+    if (event.detail.target.querySelector(".proposal-reason:focus, .proposal-reason:not(:placeholder-shown)")) {
+      event.detail.shouldSwap = false;
+    }
+  });
+
   // Live reloads of the panel are skipped while focus is inside it (so typing is never
   // overwritten). Remember a skipped one and catch up as soon as focus leaves the panel.
   let reloadSkipped = false;

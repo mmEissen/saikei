@@ -1110,3 +1110,47 @@ def test_proposal_preview_no_drag(
     assert (_row(page, 4), _row(page, 2)) == (0, 1)
     page.get_by_role("button", name="Reject").click()
     waiting.answer()
+
+
+def test_proposal_reason_survives_refresh_in_flight(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    reason = proposal.get_by_role("textbox", name="Reason")
+    expect(reason).to_be_visible()
+    held: list[playwright.sync_api.Route] = []
+    page.route("**/proposals", lambda route: held.append(route))
+
+    with page.expect_request("**/proposals"):
+        engine = db.open_database(database)
+        core.edit_title(engine, 3, "Renamed meanwhile")
+        engine.dispose()
+    reason.fill("typed while loading")
+    page.evaluate(
+        """() => { window.panelLoaded = new Promise((done) =>
+            document.body.addEventListener("htmx:afterRequest", (event) => {
+                if (event.detail.elt.id === "proposals") done();
+            })); }"""
+    )
+    held[0].continue_()
+    page.evaluate("() => window.panelLoaded")
+
+    expect(reason).to_have_value("typed while loading")
+    reason.press("Enter")
+    assert waiting.answer().reason == "typed while loading"
+
+
+def test_proposal_reject_on_enter_right_after_swap(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    page.evaluate("() => { htmx.config.defaultSettleDelay = 3000; }")
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+
+    proposal.get_by_role("textbox", name="Reason").fill("soon")
+    proposal.get_by_role("textbox", name="Reason").press("Enter")
+
+    assert waiting.answer().reason == "soon"
