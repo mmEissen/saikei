@@ -1840,7 +1840,7 @@ class TestHoverHighlight:
 
         # tree nodes and panel links: a rounded box lights up, no underline
         rule = css.split(".ref:hover, .ref:focus-visible", 1)[1].split("}", 1)[0]
-        assert "background: var(--line)" in rule
+        assert "background: var(--hover)" in rule
         assert "underline" not in css
 
     def test_pointer_cursor(self, database: pathlib.Path) -> None:

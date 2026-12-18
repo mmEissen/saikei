@@ -1,14 +1,14 @@
 :root {
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
-  --bg: #fbeff2; --fg: #4a3a40; --muted: #80646f; --faint: #b49aa5; --line: #f5dfe5; --panel: #ffffff;
-  --edge: #e5c3cc; --code: #9b4a6a;
-  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a; --changed: #e8a33d;
+  --bg: #ffe6f7; --fg: #4a3a46; --muted: #82607a; --faint: #b897ad; --line: #f8d6ec; --panel: #ffffff;
+  --hover: #ffe6f7; --edge: #e7b4d4; --code: #9b4a6a;
+  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b04265; --changed: #e8a33d;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1f171c; --fg: #f3e4ea; --muted: #b398a5; --faint: #6f5a65; --line: #3a2b34; --panel: #281e25;
-    --edge: #6a5260; --code: #f4a3c0;
+    --hover: #3a2b34; --edge: #6a5260; --code: #f4a3c0;
     --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5; --changed: #f2bb66;
   }
 }
@@ -46,13 +46,13 @@ h1 { font-size: 1.4rem; margin: 0; }
   font: inherit; font-size: 1.2em; line-height: 1; border: none; background: none;
   color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
-.branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--line); }
+.branch-panel .close:hover, .branch-panel .close:focus-visible { color: var(--fg); background: var(--hover); }
 /* Status and estimate: the header's square and pie each open a menu. */
 .branch-panel .status-trigger, .branch-panel .estimate-trigger {
   border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
   cursor: pointer; line-height: 0; font-size: 1.1em;
 }
-.branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--line); outline: none; }
+.branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--hover); outline: none; }
 .branch-panel .estimate-trigger { line-height: 1; color: var(--fg); }
 .branch-panel .estimate-trigger.none { color: var(--muted); }
 /* Same square-to-title ratio as the tree (9px on 10px): the trigger has the title's font size. */
@@ -65,7 +65,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: block; width: 100%; text-align: left; font: inherit; font-size: .8em; color: inherit;
   padding: 2px 8px 2px 4px; border: none; border-radius: 4px; background: none; cursor: pointer; outline: none;
 }
-.panel-menu button:hover, .panel-menu button:focus-visible { background: var(--line); }
+.panel-menu button:hover, .panel-menu button:focus-visible { background: var(--hover); }
 .panel-menu button[aria-checked="true"] { font-weight: 600; }
 .panel-menu .pie-slot { display: inline-block; width: 1.2em; text-align: center; margin-right: 4px; }
 .panel-menu .time { color: var(--muted); }
@@ -96,7 +96,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   font-size: 10px; color: var(--fg); text-decoration: none;
   padding: 1px 3px; margin: 0 -3px; border-radius: 4px; outline: none; cursor: pointer;
 }
-.ref:hover, .ref:focus-visible { background: var(--line); }
+.ref:hover, .ref:focus-visible { background: var(--hover); }
 .square {
   display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
   vertical-align: -1px;
@@ -131,8 +131,8 @@ h1 { font-size: 1.4rem; margin: 0; }
   background: linear-gradient(to right, transparent 19px, var(--panel) 0);
 }
 .branch-tree .branch.root .square { width: 13px; height: 13px; vertical-align: -2px; }
-.branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--line); }
-.compost-tree .compost-branch:hover, .compost-tree .compost-branch:focus-visible { background: var(--line); }
+.branch-tree .branch:hover, .branch-tree .branch:focus-visible { background: var(--hover); }
+.compost-tree .compost-branch:hover, .compost-tree .compost-branch:focus-visible { background: var(--hover); }
 .branch-tree .branch.selected { outline: 1px solid var(--muted); z-index: 1; }
 .goal-text { font-size: .9em; line-height: 1.5; overflow-wrap: anywhere; }
 .title-field, .goal-field, .details-field, .new-child-field {
@@ -245,7 +245,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   border-radius: 999px; background: none; cursor: pointer;
 }
 #proposals .proposal-accept { border-color: var(--done); }
-#proposals button:hover, #proposals button:focus-visible { background: var(--line); }
+#proposals button:hover, #proposals button:focus-visible { background: var(--hover); }
 
 .ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned) { background: color-mix(in srgb, var(--mark) 35%, var(--panel)); }
 .ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--mark) 55%, var(--panel)); }
