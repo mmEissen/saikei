@@ -119,6 +119,20 @@
     if (isPanelField(event.detail.elt)) showSaveError("Not saved: the server is not reachable");
   });
 
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("#proposals form");
+    if (!form || event.defaultPrevented) return;
+    event.preventDefault();
+    htmx.process(form);
+    htmx.trigger(form, "submit");
+  });
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id !== "proposals" || event.detail.requestConfig.verb !== "get") return;
+    if (event.detail.target.querySelector(".proposal-reason:focus, .proposal-reason:not(:placeholder-shown)")) {
+      event.detail.shouldSwap = false;
+    }
+  });
+
   // Live reloads of the panel are skipped while focus is inside it (so typing is never
   // overwritten). Remember a skipped one and catch up as soon as focus leaves the panel.
   let reloadSkipped = false;
@@ -200,6 +214,7 @@
     const key = event.key.toLowerCase();
     const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.shiftKey);
     if (key !== "z" && !redo) return;
+    if (document.querySelector("#proposals .proposal")) return;
     if (event.target.closest && event.target.closest("input, textarea, [contenteditable]")) return;
     event.preventDefault();
     htmx.ajax("POST", redo ? "/redo" : "/undo", { target: "#history-status", swap: "innerHTML" });
@@ -503,6 +518,7 @@
     if (event.button !== 0 || drag) return;
     const g = event.target.closest && event.target.closest(".branch-tree .branch");
     if (!g || g.getAttribute("data-status") === "done" || !g.getAttribute("data-parent-id")) return;
+    if (g.closest(".preview")) return;
     const tree = g.closest(".branch-tree");
     drag = {
       g, tree, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
@@ -618,7 +634,7 @@
   document.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || drag || compostDrag) return;
     const label = event.target.closest && event.target.closest(".compost-panel .compost-branch");
-    if (!label) return;
+    if (!label || document.querySelector(".branch-tree.preview")) return;
     event.preventDefault();
     compostDrag = {
       label, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,

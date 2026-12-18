@@ -993,7 +993,7 @@ def test_proposal_accept(
     page.goto(live_url)
     waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
-    expect(proposal).to_contain_text('Rename #2 to "X"')
+    expect(proposal).to_contain_text('✎–A #2 to "X"')
 
     proposal.get_by_role("button", name="Accept").click()
 
@@ -1064,7 +1064,7 @@ def test_two_change_proposal_accept(
     )
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
     expect(proposal.get_by_role("listitem")).to_have_text(
-        ['Rename #2 to "X"', "Set goal of #3: g"]
+        ['✎–A #2 to "X"', "✎goal of –B #3: g"]
     )
 
     proposal.get_by_role("button", name="Accept").click()
@@ -1072,3 +1072,129 @@ def test_two_change_proposal_accept(
     expect(proposal).to_have_count(0)
     expect(page.locator("#tree")).to_contain_text("X")
     assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+
+
+def test_proposal_preview_marks(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database,
+        ("create_branch", {"parent_id": 2, "title": "N"}),
+        ("edit_title", {"branch_id": 3, "title": "X"}),
+    )
+    preview = page.get_by_role("group", name="Branch tree after the proposal")
+    expect(preview.locator('a.branch[data-branch-id="5"]')).to_contain_text("(new)")
+    expect(preview.locator('a.branch[data-branch-id="3"]')).to_contain_text("(changed)")
+    expect(page.locator(".proposal-legend")).to_contain_text("New")
+
+    page.get_by_role("button", name="Accept").click()
+
+    expect(page.get_by_role("group", name="Branch tree", exact=True)).to_be_visible()
+    expect(page.locator('[class*="mark-"]')).to_have_count(0)
+    waiting.answer()
+
+
+def test_proposal_preview_no_drag(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
+    expect(page.locator(".branch-tree.preview")).to_be_visible()
+
+    _drag_to(page, 2, *_below_b(page), shift=True)
+
+    expect(
+        page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    ).to_be_visible()
+    assert (_row(page, 4), _row(page, 2)) == (0, 1)
+    page.get_by_role("button", name="Reject").click()
+    waiting.answer()
+
+
+def test_proposal_reason_survives_refresh_in_flight(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    reason = proposal.get_by_role("textbox", name="Reason")
+    expect(reason).to_be_visible()
+    held: list[playwright.sync_api.Route] = []
+    page.route("**/proposals", lambda route: held.append(route))
+
+    with page.expect_request("**/proposals"):
+        engine = db.open_database(database)
+        core.edit_title(engine, 3, "Renamed meanwhile")
+        engine.dispose()
+    reason.fill("typed while loading")
+    page.evaluate(
+        """() => { window.panelLoaded = new Promise((done) =>
+            document.body.addEventListener("htmx:afterRequest", (event) => {
+                if (event.detail.elt.id === "proposals") done();
+            })); }"""
+    )
+    held[0].continue_()
+    page.evaluate("() => window.panelLoaded")
+
+    expect(reason).to_have_value("typed while loading")
+    reason.press("Enter")
+    assert waiting.answer().reason == "typed while loading"
+
+
+def test_proposal_reject_on_enter_right_after_swap(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    page.evaluate("() => { htmx.config.defaultSettleDelay = 3000; }")
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+
+    proposal.get_by_role("textbox", name="Reason").fill("soon")
+    proposal.get_by_role("textbox", name="Reason").press("Enter")
+
+    assert waiting.answer().reason == "soon"
+
+
+def test_cmd_z_skipped_while_proposal_waits(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    posts = _record_posts(page)
+    page.goto(live_url)
+    engine = core.open_project(database.parent.parent)
+    core.edit_title(engine, 3, "B changed")
+    engine.dispose()
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    expect(
+        page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    ).to_be_visible()
+
+    page.locator("body").press("ControlOrMeta+z")
+
+    assert not any(url.endswith(("/undo", "/redo")) for url in posts)
+    page.get_by_role("button", name="Accept").click()
+    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+    engine = core.open_project(database.parent.parent)
+    assert core.get_branch(engine, 3).title == "B changed"
+    engine.dispose()
+
+
+def test_proposal_summaries_use_full_width(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database,
+        ("create_branch", {"parent_id": 2, "title": "A rather long new branch title"}),
+        ("edit_title", {"branch_id": 3, "title": "Another fairly long title here"}),
+    )
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    expect(proposal).to_be_visible()
+
+    form = _box(page, ".proposal")
+    summaries = _box(page, ".proposal-summaries")
+    assert summaries["width"] > 0.8 * form["width"]
+    assert summaries["height"] < 3 * 20
+
+    page.get_by_role("button", name="Reject").click()
+    waiting.answer()

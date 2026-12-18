@@ -203,3 +203,13 @@ def test_label_width_counts_estimate_slot() -> None:
         + len(branch.label) * layout.CHAR_WIDTH
         + layout.PAD
     )
+
+
+def test_layout_keeps_mark() -> None:
+    tree = layout.layout_tree(
+        [
+            layout.Node(1, None, "R", models.Status.TODO, 0),
+            layout.Node(2, 1, "A", models.Status.TODO, 1, mark=layout.Mark.NEW),
+        ]
+    )
+    assert {b.id: b.mark for b in tree.branches} == {1: None, 2: layout.Mark.NEW}

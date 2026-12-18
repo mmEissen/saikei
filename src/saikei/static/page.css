@@ -2,14 +2,14 @@
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
   --bg: #fbeff2; --fg: #4a3a40; --muted: #80646f; --faint: #b49aa5; --line: #f5dfe5; --panel: #ffffff;
   --edge: #e5c3cc; --code: #9b4a6a;
-  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a;
+  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a; --changed: #e8a33d;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1f171c; --fg: #f3e4ea; --muted: #b398a5; --faint: #6f5a65; --line: #3a2b34; --panel: #281e25;
     --edge: #6a5260; --code: #f4a3c0;
-    --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5;
+    --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5; --changed: #f2bb66;
   }
 }
 body {
@@ -225,9 +225,16 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px;
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
-#proposals .proposal { border-left: 4px solid var(--doing); }
+#proposals .proposal {
+  display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px 8px;
+  border-left: 4px solid var(--doing); font-size: .75rem;
+}
 #proposals .proposal-message { font-size: .8rem; color: var(--danger); }
-#proposals .proposal-summaries { flex: 1; margin: 0; padding-left: 1.2em; }
+#proposals :is(.proposal-legend, .proposal-summaries) { grid-column: 1 / -1; }
+#proposals .proposal-accept { grid-column: 2; }
+#proposals .proposal-summaries { margin: 0; padding: 0; list-style: none; line-height: 17px; }
+#proposals .change-glyph { display: inline-block; width: 1.2em; text-align: center; font-weight: 600; color: var(--mark); }
+#proposals .proposal-summaries .ref { cursor: default; margin: 0 2px; }
 #proposals .proposal-reason {
   font: inherit; color: inherit; width: 12em; padding: 2px 6px;
   border: 1px solid var(--line); border-radius: 4px; background: none;
@@ -238,3 +245,23 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 #proposals .proposal-accept { border-color: var(--done); }
 #proposals button:hover, #proposals button:focus-visible { background: var(--line); }
+
+.ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned) { background: color-mix(in srgb, var(--mark) 35%, var(--panel)); }
+.ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--mark) 55%, var(--panel)); }
+.mark-new { --mark: var(--done); }
+.mark-moved { --mark: var(--todo); }
+.mark-changed { --mark: var(--changed); }
+.mark-pruned { --mark: var(--faint); }
+.ref.mark-pruned { opacity: .6; text-decoration: line-through; }
+.branch-tree.preview .branch { cursor: default; }
+.branch-tree.preview .branch[href] { cursor: pointer; }
+#proposals .proposal-legend { display: flex; align-items: center; gap: 10px; margin: 0; white-space: nowrap; font-size: .75rem; color: var(--muted); }
+#proposals .proposal-legend span::before {
+  content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 4px;
+  background: color-mix(in srgb, var(--mark) 35%, var(--panel)); border-radius: 2px; vertical-align: -.05em;
+}
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.branch-panel .read-only-note { margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
+.branch-panel :is(input, textarea, button):disabled { color: inherit; opacity: 1; cursor: default; }

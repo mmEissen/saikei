@@ -489,6 +489,17 @@ class TestTreeNodes:
 
         assert sorted(n.title for n in nodes) == ["B", "Root"]
 
+    def test_include_keeps_pruned(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        c = core.create_branch(project_engine, tree["A"], "C")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
+
+        with sqlalchemy.orm.Session(project_engine) as session:
+            nodes = core.layout_nodes(session, include={tree["A"], c})
+
+        assert sorted(n.title for n in nodes) == ["A", "B", "C", "Root"]
+
     def test_awaiting(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
     ) -> None:

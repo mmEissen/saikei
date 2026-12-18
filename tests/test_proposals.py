@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import core, db, models, proposals
+from saikei import core, db, layout, models, proposals
 
 
 @pytest.fixture
@@ -541,3 +541,97 @@ def test_drafted_counts_changes(engine: sqlalchemy.Engine) -> None:
 
     assert drafted is not None
     assert drafted.changes == 2
+
+
+class TestPreview:
+    @staticmethod
+    def _marks(
+        engine: sqlalchemy.Engine, operation: str, arguments: dict[str, object]
+    ) -> dict[int, layout.Mark | None]:
+        proposal_id = _propose(engine, operation, arguments).proposal_id
+        nodes = proposals.preview(engine, _proposal(engine, proposal_id))
+        assert nodes is not None
+        return {node.id: node.mark for node in nodes}
+
+    def test_new(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(engine, "create_branch", {"parent_id": 2, "title": "N"})
+
+        assert marks == {1: None, 2: None, 3: None, 4: None, 5: layout.Mark.NEW}
+
+    def test_moved_by_reparent(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(engine, "reparent_branch", {"branch_id": 4, "parent_id": 3})
+
+        assert marks[4] is layout.Mark.MOVED
+        assert marks[2] is None
+
+    def test_moved_by_rank(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(
+            engine,
+            "move_branch",
+            {"branch_id": 3, "placement": "above", "target_id": 4},
+        )
+
+        assert marks == {1: None, 2: None, 3: layout.Mark.MOVED, 4: None}
+
+    def test_changed_title(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(engine, "edit_title", {"branch_id": 2, "title": "X"})
+
+        assert marks == {1: None, 2: layout.Mark.CHANGED, 3: None, 4: None}
+
+    def test_status_cascade_marks_parent(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(engine, "set_status", {"branch_id": 4, "status": "doing"})
+
+        assert marks[4] is layout.Mark.CHANGED
+        assert marks[2] is layout.Mark.CHANGED
+
+    def test_pruned_with_sub_branches(self, engine: sqlalchemy.Engine) -> None:
+        marks = self._marks(engine, "prune_branch", {"branch_id": 2})
+
+        assert marks == {
+            1: None,
+            2: layout.Mark.PRUNED,
+            3: None,
+            4: layout.Mark.PRUNED,
+        }
+
+    def test_restored_is_new(self, engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.PruneConfirmationNeededError) as needed:
+            core.prune_branch(engine, 3)
+        core.prune_branch(engine, 3, confirmed=needed.value.prune.token)
+
+        marks = self._marks(engine, "restore_branch", {"branch_id": 3, "parent_id": 1})
+
+        assert marks[3] is layout.Mark.NEW
+
+    def test_changes_nothing(self, engine: sqlalchemy.Engine) -> None:
+        proposal_id = _propose(
+            engine, "create_branch", {"parent_id": 2, "title": "N"}
+        ).proposal_id
+        with sqlalchemy.orm.Session(engine) as session:
+            before = proposals.fingerprint(session)
+        changes = _change_count(engine)
+
+        proposals.preview(engine, _proposal(engine, proposal_id))
+
+        with sqlalchemy.orm.Session(engine) as session:
+            assert proposals.fingerprint(session) == before
+        assert _change_count(engine) == changes
+
+    def test_none_when_tree_changed(self, engine: sqlalchemy.Engine) -> None:
+        proposal_id = _rename(engine)
+        core.edit_title(engine, 3, "Y")
+
+        assert proposals.preview(engine, _proposal(engine, proposal_id)) is None
+
+    def test_none_for_unknown_operation(self, engine: sqlalchemy.Engine) -> None:
+        proposal_id = _insert_pending(engine, proposals.Step("gone", {}))
+
+        assert proposals.preview(engine, _proposal(engine, proposal_id)) is None
+
+
+def test_create_branch_summary_names_new_id(engine: sqlalchemy.Engine) -> None:
+    proposal_id = _propose(
+        engine, "create_branch", {"parent_id": 2, "title": "N"}
+    ).proposal_id
+
+    assert _proposal(engine, proposal_id).summaries == ["Add #5 under #2"]
