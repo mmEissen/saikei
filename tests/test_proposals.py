@@ -622,3 +622,8 @@ class TestPreview:
         core.edit_title(engine, 3, "Y")
 
         assert proposals.preview(engine, _proposal(engine, proposal_id)) is None
+
+    def test_none_for_unknown_operation(self, engine: sqlalchemy.Engine) -> None:
+        proposal_id = _insert_pending(engine, proposals.Step("gone", {}))
+
+        assert proposals.preview(engine, _proposal(engine, proposal_id)) is None

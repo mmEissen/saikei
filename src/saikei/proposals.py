@@ -626,7 +626,8 @@ def preview(
     """The tree as it would be after accepting ``proposal``, each branch marked with how
     the proposal changes it; pruned branches stay at their place. Changes nothing.
 
-    ``None`` if the tree changed since the proposal was made or a change fails on it.
+    ``None`` if the tree changed since the proposal was made, or a change fails on it or
+    is not known to this version.
     """
     steps = [Step.from_json(step) for step in proposal.operations]
     moved_by_rank = {
@@ -639,7 +640,8 @@ def preview(
         before = _tree_rows(session)
         try:
             _replay(engine, session, steps, new_tokens=False)
-        except ReplayError:
+        except (ReplayError, UnknownOperationError) as error:
+            _logger.info("proposal #%s has no preview: %s", proposal.id, error)
             return None
         session.expire_all()
         after = _tree_rows(session)
