@@ -136,6 +136,19 @@ def test_stale_after_tree_change(
     assert _branch(engine, 2).title == "A"
 
 
+def test_drafted_status_stale_after_tree_change(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    proposals.draft_if_needed(
+        engine, proposals.Step("set_status", {"branch_id": 3, "status": "doing"})
+    )
+    proposal_id = proposals.commit(engine)
+    core.set_status(user, 4, models.Status.DOING)
+
+    assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE
+    assert _branch(engine, 3).status is models.Status.TODO
+
+
 def test_accept_twice_refused(
     engine: sqlalchemy.Engine, user: sqlalchemy.Engine
 ) -> None:
@@ -400,6 +413,24 @@ def _drafted(
 
 
 class TestDraft:
+    def test_status_with_side_effects_opens_draft(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        drafted = _drafted(engine, "set_status", branch_id=3, status="doing")
+
+        assert drafted is not None
+        assert drafted.opened
+        assert _branch(engine, 3).status is models.Status.TODO
+        draft = _draft(engine)
+        assert draft is not None
+        assert "moves to top priority" in draft.summaries[0]
+
+    def test_status_without_side_effects_applies_directly(
+        self, engine: sqlalchemy.Engine
+    ) -> None:
+        assert _drafted(engine, "set_status", branch_id=4, status="doing") is None
+        assert _draft(engine) is None
+
     def test_ask_first_opens_draft(self, engine: sqlalchemy.Engine) -> None:
         drafted = _drafted(engine, "edit_title", branch_id=2, title="X")
 

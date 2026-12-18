@@ -11,7 +11,7 @@ import typing
 import click
 import sqlalchemy
 
-from saikei import core, db, history, models, plugin, proposals, upgrade, web
+from saikei import core, db, models, plugin, proposals, upgrade, web
 
 _logger = logging.getLogger(__name__)
 
@@ -136,6 +136,7 @@ def commit_() -> None:
         )
     if proposal.status is not models.ProposalStatus.ACCEPTED:
         raise click.ClickException("Not applied: the tree changed")
+    click.echo("Accepted")
 
 
 @main.command()
@@ -253,22 +254,16 @@ def move(
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("parent_id", metavar="PARENT", type=int)
 @click.option(
-    "--confirm", metavar="TOKEN", help="Apply a reparent shown by an earlier run."
-)
-@click.option(
     "--with-children",
     is_flag=True,
     help="Move its open sub-branches along, into rows directly above it.",
 )
-def reparent(
-    branch_id: int, parent_id: int, confirm: str | None, with_children: bool
-) -> None:
+def reparent(branch_id: int, parent_id: int, with_children: bool) -> None:
     """Make PARENT the parent of branch ID; it moves directly above its new parent, with
     its open sub-branches directly above it when --with-children is given.
 
     When a doing branch moves, the doing path changes with it. Done branches are not
-    reparented. Goes into the draft proposal (see `bonsai commit`). --confirm is
-    ignored.
+    reparented. Goes into the draft proposal (see `bonsai commit`).
     """
     engine = _open_project()
     try:
@@ -294,25 +289,17 @@ def reparent(
 @main.command()
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument("status", type=click.Choice([status.value for status in models.Status]))
-@click.option(
-    "--confirm", metavar="TOKEN", help="Apply a change shown by an earlier run."
-)
-def status(branch_id: int, status: str, confirm: str | None) -> None:
+def status(branch_id: int, status: str) -> None:
     """Set the status of branch ID.
 
-    Doing moves the branch to the top priority and makes it the only focus; when that moves
-    it or sets other branches back to todo, nothing changes and the change is printed with a
-    token: run again with --confirm TOKEN to apply exactly that change. Todo goes into the
-    draft proposal (see `bonsai commit`), and so does every status while a draft is open.
+    Doing moves the branch to the top priority and makes it the only focus. Todo, and
+    doing that moves the branch or sets other branches back to todo, go into the draft
+    proposal (see `bonsai commit`); so does every status while a draft is open.
     """
     engine = _open_project()
     try:
         if not _draft(engine, "set_status", branch_id=branch_id, status=status):
-            core.set_status(engine, branch_id, models.Status(status), confirmed=confirm)
-    except core.ConfirmationNeededError as error:
-        raise click.ClickException(
-            f"{error.change.summary}. Run again with --confirm {error.change.token}"
-        ) from error
+            core.set_status(engine, branch_id, models.Status(status))
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
@@ -326,14 +313,11 @@ def status(branch_id: int, status: str, confirm: str | None) -> None:
 
 @main.command()
 @click.argument("branch_id", metavar="ID", type=int)
-@click.option(
-    "--confirm", metavar="TOKEN", help="Apply a prune shown by an earlier run."
-)
-def prune(branch_id: int, confirm: str | None) -> None:
+def prune(branch_id: int) -> None:
     """Prune branch ID and its sub-branches from the tree into the compost.
 
     Branches with done branches below them cannot be pruned; doing branches go back to todo.
-    Goes into the draft proposal (see `bonsai commit`). --confirm is ignored.
+    Goes into the draft proposal (see `bonsai commit`).
     `bonsai restore` takes it back.
     """
     engine = _open_project()
@@ -348,52 +332,6 @@ def prune(branch_id: int, confirm: str | None) -> None:
         raise click.ClickException(str(error)) from error
     finally:
         engine.dispose()
-
-
-@main.command()
-@click.option(
-    "--confirm", metavar="TOKEN", help="Apply an undo shown by an earlier run."
-)
-def undo(confirm: str | None) -> None:
-    """Undo the newest change to the tree, whoever made it.
-
-    Taking back a change the user made in the web UI changes nothing on the first run: it
-    prints the change and a token. Run again with --confirm TOKEN to undo exactly that.
-    """
-    _step(core.undo, confirm)
-
-
-@main.command()
-@click.option(
-    "--confirm", metavar="TOKEN", help="Apply a redo shown by an earlier run."
-)
-def redo(confirm: str | None) -> None:
-    """Redo the oldest undone change.
-
-    Redoing a change the user made in the web UI needs --confirm TOKEN, like undo.
-    """
-    _step(core.redo, confirm)
-
-
-def _step(
-    run: collections.abc.Callable[..., history.Step], confirm: str | None
-) -> None:
-    engine = _open_project()
-    try:
-        step = run(engine, confirmed=confirm)
-    except history.StepConfirmationNeededError as error:
-        raise click.ClickException(
-            f"{error}. Run again with --confirm {error.step.token}"
-        ) from error
-    except (
-        history.NothingToUndoError,
-        history.NothingToRedoError,
-        history.StepRefusedError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
-    click.echo(step.summary)
 
 
 @main.command()

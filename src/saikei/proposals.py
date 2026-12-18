@@ -505,9 +505,10 @@ def _check(
 
 
 def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
-    """Add the change to the draft proposal, opening one if the change asks first.
+    """Add the change to the draft proposal, opening one if the change asks first or has
+    side effects that need a confirmation token.
 
-    Returns ``None`` when no draft is open and the change does not ask first: the caller
+    Returns ``None`` when no draft is open and the change does neither: the caller
     applies it directly. Before it is added, the whole draft and the change are checked
     together on the current tree.
 
@@ -524,8 +525,6 @@ def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
     with db.batch(engine, None) as session:
         _refuse_while_waiting(session)
         draft = _current_draft(session)
-        if draft is None and not asks_first(step):
-            return None
         steps = [] if draft is None else [Step.from_json(s) for s in draft.operations]
         tree = fingerprint(session)
         try:
@@ -534,6 +533,12 @@ def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
             if failed.index == len(steps):
                 raise failed.error from None
             raise DraftBrokenError(failed.index, failed.error) from failed
+        if (
+            draft is None
+            and not asks_first(step)
+            and "confirmed" not in replayed[-1].step.arguments
+        ):
+            return None
         values = {
             "operations": [r.step.as_json() for r in replayed],
             "summaries": [r.summary for r in replayed],
