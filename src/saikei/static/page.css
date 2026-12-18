@@ -1,7 +1,7 @@
 :root {
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
-  --bg: #ffe6f7; --fg: #4a3a46; --muted: #82607a; --faint: #b897ad; --line: #f8d6ec; --panel: #ffffff;
-  --hover: #ffe6f7; --edge: #e7b4d4; --code: #9b4a6a;
+  --bg: #fff0fa; --fg: #4a3a46; --muted: #82607a; --faint: #b897ad; --line: #f8d6ec; --panel: #ffffff;
+  --hover: #fff0fa; --edge: #e7b4d4; --code: #9b4a6a;
   --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b04265; --changed: #e8a33d;
   color-scheme: light dark;
 }
