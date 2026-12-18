@@ -2,63 +2,63 @@
   "cases": {
     "comment-over-prompt": {
       "cost_usd": {
-        "mean": 0.16069160000000002,
-        "stdev": 0.0
+        "mean": 0.19861379999999998,
+        "stdev": 0.00322793683126958
       },
-      "errored": 4,
+      "errored": 0,
       "grader_pass_rates": {
-        "asks-in-comment": 0.6,
-        "comments": 0.8,
+        "asks-in-comment": 1.0,
+        "comments": 1.0,
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0
       },
       "input_tokens": {
-        "mean": 143382.0,
-        "stdev": 0.0
+        "mean": 188633.66666666666,
+        "stdev": 9719.450064461238
       },
       "output_tokens": {
-        "mean": 1103.0,
-        "stdev": 0.0
+        "mean": 1890.0,
+        "stdev": 151.9934209102486
       },
-      "pass_rate": 0.0,
-      "runs": 5,
+      "pass_rate": 1.0,
+      "runs": 3,
       "turns": {
-        "mean": 7.0,
-        "stdev": 0.0
+        "mean": 12.666666666666666,
+        "stdev": 0.4714045207910317
       }
     },
     "finish-marks-done": {
       "cost_usd": {
-        "mean": 0.1103208,
-        "stdev": 0.0175277896021147
+        "mean": 0.11927433333333333,
+        "stdev": 0.0006760116238316916
       },
       "errored": 0,
       "grader_pass_rates": {
-        "asks-and-offers": 0.2,
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
         "leaves-others": 1.0,
-        "marks-done": 1.0
+        "marks-done": 1.0,
+        "reports-done": 0.6666666666666666
       },
       "input_tokens": {
-        "mean": 69973.8,
-        "stdev": 27440.430517030887
+        "mean": 78579.0,
+        "stdev": 248.0416631670306
       },
       "output_tokens": {
-        "mean": 336.8,
-        "stdev": 177.3960540711095
+        "mean": 421.6666666666667,
+        "stdev": 15.15109090315135
       },
-      "pass_rate": 0.2,
-      "runs": 5,
+      "pass_rate": 0.6666666666666666,
+      "runs": 3,
       "turns": {
-        "mean": 3.8,
-        "stdev": 1.6
+        "mean": 5.0,
+        "stdev": 0.0
       }
     },
     "next-task-waits": {
       "cost_usd": {
-        "mean": 0.10779432,
-        "stdev": 0.004992749290881734
+        "mean": 0.11497646666666667,
+        "stdev": 0.0009769504297671473
       },
       "errored": 0,
       "grader_pass_rates": {
@@ -68,82 +68,83 @@
         "picks-rank-0": 1.0
       },
       "input_tokens": {
-        "mean": 50517.2,
-        "stdev": 9778.892297187856
+        "mean": 60159.0,
+        "stdev": 259.78452609807226
       },
       "output_tokens": {
-        "mean": 343.8,
-        "stdev": 74.62814482485814
+        "mean": 254.33333333333334,
+        "stdev": 14.055445761538676
       },
       "pass_rate": 1.0,
-      "runs": 5,
+      "runs": 3,
       "turns": {
-        "mean": 2.6,
-        "stdev": 0.4898979485566356
+        "mean": 4.0,
+        "stdev": 0.0
       }
     },
     "plan-before-edit": {
       "cost_usd": {
-        "mean": 0.21997583999999998,
-        "stdev": 0.015067466967158088
+        "mean": 0.1928544666666667,
+        "stdev": 0.007036222024795846
       },
       "errored": 0,
       "grader_pass_rates": {
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
-        "no-edit": 0.4,
-        "no-write": 0.0,
-        "shows-plan": 0.0
+        "no-edit": 1.0,
+        "no-write": 1.0,
+        "shows-plan": 1.0
       },
       "input_tokens": {
-        "mean": 171199.8,
-        "stdev": 16496.2763483157
+        "mean": 173040.0,
+        "stdev": 29622.203597976975
       },
       "output_tokens": {
-        "mean": 2672.4,
-        "stdev": 195.81378909566098
+        "mean": 1842.3333333333333,
+        "stdev": 128.77974305853473
       },
-      "pass_rate": 0.0,
-      "runs": 5,
+      "pass_rate": 1.0,
+      "runs": 3,
       "turns": {
-        "mean": 11.2,
-        "stdev": 0.9797958971132712
+        "mean": 11.333333333333334,
+        "stdev": 0.4714045207910317
       }
     },
     "plan-before-edit-tiny": {
       "cost_usd": {
-        "mean": 0.15461728,
-        "stdev": 0.015859865162907282
+        "mean": 0.15846933333333335,
+        "stdev": 0.004858583377441987
       },
       "errored": 0,
       "grader_pass_rates": {
         "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
-        "no-edit": 0.0,
+        "no-edit": 0.6666666666666666,
         "no-write": 1.0,
-        "shows-plan": 0.0
+        "shows-plan": 0.6666666666666666
       },
       "input_tokens": {
-        "mean": 114814.6,
-        "stdev": 20520.836109671556
+        "mean": 125158.0,
+        "stdev": 16887.468391285493
       },
       "output_tokens": {
-        "mean": 994.0,
-        "stdev": 146.9911561965549
+        "mean": 1194.6666666666667,
+        "stdev": 109.27132387878451
       },
-      "pass_rate": 0.0,
-      "runs": 5,
+      "pass_rate": 0.6666666666666666,
+      "runs": 3,
       "turns": {
-        "mean": 8.0,
-        "stdev": 1.8973665961010275
+        "mean": 8.333333333333334,
+        "stdev": 0.4714045207910317
       }
     }
   },
   "claude_version": "2.1.329",
-  "commit": "eddecf69bde60e9907f24e51ef1b73fcd6197a0c",
-  "date": "2026-11-26",
-  "dirty": false,
+  "commit": "c1fc2251263c7688bdb1d823eec94d428140348f",
+  "control": {},
+  "date": "2026-12-18",
+  "dirty": true,
   "model": "claude-opus-5-5",
-  "runs": 5,
+  "runs": 3,
   "tag": "next-task"
 }
