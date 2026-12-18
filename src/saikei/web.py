@@ -33,7 +33,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app.add_template_global(core.format_cost, "format_cost")
     app.add_template_global(_summary_parts, "summary_parts")
     app.context_processor(
-        lambda: {"sizes": list(models.Size), "change_glyphs": CHANGE_GLYPHS}
+        lambda: {"sizes": list(models.Size), "change_line": _change_line}
     )
     engine = db.open_database(database, actor=models.Actor.USER)
     app.add_template_global(lambda: bool(proposals.pending(engine)), "proposal_waiting")
@@ -450,19 +450,50 @@ def _summary_parts(text: str, refs: dict[int, layout.Node]) -> list[str | layout
 
 _REFERENCE = re.compile(r"#(\d+)")
 
-CHANGE_GLYPHS: dict[str, tuple[str, layout.Mark]] = {
-    "create_branch": ("+", layout.Mark.NEW),
-    "restore_branch": ("↺", layout.Mark.NEW),
-    "prune_branch": ("✂", layout.Mark.PRUNED),
-    "reparent_branch": ("↳", layout.Mark.MOVED),
-    "move_branch": ("↕", layout.Mark.MOVED),
-    "edit_title": ("✎", layout.Mark.CHANGED),
-    "edit_goal": ("✎", layout.Mark.CHANGED),
-    "edit_details": ("✎", layout.Mark.CHANGED),
-    "set_status": ("■", layout.Mark.CHANGED),
-    "edit_estimate": ("◔", layout.Mark.CHANGED),
+
+@dataclasses.dataclass(frozen=True)
+class ChangeGlyph:
+    """How the proposal panel shows a change: a glyph in its mark's colour in place of the
+    summary's leading verb."""
+
+    glyph: str
+    mark: layout.Mark
+    verbs: tuple[str, ...]
+    """Leading words of the operation's summaries that the glyph replaces."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ChangeLine:
+    glyph: ChangeGlyph
+    verb: str
+    """The words the glyph replaces, for screen readers."""
+    rest: str
+
+
+CHANGE_GLYPHS: dict[str, ChangeGlyph] = {
+    "create_branch": ChangeGlyph("+", layout.Mark.NEW, ("Add",)),
+    "restore_branch": ChangeGlyph("↺", layout.Mark.NEW, ("Restore",)),
+    "prune_branch": ChangeGlyph("✂", layout.Mark.PRUNED, ("Prunes", "Prune")),
+    "reparent_branch": ChangeGlyph("↳", layout.Mark.MOVED, ("Move",)),
+    "move_branch": ChangeGlyph("↕", layout.Mark.MOVED, ("Move",)),
+    "edit_title": ChangeGlyph("✎", layout.Mark.CHANGED, ("Rename",)),
+    "edit_goal": ChangeGlyph("✎", layout.Mark.CHANGED, ("Set",)),
+    "edit_details": ChangeGlyph("✎", layout.Mark.CHANGED, ("Replace", "Add to")),
+    "set_status": ChangeGlyph("■", layout.Mark.CHANGED, ("Set",)),
+    "edit_estimate": ChangeGlyph("◔", layout.Mark.CHANGED, ("Set", "Clear")),
 }
-"""Per operation, the glyph in front of its line in the proposal panel and its mark."""
+
+
+_UNKNOWN_CHANGE = ChangeGlyph("•", layout.Mark.CHANGED, ())
+
+
+def _change_line(operation: str, summary: str) -> ChangeLine:
+    """``summary`` as the panel shows it: the glyph instead of its leading verb."""
+    glyph = CHANGE_GLYPHS.get(operation, _UNKNOWN_CHANGE)
+    for verb in glyph.verbs:
+        if summary.startswith(f"{verb} "):
+            return ChangeLine(glyph, verb, summary[len(verb) + 1 :])
+    return ChangeLine(glyph, glyph.glyph, summary)
 
 
 def _is_local_or_ip(hostname: str) -> bool:

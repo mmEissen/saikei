@@ -2308,11 +2308,16 @@ class TestProposals:
 
         text = client.get("/proposals").text
 
-        assert '<span class="change-glyph mark-new" aria-hidden="true">+</span>' in text
         assert (
-            '<span class="change-glyph mark-changed" aria-hidden="true">✎</span>'
-            in text
+            '<span class="change-glyph mark-new" role="img" aria-label="Add">+</span>'
+            '<span class="ref' in text
         )
+        assert (
+            '<span class="change-glyph mark-changed" role="img" aria-label="Rename">'
+            "✎</span><span" in text
+        )
+        assert ">Add" not in text
+        assert ">Rename" not in text
 
     def test_index_has_panel(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -2388,9 +2393,14 @@ def test_panel_lists_every_change(database: pathlib.Path) -> None:
 
     response = client.get("/proposals")
 
-    assert '</span>Rename <span class="ref mark-changed">' in response.text
+    assert (
+        'aria-label="Rename">✎</span><span class="ref mark-changed">' in response.text
+    )
     assert 'A <span class="id">#2</span></span> to &#34;X&#34;</li>' in response.text
-    assert '</span>Set goal of <span class="ref mark-changed">' in response.text
+    assert (
+        'aria-label="Set">✎</span>goal of <span class="ref mark-changed">'
+        in response.text
+    )
     assert response.text.count(">Accept<") == 1
 
 

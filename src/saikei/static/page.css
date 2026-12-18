@@ -2,14 +2,14 @@
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
   --bg: #fbeff2; --fg: #4a3a40; --muted: #80646f; --faint: #b49aa5; --line: #f5dfe5; --panel: #ffffff;
   --edge: #e5c3cc; --code: #9b4a6a;
-  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a;
+  --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b8456a; --changed: #e8a33d;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1f171c; --fg: #f3e4ea; --muted: #b398a5; --faint: #6f5a65; --line: #3a2b34; --panel: #281e25;
     --edge: #6a5260; --code: #f4a3c0;
-    --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5;
+    --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5; --changed: #f2bb66;
   }
 }
 body {
@@ -250,7 +250,7 @@ h1 { font-size: 1.4rem; margin: 0; }
 .ref:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--mark) 55%, var(--panel)); }
 .mark-new { --mark: var(--done); }
 .mark-moved { --mark: var(--todo); }
-.mark-changed { --mark: var(--doing); }
+.mark-changed { --mark: var(--changed); }
 .mark-pruned { --mark: var(--faint); }
 .ref.mark-pruned { opacity: .6; text-decoration: line-through; }
 .branch-tree.preview .branch { cursor: default; }

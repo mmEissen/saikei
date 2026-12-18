@@ -993,7 +993,7 @@ def test_proposal_accept(
     page.goto(live_url)
     waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
-    expect(proposal).to_contain_text('Rename –A #2 to "X"')
+    expect(proposal).to_contain_text('✎–A #2 to "X"')
 
     proposal.get_by_role("button", name="Accept").click()
 
@@ -1064,7 +1064,7 @@ def test_two_change_proposal_accept(
     )
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
     expect(proposal.get_by_role("listitem")).to_have_text(
-        ['✎Rename –A #2 to "X"', "✎Set goal of –B #3: g"]
+        ['✎–A #2 to "X"', "✎goal of –B #3: g"]
     )
 
     proposal.get_by_role("button", name="Accept").click()
