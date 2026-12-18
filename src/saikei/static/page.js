@@ -35,6 +35,53 @@
     markSelected();
   }
 
+  const resizer = document.querySelector(".panel-resizer");
+  const PANEL_DEFAULT = 360;
+  const PANEL_MIN = 280;
+  const PANEL_STEP = 16;
+
+  function setPanelWidth(width, store = true) {
+    const max = Math.max(PANEL_MIN, window.innerWidth - 48);
+    const clamped = Math.round(Math.min(max, Math.max(PANEL_MIN, width)));
+    panel.style.setProperty("--panel-width", `${clamped}px`);
+    resizer.setAttribute("aria-valuenow", String(clamped));
+    if (store) localStorage.setItem("panelWidth", String(clamped));
+  }
+
+  function currentPanelWidth() {
+    return Number(resizer.getAttribute("aria-valuenow")) || PANEL_DEFAULT;
+  }
+
+  setPanelWidth(Number(localStorage.getItem("panelWidth")) || PANEL_DEFAULT, false);
+  window.addEventListener("resize", () => setPanelWidth(currentPanelWidth(), false));
+  resizer.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    resizer.setPointerCapture(event.pointerId);
+    resizer.classList.add("dragging");
+    const startX = event.clientX;
+    const startWidth = panel.getBoundingClientRect().width;
+    const move = (e) => setPanelWidth(startWidth + startX - e.clientX);
+    const stop = () => {
+      resizer.classList.remove("dragging");
+      resizer.removeEventListener("pointermove", move);
+      resizer.removeEventListener("pointerup", stop);
+      resizer.removeEventListener("pointercancel", stop);
+    };
+    resizer.addEventListener("pointermove", move);
+    resizer.addEventListener("pointerup", stop);
+    resizer.addEventListener("pointercancel", stop);
+  });
+  resizer.addEventListener("keydown", (event) => {
+    const step = { ArrowLeft: PANEL_STEP, ArrowRight: -PANEL_STEP }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    setPanelWidth(currentPanelWidth() + step);
+  });
+  resizer.addEventListener("dblclick", () => {
+    localStorage.removeItem("panelWidth");
+    setPanelWidth(PANEL_DEFAULT, false);
+  });
+
   let fromBottom = null;
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id === "tree") {
