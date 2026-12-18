@@ -1099,6 +1099,10 @@ def test_proposal_preview_marks(
     waiting.answer()
 
 
+@pytest.mark.skip(
+    reason="Flaky: failed twice in parallel full runs (2026-12-18), passes alone."
+    " Bonsai branch #101."
+)
 def test_proposal_preview_no_drag(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
