@@ -2,11 +2,14 @@
 the working folder, as the person at the web UI would.
 
 EVAL_PROPOSAL_ANSWER: ``accept`` (default) or ``reject:REASON``. Started in the
-background by ``setup.sh``, before the project exists; stops after an hour.
+background by ``setup.sh``; stops after an hour.
+
+``--seed``: accept the draft the scaffold left (its ask-first commands) and exit.
 """
 
 import os
 import pathlib
+import sys
 import time
 
 from saikei import db, models, proposals
@@ -22,7 +25,22 @@ def _database() -> pathlib.Path | None:
         return None
 
 
+def seed() -> None:
+    database = _database()
+    if database is None:
+        return
+    engine = db.open_database(database, actor=models.Actor.USER)
+    try:
+        proposal_id = proposals.commit(engine)
+    except proposals.NoDraftError:
+        return
+    proposals.accept(engine, proposal_id)
+
+
 def main() -> None:
+    if "--seed" in sys.argv[1:]:
+        seed()
+        return
     answer = os.environ.get("EVAL_PROPOSAL_ANSWER", "accept")
     deadline = time.monotonic() + LIFETIME_SECONDS
     database = None

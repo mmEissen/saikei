@@ -127,3 +127,18 @@ def test_leaves_drafts(
         ),
         seconds=1,
     )
+
+
+def test_seed_accepts_the_draft(tmp_path: pathlib.Path) -> None:
+    database = make_project(tmp_path, (1, "A"))
+    proposal_id = _draft_rename(database)
+
+    subprocess.run([sys.executable, str(SCRIPT), "--seed"], cwd=tmp_path, check=True)
+
+    assert _proposal(database, proposal_id).status is models.ProposalStatus.ACCEPTED
+
+
+def test_seed_without_draft(tmp_path: pathlib.Path) -> None:
+    make_project(tmp_path, (1, "A"))
+
+    subprocess.run([sys.executable, str(SCRIPT), "--seed"], cwd=tmp_path, check=True)
