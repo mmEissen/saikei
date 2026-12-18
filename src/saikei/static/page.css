@@ -248,8 +248,8 @@ h1 { font-size: 1.4rem; margin: 0; }
 .branch-tree .branch.mark-pruned { opacity: .6; text-decoration: line-through; }
 .branch-tree.preview .branch { cursor: default; }
 .branch-tree.preview .branch[href] { cursor: pointer; }
-#proposals .proposal-legend { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: .75rem; color: var(--muted); }
-#proposals .proposal-legend li::before {
+#proposals .proposal-legend { display: flex; gap: 10px; margin: 0; font-size: .75rem; color: var(--muted); }
+#proposals .proposal-legend span::before {
   content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 4px;
   border: 1.5px solid var(--mark); border-radius: 2px; vertical-align: -.05em;
 }
