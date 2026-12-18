@@ -214,6 +214,7 @@
     const key = event.key.toLowerCase();
     const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.shiftKey);
     if (key !== "z" && !redo) return;
+    if (document.querySelector("#proposals .proposal")) return;
     if (event.target.closest && event.target.closest("input, textarea, [contenteditable]")) return;
     event.preventDefault();
     htmx.ajax("POST", redo ? "/redo" : "/undo", { target: "#history-status", swap: "innerHTML" });

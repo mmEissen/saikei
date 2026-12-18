@@ -2251,6 +2251,33 @@ class TestProposals:
         assert "preview" not in response.text
         assert "mark-" not in response.text
 
+    def test_branch_panel_read_only_while_waiting(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        text = client.get("/branches/3").text
+
+        assert 'aria-label="Title" disabled' in text
+        assert 'aria-label="Goal" disabled' in text
+        assert 'disabled popovertarget="status-menu"' in text
+        assert 'disabled popovertarget="estimate-menu"' in text
+        assert "add-child" not in text
+        assert "edit-details" not in text
+        assert "/prune" not in text
+        assert "Read-only while a proposal waits" in text
+        assert 'aria-label="New thread"' in text
+
+    def test_branch_panel_editable_without_proposal(
+        self, database: pathlib.Path
+    ) -> None:
+        client = web.create_app(database).test_client()
+
+        text = client.get("/branches/3").text
+
+        assert "disabled" not in text
+        assert "add-child" in text
+        assert "Read-only" not in text
+
     def test_index_has_panel(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 

@@ -31,6 +31,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app.add_template_global(core.format_cost, "format_cost")
     app.context_processor(lambda: {"sizes": list(models.Size)})
     engine = db.open_database(database, actor=models.Actor.USER)
+    app.add_template_global(lambda: bool(proposals.pending(engine)), "proposal_waiting")
 
     def render_context() -> dict[str, object]:
         pending = proposals.pending(engine)

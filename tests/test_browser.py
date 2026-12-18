@@ -1154,3 +1154,26 @@ def test_proposal_reject_on_enter_right_after_swap(
     proposal.get_by_role("textbox", name="Reason").press("Enter")
 
     assert waiting.answer().reason == "soon"
+
+
+def test_cmd_z_skipped_while_proposal_waits(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    posts = _record_posts(page)
+    page.goto(live_url)
+    engine = core.open_project(database.parent.parent)
+    core.edit_title(engine, 3, "B changed")
+    engine.dispose()
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    expect(
+        page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    ).to_be_visible()
+
+    page.locator("body").press("ControlOrMeta+z")
+
+    assert not any(url.endswith(("/undo", "/redo")) for url in posts)
+    page.get_by_role("button", name="Accept").click()
+    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+    engine = core.open_project(database.parent.parent)
+    assert core.get_branch(engine, 3).title == "B changed"
+    engine.dispose()
