@@ -1064,7 +1064,7 @@ def test_two_change_proposal_accept(
     )
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
     expect(proposal.get_by_role("listitem")).to_have_text(
-        ['Rename –A #2 to "X"', "Set goal of –B #3: g"]
+        ['✎Rename –A #2 to "X"', "✎Set goal of –B #3: g"]
     )
 
     proposal.get_by_role("button", name="Accept").click()

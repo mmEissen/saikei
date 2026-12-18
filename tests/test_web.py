@@ -2294,6 +2294,26 @@ class TestProposals:
         assert 'A <span class="id">#2</span>' in text
         assert 'class="square n-todo"' in text
 
+    def test_panel_marks_each_change_with_a_glyph(self, database: pathlib.Path) -> None:
+        engine = db.open_database(database)
+        proposals.draft_if_needed(
+            engine, proposals.Step("create_branch", {"parent_id": 2, "title": "N"})
+        )
+        proposals.draft_if_needed(
+            engine, proposals.Step("edit_title", {"branch_id": 3, "title": "X"})
+        )
+        proposals.commit(engine)
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        text = client.get("/proposals").text
+
+        assert '<span class="change-glyph mark-new" aria-hidden="true">+</span>' in text
+        assert (
+            '<span class="change-glyph mark-changed" aria-hidden="true">✎</span>'
+            in text
+        )
+
     def test_index_has_panel(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -2368,7 +2388,11 @@ def test_panel_lists_every_change(database: pathlib.Path) -> None:
 
     response = client.get("/proposals")
 
-    assert '<li>Rename <span class="ref mark-changed">' in response.text
+    assert '</span>Rename <span class="ref mark-changed">' in response.text
     assert 'A <span class="id">#2</span></span> to &#34;X&#34;</li>' in response.text
-    assert '<li>Set goal of <span class="ref mark-changed">' in response.text
+    assert '</span>Set goal of <span class="ref mark-changed">' in response.text
     assert response.text.count(">Accept<") == 1
+
+
+def test_every_operation_has_a_glyph() -> None:
+    assert set(web.CHANGE_GLYPHS) == set(proposals.OPERATIONS)

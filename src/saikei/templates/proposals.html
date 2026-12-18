@@ -11,7 +11,8 @@
   </p>
   <ul class="proposal-summaries">
     {%- for summary in proposal.summaries %}
-    <li>
+    {%- set glyph, mark = change_glyphs[proposal.operations[loop.index0].operation] %}
+    <li><span class="change-glyph mark-{{ mark.value }}" aria-hidden="true">{{ glyph }}</span>
       {%- for part in summary_parts(summary, refs) -%}
       {%- if part is string %}{{ part }}{% else %}<span class="ref{{ ' mark-' ~ part.mark.value if part.mark }}">{{ label(part) }}</span>{% endif -%}
       {%- endfor -%}

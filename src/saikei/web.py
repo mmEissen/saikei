@@ -32,7 +32,9 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     app.add_template_global(core.format_tokens, "format_tokens")
     app.add_template_global(core.format_cost, "format_cost")
     app.add_template_global(_summary_parts, "summary_parts")
-    app.context_processor(lambda: {"sizes": list(models.Size)})
+    app.context_processor(
+        lambda: {"sizes": list(models.Size), "change_glyphs": CHANGE_GLYPHS}
+    )
     engine = db.open_database(database, actor=models.Actor.USER)
     app.add_template_global(lambda: bool(proposals.pending(engine)), "proposal_waiting")
 
@@ -447,6 +449,20 @@ def _summary_parts(text: str, refs: dict[int, layout.Node]) -> list[str | layout
 
 
 _REFERENCE = re.compile(r"#(\d+)")
+
+CHANGE_GLYPHS: dict[str, tuple[str, layout.Mark]] = {
+    "create_branch": ("+", layout.Mark.NEW),
+    "restore_branch": ("↺", layout.Mark.NEW),
+    "prune_branch": ("✂", layout.Mark.PRUNED),
+    "reparent_branch": ("↳", layout.Mark.MOVED),
+    "move_branch": ("↕", layout.Mark.MOVED),
+    "edit_title": ("✎", layout.Mark.CHANGED),
+    "edit_goal": ("✎", layout.Mark.CHANGED),
+    "edit_details": ("✎", layout.Mark.CHANGED),
+    "set_status": ("■", layout.Mark.CHANGED),
+    "edit_estimate": ("◔", layout.Mark.CHANGED),
+}
+"""Per operation, the glyph in front of its line in the proposal panel and its mark."""
 
 
 def _is_local_or_ip(hostname: str) -> bool:

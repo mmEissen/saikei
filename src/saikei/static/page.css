@@ -232,7 +232,8 @@ h1 { font-size: 1.4rem; margin: 0; }
 #proposals .proposal-message { font-size: .8rem; color: var(--danger); }
 #proposals :is(.proposal-legend, .proposal-summaries) { grid-column: 1 / -1; }
 #proposals .proposal-accept { grid-column: 2; }
-#proposals .proposal-summaries { margin: 0; padding-left: 1.2em; line-height: 17px; }
+#proposals .proposal-summaries { margin: 0; padding: 0; list-style: none; line-height: 17px; }
+#proposals .change-glyph { display: inline-block; width: 1.2em; text-align: center; font-weight: 600; color: var(--mark); }
 #proposals .proposal-summaries .ref { cursor: default; margin: 0 2px; }
 #proposals .proposal-reason {
   font: inherit; color: inherit; width: 12em; padding: 2px 6px;
