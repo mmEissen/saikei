@@ -16,7 +16,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import core, db, models
+from saikei import core, db, layout, models
 
 _logger = logging.getLogger(__name__)
 _table = typing.cast("sqlalchemy.Table", models.Proposal.__table__)
@@ -602,3 +602,60 @@ def discard(engine: sqlalchemy.Engine) -> int:
         )
         session.commit()
     return count
+
+
+def _tree_rows(session: sqlalchemy.orm.Session) -> dict[int, tuple[object, ...]]:
+    """Each branch's parent and the columns whose change marks it changed."""
+    rows = session.connection().execute(
+        sqlalchemy.select(
+            _branch.c.id,
+            _branch.c.parent_id,
+            _branch.c.title,
+            _branch.c.goal,
+            _branch.c.details,
+            _branch.c.status,
+            _branch.c.estimate,
+        )
+    )
+    return {row.id: tuple(row)[1:] for row in rows}
+
+
+def preview(
+    engine: sqlalchemy.Engine, proposal: models.Proposal
+) -> list[layout.Node] | None:
+    """The tree as it would be after accepting ``proposal``, each branch marked with how
+    the proposal changes it; pruned branches stay at their place. Changes nothing.
+
+    ``None`` if the tree changed since the proposal was made or a change fails on it.
+    """
+    steps = [Step.from_json(step) for step in proposal.operations]
+    moved_by_rank = {
+        step.arguments["branch_id"] for step in steps if step.operation == "move_branch"
+    }
+    with db.batch(engine, None) as session:
+        if proposal.fingerprint != fingerprint(session):
+            return None
+        visible_before = {node.id for node in core.layout_nodes(session)}
+        before = _tree_rows(session)
+        try:
+            _replay(engine, session, steps, new_tokens=False)
+        except ReplayError:
+            return None
+        session.expire_all()
+        after = _tree_rows(session)
+        pruned = visible_before - {node.id for node in core.layout_nodes(session)}
+        nodes = core.layout_nodes(session, include=pruned)
+        session.rollback()
+
+    def mark(branch_id: int) -> layout.Mark | None:
+        if branch_id in pruned:
+            return layout.Mark.PRUNED
+        if branch_id not in visible_before:
+            return layout.Mark.NEW
+        if before[branch_id][0] != after[branch_id][0] or branch_id in moved_by_rank:
+            return layout.Mark.MOVED
+        if before[branch_id] != after[branch_id]:
+            return layout.Mark.CHANGED
+        return None
+
+    return [dataclasses.replace(node, mark=mark(node.id)) for node in nodes]
