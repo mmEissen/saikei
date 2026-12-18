@@ -13,27 +13,25 @@
   }
 }
 body {
-  margin: 0; padding: 24px max(16px, env(safe-area-inset-left, 0px));
+  margin: 0; padding: 8px max(8px, env(safe-area-inset-left, 0px));
   background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif;
-  display: grid; gap: 12px; height: 100vh; box-sizing: border-box;
-  grid-template-rows: auto 1fr auto;
+  display: grid; gap: 8px; height: 100vh; box-sizing: border-box;
+  grid-template-rows: 1fr auto;
 }
-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-h1 { font-size: 1.4rem; margin: 0; }
-.version { font-size: .8rem; color: var(--muted); }
+.version { margin-left: auto; }
 .status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: .8rem; color: var(--muted); }
 .canvas {
   overflow: auto; min-height: 0; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel);
 }
-.layout { display: flex; gap: 12px; min-height: 0; min-width: 0; }
+.layout { display: flex; min-height: 0; min-width: 0; }
 .layout .canvas { flex: 1; }
 #panel {
   font-size: .85rem; width: var(--panel-width, 360px); flex: none; overflow: auto; box-sizing: border-box; padding: 16px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
 }
 #panel:empty { display: none; }
-.panel-resizer { flex: none; width: 8px; margin: 0 -10px 0 -6px; z-index: 1; cursor: col-resize; touch-action: none; border-radius: 4px; }
+.panel-resizer { flex: none; width: 8px; cursor: col-resize; touch-action: none; border-radius: 4px; }
 .panel-resizer:has(+ #panel:empty) { display: none; }
 .panel-resizer:hover, .panel-resizer:focus-visible, .panel-resizer.dragging { background: var(--edge); outline: none; }
 .branch-panel header { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
@@ -205,7 +203,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   background: none; cursor: pointer;
 }
 .status-bar .compost-button:hover, .status-bar .compost-button:focus-visible { color: var(--fg); background: var(--line); }
-.compost-panel header { justify-content: space-between; margin-bottom: 8px; }
+.compost-panel header { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; margin-bottom: 8px; }
 .compost-panel .compost-hint { font-size: .8em; color: var(--muted); margin: 8px 0; }
 /* One small tree per entry, newest on top; wide ones scroll sideways. The tree's padding
    (layout.PAD, 20px) is pulled in: sideways by #panel's 16px padding, so the tree lines up

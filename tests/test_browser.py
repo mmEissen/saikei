@@ -498,10 +498,10 @@ def test_compost_drag_cancels(
     _prune(database, 2)
     page.goto(live_url)
     _open_compost(page)
-    header = _box(page, "body > header")
+    status_bar = _box(page, ".status-bar")
 
     # Released outside the tree.
-    _drag_from_compost(page, 2, header["x"] + 4, header["y"] + 4)
+    _drag_from_compost(page, 2, status_bar["x"] + 4, status_bar["y"] + 4)
     # Escape mid-drag, then released over a branch.
     box = _box(page, '.compost-branch[data-branch-id="2"]')
     page.mouse.move(box["x"] + 4, box["y"] + box["height"] / 2)
@@ -1265,6 +1265,24 @@ def test_panel_beside_tree_on_narrow_window(
 
     canvas = _box(page, ".canvas")
     assert _box(page, "#panel")["x"] >= canvas["x"] + canvas["width"]
+
+
+def test_page_borders(page: playwright.sync_api.Page, live_url: str) -> None:
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(live_url)
+    _open_panel(page, 2)
+
+    expect(page.locator("h1")).to_have_count(0)
+    canvas = _box(page, ".canvas")
+    assert canvas["x"] == 8
+    assert canvas["y"] == 8
+    version = _box(page, ".status-bar .version")
+    assert abs(version["x"] + version["width"] - (1200 - 8)) <= 1
+    handle = _box(page, ".panel-resizer")
+    panel = _box(page, "#panel")
+    assert handle["x"] == canvas["x"] + canvas["width"]
+    assert panel["x"] == handle["x"] + handle["width"]
+    assert handle["width"] == 8
 
 
 def test_panel_resizer_hidden_when_closed(
