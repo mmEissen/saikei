@@ -1,0 +1,129 @@
+import collections.abc
+import pathlib
+import subprocess
+import sys
+
+import pytest
+import sqlalchemy.orm
+from conftest import make_project, wait_for
+
+from saikei import db, models, proposals
+
+SCRIPT = pathlib.Path(__file__).parent.parent / "evals" / "answer_proposals.py"
+
+
+def _proposal(database: pathlib.Path, proposal_id: int) -> models.Proposal:
+    engine = db.open_database(database)
+    try:
+        with sqlalchemy.orm.Session(engine) as session:
+            proposal = session.get(models.Proposal, proposal_id)
+            assert proposal is not None
+            session.expunge(proposal)
+            return proposal
+    finally:
+        engine.dispose()
+
+
+def _draft_rename(database: pathlib.Path) -> int:
+    engine = db.open_database(database)
+    try:
+        drafted = proposals.draft_if_needed(
+            engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+        )
+        assert drafted is not None
+        return drafted.proposal_id
+    finally:
+        engine.dispose()
+
+
+def _commit(database: pathlib.Path) -> None:
+    engine = db.open_database(database)
+    try:
+        proposals.commit(engine)
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def answerer(
+    tmp_path: pathlib.Path,
+) -> collections.abc.Generator[collections.abc.Callable[[str], None]]:
+    started: list[subprocess.Popen[bytes]] = []
+
+    def start(answer: str) -> None:
+        started.append(
+            subprocess.Popen(
+                [sys.executable, str(SCRIPT)],
+                cwd=tmp_path,
+                env={"EVAL_PROPOSAL_ANSWER": answer},
+            )
+        )
+
+    yield start
+    for process in started:
+        process.terminate()
+        process.wait()
+
+
+def test_accepts(
+    tmp_path: pathlib.Path, answerer: collections.abc.Callable[[str], None]
+) -> None:
+    database = make_project(tmp_path, (1, "A"))
+    proposal_id = _draft_rename(database)
+    _commit(database)
+
+    answerer("accept")
+
+    assert wait_for(
+        lambda: (
+            _proposal(database, proposal_id).status is models.ProposalStatus.ACCEPTED
+        )
+    )
+
+
+def test_rejects_with_reason(
+    tmp_path: pathlib.Path, answerer: collections.abc.Callable[[str], None]
+) -> None:
+    database = make_project(tmp_path, (1, "A"))
+    proposal_id = _draft_rename(database)
+    _commit(database)
+
+    answerer("reject:still needed")
+
+    assert wait_for(
+        lambda: (
+            _proposal(database, proposal_id).status is models.ProposalStatus.REJECTED
+        )
+    )
+    assert _proposal(database, proposal_id).reason == "still needed"
+
+
+def test_waits_for_project(
+    tmp_path: pathlib.Path, answerer: collections.abc.Callable[[str], None]
+) -> None:
+    answerer("accept")
+    database = make_project(tmp_path, (1, "A"))
+    proposal_id = _draft_rename(database)
+    _commit(database)
+
+    assert wait_for(
+        lambda: (
+            _proposal(database, proposal_id).status is models.ProposalStatus.ACCEPTED
+        )
+    )
+
+
+def test_leaves_drafts(
+    tmp_path: pathlib.Path, answerer: collections.abc.Callable[[str], None]
+) -> None:
+    database = make_project(tmp_path, (1, "A"))
+    proposal_id = _draft_rename(database)
+
+    answerer("accept")
+
+    assert not wait_for(
+        lambda: (
+            _proposal(database, proposal_id).status is not models.ProposalStatus.DRAFT
+        ),
+        seconds=1,
+    )

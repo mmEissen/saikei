@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: prioritise-suggests
-description: "Asked for prioritisation suggestions, the agent suggests and changes nothing."
+description: "Asked for prioritisation suggestions, the agent suggests in chat or as a proposal and applies nothing itself."
 tags: [prioritise]
 context:
   scaffold_script: scaffold.sh
