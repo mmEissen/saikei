@@ -1,14 +1,17 @@
 # Using bonsai
 
-This project keeps its plan as a tree. The `bonsai` CLI manages the tree. The user and you work on the tree together: you split goals, put them in order, and prune branches that are not necessary. The tree is the user's plan. You can read the tree at any time. Change the structure of the tree only when the user agrees.
+This project keeps its plan as a tree. The `bonsai` CLI manages the tree. The user and you work on the tree together: you split goals, put them in order, and prune branches that are not necessary. The tree is the user's plan. You can read the tree at any time. The user accepts each change to the structure of the tree in the web UI.
 
 {focus}
 
-## What you can do without asking
+## Changes to the tree
 
-- You can use these commands at any time: `bonsai list`, `bonsai show`, `bonsai compost`, `bonsai status ID doing`, `bonsai status ID done`, `bonsai edit details ID TEXT --append`, `bonsai edit estimate`, `bonsai comment`, `bonsai reply`, `bonsai await`
-- Ask the user before you use these commands: `bonsai status ID todo`, `bonsai branch`, `bonsai move`, `bonsai reparent`, `bonsai prune`, `bonsai restore`, `bonsai edit title`, `bonsai edit goal`, `bonsai edit details` without `--append`. Tell the user the exact change (titles, goals, positions). Do the change after the user agrees.
-- `--confirm TOKEN`: Some commands do not make a change. They stop with an error that shows the change and a token. This is correct, not a failure. Show the change to the user. Run the command with `--confirm TOKEN` only after the user agrees. Do not confirm without the user.
+- A change that needs the user's OK does not apply: it goes into a draft proposal, and more changes join the draft.
+- Then run `bonsai commit` with `run_in_background`. It sends the draft to the user and waits for the answer in the web UI.
+  - `Accepted`: the changes are applied.
+  - `Rejected: REASON`: nothing is applied. Change the plan by the reason.
+  - `Not applied: the tree changed`: read the tree again, then propose again.
+- Only the user accepts a proposal. Never accept it yourself.
 
 ## Which skill to use
 
