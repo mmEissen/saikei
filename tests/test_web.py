@@ -1183,6 +1183,16 @@ class TestStatusSquareSize:
         assert "width: .9em; height: .9em;" in square
 
 
+class TestDetailsFieldFont:
+    def test_monospace(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        css = client.get("/static/page.css").get_data(as_text=True)
+
+        rule = css.split(".details-field { font-family:", 1)[1].split("}", 1)[0]
+        assert "monospace" in rule
+
+
 class TestPruneInFooter:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()

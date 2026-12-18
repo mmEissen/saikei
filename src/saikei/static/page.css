@@ -150,6 +150,7 @@ h1 { font-size: 1.4rem; margin: 0; }
   display: block; width: calc(100% + 10px); min-height: 3lh; resize: none;
   field-sizing: content; font-size: .9em; line-height: 1.5;
 }
+.details-field { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }
 .details-field[hidden] { display: none; }
 .markdown { font-size: .9em; line-height: 1.5; overflow-wrap: anywhere; }
 .markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1.05em; margin: .8em 0 .3em; }
