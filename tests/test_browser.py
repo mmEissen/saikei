@@ -1177,3 +1177,24 @@ def test_cmd_z_skipped_while_proposal_waits(
     engine = core.open_project(database.parent.parent)
     assert core.get_branch(engine, 3).title == "B changed"
     engine.dispose()
+
+
+def test_proposal_summaries_use_full_width(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database,
+        ("create_branch", {"parent_id": 2, "title": "A rather long new branch title"}),
+        ("edit_title", {"branch_id": 3, "title": "Another fairly long title here"}),
+    )
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    expect(proposal).to_be_visible()
+
+    form = _box(page, ".proposal")
+    summaries = _box(page, ".proposal-summaries")
+    assert summaries["width"] > 0.8 * form["width"]
+    assert summaries["height"] < 3 * 20
+
+    page.get_by_role("button", name="Reject").click()
+    waiting.answer()
