@@ -72,21 +72,6 @@ class TestLayoutTree:
             branches[2].label
         )
 
-    def test_tied_siblings_enter_from_below(self) -> None:
-        nodes = _nodes((1, None, 0), (2, 1, -1), (3, 1, -1))
-
-        tree = layout.layout_tree(nodes)
-
-        branches = _by_id(tree)
-        gap_below = f"{branches[2].y + layout.ROW / 2:g}"
-        for branch_id in (2, 3):
-            d = _incoming(tree, branch_id)
-            assert gap_below in re.findall(r"-?\d+(?:\.\d+)?", d)
-            assert _end_point(d) == (
-                branches[branch_id].x - layout.NODE / 2,
-                branches[branch_id].y,
-            )
-
     def test_every_edge_ends_at_child_left_edge(self) -> None:
         tree = layout.layout_tree(INTERLEAVE)
 
@@ -170,15 +155,12 @@ def _assert_layout_rules(tree: layout.Tree, nodes: list[layout.Node]) -> None:
         parent_id = parent[branch.id]
         assert parent_id is not None
         p = branches[parent_id]
-        tied = any(
-            branches[s].row == branch.row for s in children[p.id] if s != branch.id
-        )
         # child above parent
         assert branch.row < p.row
         # trunk corner never inside another branch's square or label
         assert not any(a <= p.col <= b for a, b, _ in spans_on(branch.row, branch.id))
         # single-child incoming edge never runs over another branch's square or label
-        assert tied or not any(
+        assert not any(
             a < branch.col and b > p.col for a, b, _ in spans_on(branch.row, branch.id)
         )
     # no trunk runs through another branch's square

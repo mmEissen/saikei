@@ -378,8 +378,8 @@
     });
   }
 
-  // Drag a branch up or down to reprioritise it. Drop spots are rows (tie) and the gaps
-  // between rows (new row); spots below the parent's row or in the done rows are not offered,
+  // Drag a branch up or down to reprioritise it. Drop spots are the gaps between rows
+  // (new row); spots below the parent's row or in the done rows are not offered,
   // so the nearest allowed spot is used. Dropping onto another branch (its square or label)
   // reparents under it instead; the branch itself, its descendants, done branches and its
   // current parent are not offered. Holding shift drags the open sub-branches along: they
@@ -418,13 +418,7 @@
       }
       if (branch.getAttribute("data-status") === "done") lowestDone = Math.max(lowestDone, row);
     }
-    const aloneInRow = rows[ownRow].others.length === 0;
     const spots = [];
-    rows.forEach((row, r) => {
-      if (r > lowestDone && r < parentRow && row.others.length) {
-        spots.push({ y: row.centre, placement: "tie", target: row.others[0], row: r, unchanged: r === ownRow });
-      }
-    });
     // Gap i is a new row between rows i-1 and i.
     for (let i = lowestDone + 1; i <= parentRow; i++) {
       const above = rows[i - 1];
@@ -434,7 +428,7 @@
         ? { placement: "below", target: above.others[0] }
         : { placement: "above", target: below.others[0] };
       if (!move.target) continue;
-      spots.push({ y, gap: true, ...move, unchanged: aloneInRow && (i === ownRow || i === ownRow + 1) });
+      spots.push({ y, ...move, unchanged: i === ownRow || i === ownRow + 1 });
     }
     return spots;
   }
@@ -482,7 +476,7 @@
       // Behind the branches, so the dragged branch stays on top.
       tree.querySelector(".edges").after(indicator);
     }
-    const height = spot.gap ? 4 : 12;
+    const height = 4;
     indicator.style.top = `${spot.y - height / 2}px`;
     indicator.style.height = `${height}px`;
   }
