@@ -10,10 +10,6 @@
   <script src="/static/sse.js"></script>
 </head>
 <body>
-  <header>
-    <h1>{{ root_title }}</h1>
-    <span class="version">saikei {{ version }}</span>
-  </header>
   <div class="layout" hx-ext="sse" sse-connect="/events">
     <main id="tree-scroll" class="canvas">
       {#- Any commit fires tree-changed: skip the refresh while a reason is being typed, or it is lost. #}
@@ -31,6 +27,7 @@
     <button type="button" id="compost-button" class="compost-button" hx-get="/compost" hx-target="#panel">Compost</button>
     <span id="move-status" class="save-status" aria-live="polite"></span>
     <span id="history-status" class="save-status" role="status"></span>
+    <span class="version">saikei {{ version }}</span>
   </div>
   <script src="/static/page.js"></script>
 </body>

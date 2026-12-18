@@ -610,7 +610,7 @@ class TestIndex:
 
         assert response.status_code == 200
         body = response.get_data(as_text=True)
-        assert "<h1>Root</h1>" in body
+        assert "<title>Root · saikei</title>" in body
         assert saikei.__version__ in body
         assert "<svg" in body
 
