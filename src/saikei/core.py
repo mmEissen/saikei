@@ -192,7 +192,7 @@ def create_branch(
     """Branch a new to-do sub-branch off ``parent_id`` and return its id.
 
     The new branch ranks directly above its parent: every branch ranked higher than the parent
-    moves up one step, keeping their order and ties, and the new branch takes the freed step.
+    moves up one step, keeping their order, and the new branch takes the freed step.
 
     Raises
     ------
@@ -221,8 +221,6 @@ class Placement(enum.StrEnum):
     """A new row directly above the target's row."""
     BELOW = "below"
     """A new row directly below the target's row."""
-    TIE = "tie"
-    """Into the target's row."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -244,7 +242,7 @@ def move_branch(
     Only visible branches (see ``tree_nodes``) take part; a row is a distinct rank among them.
     Two clamps keep the tree valid: the branch goes no lower than directly above its parent's
     row and no higher than directly below the lowest done row. Descendants that end up at or
-    below the branch are lifted into new rows directly above it, keeping their order and ties;
+    below the branch are lifted into new rows directly above it, keeping their order;
     every other branch keeps its row. With ``with_descendants``, all its open descendants
     move into rows directly above it instead (see ``_place``). Visible branches are
     renumbered (rank = row index), others keep their rank.
@@ -289,23 +287,15 @@ def move_branch(
             default=-1,
         )
         target_row = row_index[target_id]
-        # A tie lands in row `target_row`; a new row is inserted before row `position`.
-        tie = placement is Placement.TIE
         position = target_row + 1 if placement is Placement.BELOW else target_row
         message: str | None = None
-        if target_row <= lowest_done_row if tie else position <= lowest_done_row:
-            tie, position = False, lowest_done_row + 1
+        if position <= lowest_done_row:
+            position = lowest_done_row + 1
             message = "placed directly below the done branches"
-        if target_row >= parent_row if tie else position > parent_row:
-            tie, position = False, parent_row
+        if position > parent_row:
+            position = parent_row
             message = f"placed directly above parent #{branch.parent_id}"
-        _place(
-            rows,
-            branch,
-            target_row if tie else position,
-            tie=tie,
-            with_descendants=with_descendants,
-        )
+        _place(rows, branch, position, with_descendants=with_descendants)
         session.commit()
         return MoveResult(message)
 
@@ -315,20 +305,16 @@ def _place(
     branch: models.Branch,
     row: int,
     *,
-    tie: bool,
     with_descendants: bool = False,
 ) -> None:
-    """Put ``branch`` into ``rows[row]`` (``tie``) or a new row before index ``row``, then
-    lift its descendants at or below it into new rows directly above it (keeping their order
-    and ties) and renumber every row (rank = row index). ``rows`` must not hold ``branch``.
+    """Put ``branch`` into a new row before index ``row``, then lift its descendants at or
+    below it into new rows directly above it (keeping their order) and renumber every row
+    (rank = row index). ``rows`` must not hold ``branch``.
 
     With ``with_descendants``, every open descendant is lifted, wherever it is, so the branch
     and its sub-branches form one block; rows left empty are dropped. Done branches never move.
     """
-    if tie:
-        rows[row].append(branch)
-    else:
-        rows.insert(row, [branch])
+    rows.insert(row, [branch])
 
     descendants = _descendant_ids(branch.id, rows)
     lifted: list[list[models.Branch]] = []
@@ -529,7 +515,7 @@ def set_status(
                 ),
                 default=-1,
             )
-            _place(others, branch, lowest_done_row + 1, tie=False)
+            _place(others, branch, lowest_done_row + 1)
         session.commit()
         return change
 
@@ -734,7 +720,7 @@ def reparent_branch(
             row for row in ([b for b in r if b is not branch] for r in rows) if row
         ]
         parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, branch, parent_row, tie=False, with_descendants=with_descendants)
+        _place(others, branch, parent_row, with_descendants=with_descendants)
         session.commit()
         return reparent
 
@@ -776,7 +762,7 @@ def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) ->
             if row
         ]
         parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, branch, parent_row, tie=False, with_descendants=True)
+        _place(others, branch, parent_row, with_descendants=True)
         session.commit()
 
 
@@ -845,7 +831,7 @@ def _rows(session: sqlalchemy.orm.Session) -> list[list[models.Branch]]:
 @dataclasses.dataclass(frozen=True)
 class BranchView:
     """One line of the priority list. ``rank`` is renumbered over the listed branches: 0 is the
-    highest priority, tied branches share a number."""
+    highest priority."""
 
     rank: int
     id: int

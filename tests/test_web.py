@@ -76,19 +76,6 @@ class TestTree:
         assert 'aria-label="Branch tree"' in body
         assert 'hx-get="/branches/1"' in body
 
-    def test_ties(
-        self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
-    ) -> None:
-        database = make_project(tmp_path, (1, "A"), (1, "B"), (1, "C"))
-        _set(database, 2, rank=-5)
-        _set(database, 3, rank=-5)
-
-        body = (
-            web.create_app(database).test_client().get("/tree").get_data(as_text=True)
-        )
-
-        assert body == html_snapshot
-
     def test_interleaving_branches(
         self, tmp_path: pathlib.Path, html_snapshot: syrupy.assertion.SnapshotAssertion
     ) -> None:

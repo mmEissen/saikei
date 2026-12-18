@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0018"
+        assert _current_revision(engine) == _head(engine) == "0019"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -671,3 +671,35 @@ def test_proposal_ids_never_reused(tmp_path: pathlib.Path) -> None:
         ).scalar_one()
 
     assert "AUTOINCREMENT" in sql
+
+
+class TestNoTiesMigration:
+    """0019: every branch has its own rank."""
+
+    def test_splits_ties_and_clears_history(self, tmp_path: pathlib.Path) -> None:
+        engine = sqlalchemy.create_engine(f"sqlite:///{tmp_path / 'bonsai.db'}")
+        alembic.command.upgrade(db.alembic_config(engine), "0018")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (id, parent_id, title, goal, details, status, rank,"
+                " created_at, updated_at) VALUES"
+                " (1, NULL, 'Root', '', '', 'doing', 0, '2026-01-01', '2026-01-01'),"
+                " (2, 1, 'A', '', '', 'todo', -1, '2026-01-01', '2026-01-01'),"
+                " (3, 1, 'B', '', '', 'todo', -1, '2026-01-01', '2026-01-01'),"
+                " (4, 2, 'C', '', '', 'todo', -2, '2026-01-01', '2026-01-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'user', '2026-01-01', 0, '[]')"
+            )
+
+        alembic.command.upgrade(db.alembic_config(engine), "0019")
+
+        with engine.connect() as connection:
+            ranks = connection.exec_driver_sql(
+                "SELECT id, rank FROM branch ORDER BY rank"
+            ).all()
+            changes = connection.exec_driver_sql("SELECT count(*) FROM change").scalar()
+        assert [branch_id for branch_id, _ in ranks] == [4, 2, 3, 1]
+        assert len({rank for _, rank in ranks}) == 4
+        assert changes == 0

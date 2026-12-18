@@ -18,7 +18,6 @@ ROOT_NODE = 13
 PAD = 20
 RADIUS = 4
 CHAR_WIDTH = 5.6
-TIE_RISE_OFFSET = 5
 ESTIMATE_SLOT = 12
 """Fixed width of the estimate pie (or dash) between square and title."""
 
@@ -267,28 +266,13 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
 
 
 def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
-    """Stem out of the parent's top edge; each child entered from its left edge.
-
-    A single child on its row: the stem turns right at the child's row. Several children of
-    this parent on one row (tied siblings): a fork leaves the stem in the gap below that
-    row and rises just left of each, kinking right into its left edge.
-    """
+    """Stem out of the parent's top edge; each child entered from its left edge, the stem
+    turning right at the child's row."""
     tx = parent.x
-    by_row: dict[int, list[PlacedBranch]] = {}
-    for child in children:
-        by_row.setdefault(child.row, []).append(child)
-    tied_rows = {row for row, group in by_row.items() if len(group) > 1}
-
-    def end(child: PlacedBranch) -> float:
-        return child.y + ROW / 2 + 3 if child.row in tied_rows else child.y + RADIUS
-
     parent_size = ROOT_NODE if parent.is_root else NODE
-    stem_top = min(end(child) for child in children)
+    stem_top = min(child.y + RADIUS for child in children)
     edges = [Edge(None, f"M{_n(tx)} {_n(parent.y - parent_size / 2)} V{_n(stem_top)}")]
-
     for child in children:
-        if child.row in tied_rows:
-            continue
         y = child.y
         edges.append(
             Edge(
@@ -297,42 +281,4 @@ def _edges(parent: PlacedBranch, children: list[PlacedBranch]) -> list[Edge]:
                 f" H{_n(child.x - NODE / 2)}",
             )
         )
-
-    for row in sorted(tied_rows):
-        group = sorted(by_row[row], key=lambda g: g.col)
-        y = group[0].y
-        y_gap = y + ROW / 2
-
-        last = group[-1]
-        lx = _tie_rise_x(last)
-        if y_gap + 3 == stem_top:
-            start = f"M{_n(tx)} {_n(y_gap + 3)} Q{_n(tx)} {_n(y_gap)} {_n(tx + 3)} {_n(y_gap)}"
-        else:
-            start = f"M{_n(tx)} {_n(y_gap)}"
-        edges.append(
-            Edge(
-                last.id,
-                f"{start} H{_n(lx - 3)} Q{_n(lx)} {_n(y_gap)} {_n(lx)} {_n(y_gap - 3)} {_tie_kink(last, y)}",
-            )
-        )
-        for child in group[:-1]:
-            edges.append(
-                Edge(
-                    child.id,
-                    f"M{_n(_tie_rise_x(child))} {_n(y_gap)} {_tie_kink(child, y)}",
-                )
-            )
     return edges
-
-
-def _tie_rise_x(child: PlacedBranch) -> float:
-    """x where a tie fork rises, just left of the tied branch's square."""
-    return child.x - NODE / 2 - TIE_RISE_OFFSET
-
-
-def _tie_kink(child: PlacedBranch, y: float) -> str:
-    """Rise to the branch's row, then turn right into its left edge."""
-    r = _tie_rise_x(child)
-    return (
-        f"V{_n(y + 3)} Q{_n(r)} {_n(y)} {_n(r + 3)} {_n(y)} H{_n(child.x - NODE / 2)}"
-    )

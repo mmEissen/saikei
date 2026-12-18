@@ -255,19 +255,23 @@ def test_drag_onto_descendant_does_not_reparent(
     assert _parent_of(database, 2) == 1
 
 
-def test_drag_next_to_node_still_ties(
+def test_drag_onto_row_makes_new_row(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
     page.goto(live_url)
     a_box = _box(page, 'a.branch[data-branch-id="2"]')
     tree_box = _box(page, ".branch-tree")
-    row = page.locator('a.branch[data-branch-id="2"]').get_attribute("data-row")
 
     _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2)
 
-    expect(page.locator('a.branch[data-branch-id="3"]')).to_have_attribute(
-        "data-row", row or ""
-    )
+    expect(page.locator("#move-status")).to_have_text(re.compile("Moved|placed"))
+    rows = {
+        branch_id: page.locator(
+            f'a.branch[data-branch-id="{branch_id}"]'
+        ).get_attribute("data-row")
+        for branch_id in (2, 3)
+    }
+    assert rows[2] != rows[3]
     assert _parent_of(database, 3) == 1
 
 
