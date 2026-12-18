@@ -594,16 +594,30 @@ def bind(
         if port is not None:
             raise PortInUseError(port) from error
         listening = _listen(host, 0)
+    app = create_app(database)
+    app.debug = False
     with listening:
         return werkzeug.serving.make_server(
-            host,
-            listening.getsockname()[1],
-            create_app(database),
-            threaded=True,
-            fd=listening.fileno(),
+            host, listening.getsockname()[1], app, threaded=True, fd=listening.fileno()
         )
 
 
 def _listen(host: str, port: int) -> socket.socket:
+    """Listen on ``port``; raise ``EADDRINUSE`` when a server already answers there.
+
+    The answer check catches what ``SO_REUSEADDR`` lets through on macOS: a bind on
+    127.0.0.1 succeeds while another server listens on 0.0.0.0, and the reverse.
+    """
+    if port and _answers(host, port):
+        raise OSError(errno.EADDRINUSE, f"port {port} is in use")
     family = werkzeug.serving.select_address_family(host, port)
     return socket.create_server((host, port), family=family)
+
+
+def _answers(host: str, port: int) -> bool:
+    target = {"0.0.0.0": "127.0.0.1", "::": "::1", "": "127.0.0.1"}.get(host, host)
+    try:
+        socket.create_connection((target, port), timeout=0.5).close()
+    except OSError:
+        return False
+    return True

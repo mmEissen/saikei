@@ -807,6 +807,24 @@ class TestBind:
             thread.join()
             server.server_close()
 
+    def test_port_taken_on_other_address_raises(
+        self, database: pathlib.Path, busy_port: int
+    ) -> None:
+        with pytest.raises(web.PortInUseError, match=str(busy_port)):
+            web.bind(database, "0.0.0.0", busy_port)
+
+    def test_debug_off_despite_environment(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FLASK_DEBUG", "1")
+
+        server = web.bind(database, "127.0.0.1", 0)
+
+        try:
+            assert server.app.debug is False
+        finally:
+            server.server_close()
+
     def test_explicit_port_taken_raises(
         self, database: pathlib.Path, busy_port: int
     ) -> None:

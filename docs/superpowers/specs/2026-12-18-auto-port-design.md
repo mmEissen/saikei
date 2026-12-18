@@ -18,4 +18,4 @@ Run several web UIs at once, one per project: `bonsai ui` picks a free port by i
 - B. Port derived from the project folder: stable bookmarks; rejected.
 
 ## How (builder's call, stated)
-- `web` binds with `werkzeug.serving.make_server` (already used by the test fixture) instead of `Flask.run`, so the bound port is known before serving; debug stays off (make_server never reads `FLASK_DEBUG`).
+- `web` binds with `werkzeug.serving.make_server` (already used by the test fixture) instead of `Flask.run`, so the bound port is known before serving; debug is forced off (`app.debug = False`; Flask reads `FLASK_DEBUG` on creation). Before binding, a connect check treats a port where a server already answers as in use (macOS `SO_REUSEADDR` lets 127.0.0.1 and 0.0.0.0 binds overlap).
