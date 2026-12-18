@@ -503,6 +503,7 @@
     if (event.button !== 0 || drag) return;
     const g = event.target.closest && event.target.closest(".branch-tree .branch");
     if (!g || g.getAttribute("data-status") === "done" || !g.getAttribute("data-parent-id")) return;
+    if (g.closest(".preview")) return;
     const tree = g.closest(".branch-tree");
     drag = {
       g, tree, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
@@ -618,7 +619,7 @@
   document.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || drag || compostDrag) return;
     const label = event.target.closest && event.target.closest(".compost-panel .compost-branch");
-    if (!label) return;
+    if (!label || document.querySelector(".branch-tree.preview")) return;
     event.preventDefault();
     compostDrag = {
       label, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,

@@ -33,13 +33,16 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     engine = db.open_database(database, actor=models.Actor.USER)
 
     def render_context() -> dict[str, object]:
-        nodes = core.tree_nodes(engine)
+        pending = proposals.pending(engine)
+        preview = proposals.preview(engine, pending[0]) if pending else None
+        nodes = core.tree_nodes(engine) if preview is None else preview
         root_title = next((n.title for n in nodes if n.parent_id is None), "saikei")
         return {
             "tree": layout.layout_tree(nodes),
+            "preview": preview is not None,
             "root_title": root_title,
             "version": core.version(),
-            "proposals": proposals.pending(engine),
+            "proposals": pending,
         }
 
     @app.get("/")

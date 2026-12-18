@@ -238,3 +238,21 @@ h1 { font-size: 1.4rem; margin: 0; }
 }
 #proposals .proposal-accept { border-color: var(--done); }
 #proposals button:hover, #proposals button:focus-visible { background: var(--line); }
+
+/* A pending proposal's result: each changed branch outlined in its mark's colour. */
+.branch-tree .branch:is(.mark-new, .mark-moved, .mark-changed, .mark-pruned) { outline: 1.5px solid var(--mark); outline-offset: 0; }
+.mark-new { --mark: var(--done); }
+.mark-moved { --mark: var(--todo); }
+.mark-changed { --mark: var(--doing); }
+.mark-pruned { --mark: var(--faint); }
+.branch-tree .branch.mark-pruned { opacity: .6; text-decoration: line-through; }
+.branch-tree.preview .branch { cursor: default; }
+.branch-tree.preview .branch[href] { cursor: pointer; }
+#proposals .proposal-legend { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: .75rem; color: var(--muted); }
+#proposals .proposal-legend li::before {
+  content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 4px;
+  border: 1.5px solid var(--mark); border-radius: 2px; vertical-align: -.05em;
+}
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

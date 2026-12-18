@@ -2233,6 +2233,24 @@ class TestProposals:
         assert response.status_code == 200
         assert "Accept" not in response.text
 
+    def test_tree_shows_preview_marks(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.get("/tree")
+
+        assert 'class="branch-tree preview"' in response.text
+        assert 'class="ref branch mark-changed"' in response.text
+        assert ">X <" in response.text
+
+    def test_tree_without_proposal_has_no_preview(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.get("/tree")
+
+        assert "preview" not in response.text
+        assert "mark-" not in response.text
+
     def test_index_has_panel(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 

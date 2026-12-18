@@ -1072,3 +1072,41 @@ def test_two_change_proposal_accept(
     expect(proposal).to_have_count(0)
     expect(page.locator("#tree")).to_contain_text("X")
     assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+
+
+def test_proposal_preview_marks(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database,
+        ("create_branch", {"parent_id": 2, "title": "N"}),
+        ("edit_title", {"branch_id": 3, "title": "X"}),
+    )
+    preview = page.get_by_role("group", name="Branch tree after the proposal")
+    expect(preview.locator('a.branch[data-branch-id="5"]')).to_contain_text("(new)")
+    expect(preview.locator('a.branch[data-branch-id="3"]')).to_contain_text("(changed)")
+    expect(page.locator(".proposal-legend")).to_contain_text("New")
+
+    page.get_by_role("button", name="Accept").click()
+
+    expect(page.get_by_role("group", name="Branch tree", exact=True)).to_be_visible()
+    expect(page.locator('[class*="mark-"]')).to_have_count(0)
+    waiting.answer()
+
+
+def test_proposal_preview_no_drag(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
+    expect(page.locator(".branch-tree.preview")).to_be_visible()
+
+    _drag_to(page, 2, *_below_b(page), shift=True)
+
+    expect(
+        page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    ).to_be_visible()
+    assert (_row(page, 4), _row(page, 2)) == (0, 1)
+    page.get_by_role("button", name="Reject").click()
+    waiting.answer()

@@ -7,6 +7,12 @@
     <li>{{ summary }}</li>
     {%- endfor %}
   </ul>
+  <ul class="proposal-legend" aria-label="Marks in the tree">
+    <li class="mark-new">New</li>
+    <li class="mark-moved">Moved</li>
+    <li class="mark-changed">Changed</li>
+    <li class="mark-pruned">Pruned</li>
+  </ul>
   <button type="button" class="proposal-accept" hx-post="/proposals/{{ proposal.id }}/accept">Accept</button>
   <input type="text" name="reason" class="proposal-reason" aria-label="Reason" placeholder="Reason…">
   <button type="submit" class="proposal-reject">Reject</button>
