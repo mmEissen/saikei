@@ -1,6 +1,6 @@
 # saikei
 
-My project management tool for working with coding agents.
+My project management tool for working with coding agents. 100% vibe coded because 🤷‍♀️
 
 ## Install
 
