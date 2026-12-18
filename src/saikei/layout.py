@@ -6,6 +6,7 @@ A port of the reference mockup (``docs/mockups/goal-tree.html``); the rules are 
 
 import collections.abc
 import dataclasses
+import enum
 import math
 
 from saikei import models
@@ -28,6 +29,15 @@ _STEM = "V"
 _EDGE = "H"
 
 
+class Mark(enum.StrEnum):
+    """How a pending proposal changes a branch."""
+
+    NEW = "new"
+    MOVED = "moved"
+    CHANGED = "changed"
+    PRUNED = "pruned"
+
+
 @dataclasses.dataclass(frozen=True)
 class Node:
     id: int
@@ -38,6 +48,7 @@ class Node:
     awaiting: bool = False
     """Whether the agent waits for the user's reply on one of the branch's threads."""
     estimate: models.Size | None = None
+    mark: Mark | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,6 +67,7 @@ class PlacedBranch:
     is_root: bool
     awaiting: bool = False
     estimate: models.Size | None = None
+    mark: Mark | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -235,6 +247,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             is_root=node.parent_id is None,
             awaiting=node.awaiting,
             estimate=node.estimate,
+            mark=node.mark,
         )
         for node in nodes
     )

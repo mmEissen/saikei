@@ -1,5 +1,6 @@
 """Shared actions. The CLI and the web UI both call these; neither holds logic of its own."""
 
+import collections.abc
 import dataclasses
 import datetime
 import enum
@@ -1111,16 +1112,27 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
     """Return the branches to draw in the tree: all statuses, without pruned branches and anything
     below them, highest priority first."""
     with sqlalchemy.orm.Session(engine) as session:
-        branches = {
-            branch.id: branch
-            for branch in session.scalars(sqlalchemy.select(models.Branch))
-        }
-        waiting = session.execute(
-            sqlalchemy.select(
-                models.Thread.branch_id, models.Thread.awaiting_pid
-            ).where(models.Thread.awaiting_pid.is_not(None))
+        return layout_nodes(session)
+
+
+def layout_nodes(
+    session: sqlalchemy.orm.Session,
+    *,
+    include: collections.abc.Set[int] = frozenset(),
+) -> list[layout.Node]:
+    """``tree_nodes`` read in ``session``; branches in ``include`` are kept even if pruned
+    or below a pruned branch."""
+    branches = {
+        branch.id: branch
+        for branch in session.scalars(sqlalchemy.select(models.Branch))
+    }
+    waiting = session.execute(
+        sqlalchemy.select(models.Thread.branch_id, models.Thread.awaiting_pid).where(
+            models.Thread.awaiting_pid.is_not(None)
         )
-        awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
+    )
+    awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
+    shown = {b.id for b in _visible(branches)} | (include & branches.keys())
     return [
         layout.Node(
             id=g.id,
@@ -1131,7 +1143,8 @@ def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
             awaiting=g.id in awaiting,
             estimate=g.estimate,
         )
-        for g in _visible(branches)
+        for g in sorted(branches.values(), key=lambda b: (b.rank, b.id))
+        if g.id in shown
     ]
 
 
