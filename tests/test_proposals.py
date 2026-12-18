@@ -666,3 +666,16 @@ def test_create_branch_summary_names_new_id(engine: sqlalchemy.Engine) -> None:
     ).proposal_id
 
     assert _proposal(engine, proposal_id).summaries == ["Add #5 under #2"]
+
+
+def test_accept_stored_tie_move_is_stale(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    proposal_id = _insert_pending(
+        engine,
+        proposals.Step(
+            "move_branch", {"branch_id": 3, "placement": "tie", "target_id": 2}
+        ),
+    )
+
+    assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE

@@ -197,7 +197,6 @@ def branch(parent_id: int, title: str, goal: str) -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 @click.option("--above", type=int, metavar="OTHER", help="New row above OTHER's row.")
 @click.option("--below", type=int, metavar="OTHER", help="New row below OTHER's row.")
-@click.option("--tie", type=int, metavar="OTHER", help="Into OTHER's row.")
 @click.option(
     "--with-children",
     is_flag=True,
@@ -207,10 +206,9 @@ def move(
     branch_id: int,
     above: int | None,
     below: int | None,
-    tie: int | None,
     with_children: bool,
 ) -> None:
-    """Move branch ID to a new row above or below OTHER's row, or into OTHER's row (--tie).
+    """Move branch ID to a new row above or below OTHER's row.
 
     A branch stays above its parent and below the done branches; sub-branches that would end
     up below it move up with it (all of them with --with-children). Prints a note when the
@@ -221,12 +219,11 @@ def move(
         for placement, target in (
             (core.Placement.ABOVE, above),
             (core.Placement.BELOW, below),
-            (core.Placement.TIE, tie),
         )
         if target is not None
     ]
     if len(given) != 1:
-        raise click.UsageError("give exactly one of --above, --below, --tie")
+        raise click.UsageError("give exactly one of --above, --below")
     [(placement, target_id)] = given
     engine = _open_project()
     try:
@@ -389,8 +386,7 @@ def restore(branch_id: int, parent_id: int) -> None:
 def list_(include_done: bool) -> None:
     """List branches by priority, highest first (to do and doing; --all adds done).
 
-    RANK is renumbered over the listed branches: 0 is the highest priority, equal numbers are
-    tied.
+    RANK is renumbered over the listed branches: 0 is the highest priority.
     """
     engine = _open_project()
     try:

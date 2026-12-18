@@ -878,9 +878,6 @@ class TestMove:
                 ["2", "--below", "3"], [(0, 4), (1, 3), (2, 2), (3, 1)], id="below"
             ),
             pytest.param(
-                ["3", "--tie", "2"], [(0, 4), (1, 2), (1, 3), (2, 1)], id="tie"
-            ),
-            pytest.param(
                 ["2", "--below", "3", "--with-children"],
                 [(0, 3), (1, 4), (2, 2), (3, 1)],
                 id="with_children",
@@ -913,7 +910,7 @@ class TestMove:
         "args",
         [
             pytest.param(["3"], id="none"),
-            pytest.param(["3", "--above", "2", "--tie", "4"], id="two"),
+            pytest.param(["3", "--above", "2", "--below", "4"], id="two"),
         ],
     )
     def test_requires_exactly_one_option(
@@ -932,7 +929,7 @@ class TestMove:
             pytest.param(["99", "--above", "2"], "does not exist", id="missing"),
             pytest.param(["1", "--above", "2"], "trunk cannot be moved", id="trunk"),
             pytest.param(["5", "--above", "2"], "keep their place", id="done"),
-            pytest.param(["2", "--tie", "2"], "relative to itself", id="same"),
+            pytest.param(["2", "--above", "2"], "relative to itself", id="same"),
             pytest.param(["6", "--above", "2"], "is pruned", id="pruned"),
         ],
     )
@@ -1122,6 +1119,13 @@ class TestPrune:
 
         assert result.exit_code == 1
         assert message in result.output
+
+
+def test_no_tie_option(project: pathlib.Path) -> None:
+    result = click.testing.CliRunner().invoke(cli.main, ["move", "3", "--tie", "2"])
+
+    assert result.exit_code == 2
+    assert "No such option '--tie'" in result.output
 
 
 @pytest.mark.parametrize("command", ["undo", "redo"])

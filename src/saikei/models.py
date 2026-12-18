@@ -93,7 +93,7 @@ class Branch(Base):
         sqlalchemy.Enum(Size, native_enum=False, values_callable=_enum_values)
     )
     rank: sqlalchemy.orm.Mapped[int]
-    """Priority: lower is higher priority, equal ranks are tied."""
+    """Priority: lower is higher priority; visible branches have distinct ranks."""
     pruned_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=utc_now

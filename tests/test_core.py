@@ -212,19 +212,6 @@ class TestCreateGoal:
         assert ranks == {"Root": 0, "B": -1, "A": -2, "C": -3}
         assert sorted(ranks, key=ranks.__getitem__) == ["C", "A", "B", "Root"]
 
-    def test_keeps_ties(self, project_engine: sqlalchemy.Engine) -> None:
-        root_id = _root_id(project_engine)
-        core.create_branch(project_engine, root_id, "A")
-        core.create_branch(project_engine, root_id, "B")
-        _update(project_engine, "A", rank=-5)
-        _update(project_engine, "B", rank=-5)
-
-        core.create_branch(project_engine, root_id, "C")
-
-        ranks = _ranks(project_engine)
-        assert ranks["A"] == ranks["B"]
-        assert ranks["A"] < ranks["C"] == -1
-
     def test_refuses_missing_parent(self, project_engine: sqlalchemy.Engine) -> None:
         before = _ranks(project_engine)
 
@@ -363,17 +350,6 @@ class TestListGoals:
         views = core.list_branches(project_engine, include_done=True)
 
         assert [v.title for v in views] == ["B", "Root"]
-
-    def test_dense_rank_for_ties(
-        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
-    ) -> None:
-        _update(project_engine, "A", rank=-5)
-        _update(project_engine, "B", rank=-5)
-
-        views = core.list_branches(project_engine)
-
-        assert [v.rank for v in views] == [0, 0, 1]
-        assert [v.id for v in views] == [tree["A"], tree["B"], tree["Root"]]
 
 
 class TestGetGoal:
@@ -1096,13 +1072,6 @@ class TestMoveBranch:
                 id="below",
             ),
             pytest.param(
-                "x1",
-                "tie",
-                "c2",
-                [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]],
-                id="tie",
-            ),
-            pytest.param(
                 "B",
                 "above",
                 "c2",
@@ -1115,13 +1084,6 @@ class TestMoveBranch:
                 "c2",
                 [["x1"], ["X"], ["c2"], ["c1"], ["B"], ["Root"]],
                 id="to_top",
-            ),
-            pytest.param(
-                "B",
-                "tie",
-                "c1",
-                [["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]],
-                id="tie_with_own_child_lifts_it",
             ),
             pytest.param(
                 "x1",
@@ -1155,29 +1117,6 @@ class TestMoveBranch:
 
         assert _rows(project_engine) == expected
         assert result.message is None
-
-    def test_leaving_tie_keeps_row_mates(
-        self, project_engine: sqlalchemy.Engine
-    ) -> None:
-        ids = _plant(project_engine, [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]])
-
-        core.move_branch(project_engine, ids["x1"], core.Placement.BELOW, ids["c1"])
-
-        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B"], ["X"], ["Root"]]
-
-    def test_lift_keeps_ties(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(project_engine, [["x1"], ["c1", "c2"], ["B"], ["X"], ["Root"]])
-
-        core.move_branch(project_engine, ids["B"], core.Placement.ABOVE, ids["x1"])
-
-        assert _rows(project_engine) == [["c1", "c2"], ["B"], ["x1"], ["X"], ["Root"]]
-
-    def test_lift_leaves_row_mates(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(project_engine, [["c2"], ["c1", "x1"], ["B"], ["X"], ["Root"]])
-
-        core.move_branch(project_engine, ids["B"], core.Placement.ABOVE, ids["c2"])
-
-        assert _rows(project_engine) == [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]]
 
     def test_lift_grandchild(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(
@@ -1223,16 +1162,14 @@ class TestMoveBranch:
     ) -> None:
         ids = _plant(project_engine, [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]])
 
-        core.move_branch(project_engine, ids["B"], core.Placement.TIE, ids["X"])
+        core.move_branch(project_engine, ids["B"], core.Placement.BELOW, ids["x1"])
 
-        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B", "X"], ["Root"]]
+        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B"], ["X"], ["Root"]]
 
     @pytest.mark.parametrize(
         ("placement", "target"),
         [
             pytest.param("below", "B", id="below_parent"),
-            pytest.param("tie", "B", id="tie_with_parent"),
-            pytest.param("tie", "Root", id="tie_with_grandparent"),
         ],
     )
     def test_parent_clamp(
@@ -1247,27 +1184,23 @@ class TestMoveBranch:
         assert _rows(project_engine) == [["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]]
         assert result.message == f"placed directly above parent #{ids['B']}"
 
-    @pytest.mark.parametrize("placement", ["above", "tie"])
-    def test_done_clamp(
-        self, project_engine: sqlalchemy.Engine, placement: str
-    ) -> None:
-        # done branches cannot be targets, so reach the done rows through t, a
-        # to-do branch tied with the lowest done branch
+    def test_done_clamp(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(
             project_engine,
-            [["d1"], ["d2", "t"], ["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]],
+            [["d1"], ["t"], ["d2"], ["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]],
             {**_BRANCHES, "d1": "Root", "d2": "Root", "t": "Root"},
         )
         _update(project_engine, "d1", status=models.Status.DONE)
         _update(project_engine, "d2", status=models.Status.DONE)
 
         result = core.move_branch(
-            project_engine, ids["c1"], core.Placement(placement), ids["t"]
+            project_engine, ids["c1"], core.Placement.ABOVE, ids["t"]
         )
 
         assert _rows(project_engine) == [
             ["d1"],
-            ["d2", "t"],
+            ["t"],
+            ["d2"],
             ["c1"],
             ["c2"],
             ["x1"],
@@ -1276,30 +1209,6 @@ class TestMoveBranch:
             ["Root"],
         ]
         assert result.message == "placed directly below the done branches"
-
-    def test_tie_just_below_done_is_not_clamped(
-        self, project_engine: sqlalchemy.Engine
-    ) -> None:
-        ids = _plant(
-            project_engine,
-            [["d"], ["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]],
-            {**_BRANCHES, "d": "Root"},
-        )
-        _update(project_engine, "d", status=models.Status.DONE)
-
-        result = core.move_branch(
-            project_engine, ids["x1"], core.Placement.TIE, ids["c2"]
-        )
-
-        assert _rows(project_engine) == [
-            ["d"],
-            ["c2", "x1"],
-            ["c1"],
-            ["B"],
-            ["X"],
-            ["Root"],
-        ]
-        assert result.message is None
 
     def test_done_ranks_untouched(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(
@@ -1430,21 +1339,10 @@ class TestMoveBranchWithDescendants:
 
         assert _rows(project_engine) == [["C"], ["B"], ["A"], ["Root"]]
 
-    def test_leaves_unrelated_tie(self, project_engine: sqlalchemy.Engine) -> None:
+    def test_keeps_order(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(
             project_engine,
-            [["C", "X"], ["A"], ["B"], ["Root"]],
-            {"A": "Root", "B": "Root", "X": "Root", "C": "A"},
-        )
-
-        self._move_a_below_b(project_engine, ids)
-
-        assert _rows(project_engine) == [["X"], ["B"], ["C"], ["A"], ["Root"]]
-
-    def test_keeps_order_and_ties(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(
-            project_engine,
-            [["E"], ["D", "F"], ["X"], ["C"], ["A"], ["B"], ["Root"]],
+            [["E"], ["D"], ["F"], ["X"], ["C"], ["A"], ["B"], ["Root"]],
             {
                 "A": "Root",
                 "B": "Root",
@@ -1462,7 +1360,8 @@ class TestMoveBranchWithDescendants:
             ["X"],
             ["B"],
             ["E"],
-            ["D", "F"],
+            ["D"],
+            ["F"],
             ["C"],
             ["A"],
             ["Root"],
@@ -1557,14 +1456,6 @@ class TestSetStatus:
         assert _rows(project_engine) == _ROWS
         assert _statuses(project_engine)["c2"] is DOING
 
-    def test_tie_counts_as_top(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(project_engine, [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]])
-
-        change = core.set_status(project_engine, ids["x1"], DOING)
-
-        assert change.moves is False
-        assert _rows(project_engine) == [["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]]
-
     def test_own_descendants_above_count_as_top(
         self, project_engine: sqlalchemy.Engine
     ) -> None:
@@ -1617,28 +1508,6 @@ class TestSetStatus:
             core.set_status(project_engine, ids["x1"], DOING, confirmed="00000000")
         assert _rows(project_engine) == _ROWS
         assert set(_statuses(project_engine).values()) == {TODO}
-
-    def test_done_leaves_tie(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(
-            project_engine,
-            [["d"], ["c2", "x1"], ["c1"], ["B"], ["X"], ["Root"]],
-            {**_BRANCHES, "d": "Root"},
-        )
-        _set_statuses(project_engine, DONE, "d")
-
-        change = core.set_status(project_engine, ids["c2"], DONE)
-
-        assert change == core.StatusChange(ids["c2"], DONE, True, (), ())
-        assert _rows(project_engine) == [
-            ["d"],
-            ["c2"],
-            ["x1"],
-            ["c1"],
-            ["B"],
-            ["X"],
-            ["Root"],
-        ]
-        assert _statuses(project_engine)["c2"] is DONE
 
     def test_done_already_in_place(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
