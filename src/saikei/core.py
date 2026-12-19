@@ -255,9 +255,12 @@ def move_branches(
 
     The block is the branches' rows in their current order (a row shared by several of them
     stays shared); a branch on the path between two of them joins it. Only visible branches (see ``tree_nodes``) take part; a row is a distinct
-    rank among them. Two clamps keep the tree valid: the block goes no lower than directly
+    rank among them. Clamps keep the tree valid: the block goes no lower than directly
     above the highest row holding the parent of a moved branch that is not moved itself, and
-    no higher than directly below the lowest done row. Descendants that end up at or below
+    no higher than directly below the lowest done row. Between them, the priority rule
+    holds: a moved to-do branch goes no higher than directly below its lowest doing sibling,
+    a moved doing branch no lower than directly above its highest to-do sibling (that one
+    wins). Descendants that end up at or below
     the block are lifted into new rows directly above it, keeping their order; every other
     branch keeps its row. With ``with_descendants``, all their open descendants move into
     rows directly above it instead (see ``_place``). Visible branches are renumbered
@@ -331,6 +334,37 @@ def move_branches(
         if position <= lowest_done_row:
             position = lowest_done_row + 1
             message = "placed directly below the done branches"
+        outside = [
+            by_id[b]
+            for b in in_block
+            if by_id[b].parent_id is not None and by_id[b].parent_id not in in_block
+        ]
+        lowest_doing = max(
+            (
+                (row_index[s.id], s.id)
+                for b in outside
+                if b.status is models.Status.TODO
+                for s in _siblings(rows, b)
+                if s.status is models.Status.DOING
+            ),
+            default=None,
+        )
+        highest_todo = min(
+            (
+                (row_index[s.id], s.id)
+                for b in outside
+                if b.status is models.Status.DOING
+                for s in _siblings(rows, b)
+                if s.status is models.Status.TODO
+            ),
+            default=None,
+        )
+        if lowest_doing is not None and position <= lowest_doing[0]:
+            position = lowest_doing[0] + 1
+            message = f"placed directly below doing sibling #{lowest_doing[1]}"
+        if highest_todo is not None and position > highest_todo[0]:
+            position = highest_todo[0]
+            message = f"placed directly above todo sibling #{highest_todo[1]}"
         if position > parent_row:
             position = parent_row
             message = f"placed directly above parent #{parent_id}"
@@ -667,6 +701,17 @@ def _doing_sibling_below(
         if branch in row:
             return None
     return None
+
+
+def _siblings(
+    rows: list[list[models.Branch]], branch: models.Branch
+) -> list[models.Branch]:
+    return [
+        b
+        for row in rows
+        for b in row
+        if b is not branch and b.parent_id == branch.parent_id
+    ]
 
 
 def _without(

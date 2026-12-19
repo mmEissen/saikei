@@ -1309,6 +1309,49 @@ def _set_statuses(
         _update(engine, title, status=status)
 
 
+class TestMoveSiblingRule:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_todo_not_moved_above_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c1"], core.Placement.ABOVE, ids["c2"]
+        )
+
+        assert result.message == f"placed directly below doing sibling #{ids['c2']}"
+        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B"], ["X"], ["Root"]]
+
+    def test_doing_not_moved_below_todo_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        )
+
+        assert result.message == f"placed directly above todo sibling #{ids['c1']}"
+        assert _rows(project_engine) == [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
+
+    def test_move_among_doing_siblings_free(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c1", "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        )
+
+        assert result.message is None
+        assert _rows(project_engine) == [["x1"], ["c1"], ["c2"], ["B"], ["X"], ["Root"]]
+
+
 class TestMoveBranchWithDescendants:
     def _move_a_below_b(self, engine: sqlalchemy.Engine, ids: dict[str, int]) -> None:
         core.move_branch(
