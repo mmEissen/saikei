@@ -4,6 +4,7 @@ import collections.abc
 import dataclasses
 import errno
 import ipaddress
+import os
 import pathlib
 import re
 import shutil
@@ -239,7 +240,8 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         in VS Code's own browser cannot open ``vscode://`` links); start one if it has none.
 
         A new session gets its first turn headless (no tools), is linked to the branch,
-        and opens with "go" in its input box.
+        and opens with "go" in its input box. It is started as a VS Code session
+        (``CLAUDE_CODE_ENTRYPOINT``): the extension refuses to open other sessions.
         """
         require_shown_branch(branch_id)
         code = shutil.which("code")
@@ -260,6 +262,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 result = subprocess.run(
                     [claude, "-p", "--session-id", new, prompt],
                     cwd=project_root,
+                    env={**os.environ, "CLAUDE_CODE_ENTRYPOINT": "claude-vscode"},
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,

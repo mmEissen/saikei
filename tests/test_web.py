@@ -2717,6 +2717,9 @@ class TestSession:
         ]
         assert kwargs["timeout"] == 60
         assert kwargs["stdin"] == subprocess.DEVNULL
+        env = typing.cast("dict[str, str]", kwargs["env"])
+        assert env["CLAUDE_CODE_ENTRYPOINT"] == "claude-vscode"
+        assert env["PATH"] == os.environ["PATH"]
         assert kwargs["cwd"] == database.parent.parent.resolve()
         engine = core.open_project(database.parent.parent)
         assert core.get_branch(engine, 2).session_id == session_id
