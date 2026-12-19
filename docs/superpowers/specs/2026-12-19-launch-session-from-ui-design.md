@@ -8,7 +8,7 @@ The user starts or reaches the agent of a branch with one click, instead of typi
 - Branch has no session: the click starts one.
   1. The server picks a UUID and runs `claude -p --session-id UUID PROMPT` headless in the project root. PROMPT: `You work on branch #ID. Use no tools now. When the user writes next, start with /bonsai:next-task ID. Reply only: Ready for #ID.` The SessionStart hook runs before it as usual. No tool runs, so nothing needs approval (~5 s).
   2. The server links the branch to the UUID, whatever its status.
-  3. The browser opens `vscode://anthropic.claude-code/open?session=UUID&prompt=go`. VS Code shows the session with "Ready for #ID" and "go" in the input box; the user sends it and the agent runs next-task with the user's normal permissions.
+  3. The server opens `vscode://anthropic.claude-code/open?session=UUID&prompt=go` with `code --open-url` (a page in VS Code's own browser cannot open `vscode://` links itself). VS Code shows the session with "Ready for #ID" and "go" in the input box; the user sends it and the agent runs next-task with the user's normal permissions.
   - While it runs, the button shows "Starting session…". On failure (`claude` not found, non-zero exit, timeout) the status line shows the error and nothing is linked.
 - Branch has a session: the click opens `vscode://anthropic.claude-code/open?session=<session_id>` at once, input box empty.
 - Claim on `doing` (#156) stays for sessions started by hand. A launched session that sets its branch `doing` changes nothing: the branch is already its own.

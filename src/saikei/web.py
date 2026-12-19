@@ -4,7 +4,6 @@ import collections.abc
 import dataclasses
 import errno
 import ipaddress
-import json
 import pathlib
 import re
 import shutil
@@ -236,12 +235,16 @@ def create_app(database: pathlib.Path) -> flask.Flask:
 
     @app.post("/branches/<int:branch_id>/session")
     def open_session(branch_id: int) -> flask.Response:
-        """Open the branch's Claude Code session in VS Code; start one if it has none.
+        """Open the branch's Claude Code session in VS Code (``code --open-url``: a page
+        in VS Code's own browser cannot open ``vscode://`` links); start one if it has none.
 
         A new session gets its first turn headless (no tools), is linked to the branch,
         and opens with "go" in its input box.
         """
         require_shown_branch(branch_id)
+        code = shutil.which("code")
+        if code is None:
+            return status_line_error("VS Code `code` command not found")
         linked = core.get_branch(engine, branch_id).session_id
         if linked is None:
             claude = shutil.which("claude")
@@ -279,11 +282,19 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         else:
             first_open = False
         url = f"vscode://anthropic.claude-code/open?session={linked}"
-        response = flask.make_response("", 204)
-        response.headers["HX-Trigger"] = json.dumps(
-            {"open-session": f"{url}&prompt=go" if first_open else url}
+        opened = subprocess.run(
+            [code, "--open-url", f"{url}&prompt=go" if first_open else url],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
         )
-        return response
+        if opened.returncode != 0:
+            return status_line_error(
+                opened.stderr.strip() or f"`code` failed ({opened.returncode})"
+            )
+        return flask.make_response("", 204)
 
     @app.post("/branches/<int:branch_id>/children")
     def create_child(branch_id: int) -> flask.Response:

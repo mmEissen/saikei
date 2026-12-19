@@ -1566,29 +1566,25 @@ def test_open_session_button(
     database: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    engine = core.open_project(database.parent.parent)
-
-    def run(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        assert core.get_branch(engine, 2).session_id is None
-        return subprocess.CompletedProcess(args, 0, "", "")
+    opened: list[str] = []
 
     def which(name: str) -> str:
         return f"/bin/{name}"
 
+    def run(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "/bin/code":
+            opened.append(args[2])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
     monkeypatch.setattr(web.shutil, "which", which)
     monkeypatch.setattr(web.uuid, "uuid4", lambda: "s1")
     monkeypatch.setattr(web.subprocess, "run", run)
-    page.add_init_script(
-        "document.addEventListener('open-session', e => { window.opened = e.detail.value })"
-    )
     page.goto(live_url)
     _open_panel(page, 2)
 
     page.get_by_role("button", name="Open session").click()
 
-    page.wait_for_function("window.opened")
-    assert page.evaluate("window.opened") == (
-        "vscode://anthropic.claude-code/open?session=s1&prompt=go"
-    )
+    assert wait_for(lambda: bool(opened))
+    assert opened == ["vscode://anthropic.claude-code/open?session=s1&prompt=go"]
     expect(page.locator(".branch-panel .session-button .idle")).to_be_visible()
     expect(page.locator(".branch-panel .session-button .busy")).to_be_hidden()

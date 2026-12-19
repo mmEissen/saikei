@@ -2,7 +2,6 @@ import collections.abc
 import datetime
 import html
 import html.parser
-import json
 import os
 import pathlib
 import re
@@ -2637,33 +2636,43 @@ def test_every_operation_has_a_glyph() -> None:
 
 
 class _FakeClaude:
-    """Stands in for ``shutil.which`` and ``subprocess.run`` of ``claude`` in ``web``."""
+    """Stands in for ``shutil.which`` and ``subprocess.run`` of ``claude`` and ``code``
+    in ``web``."""
 
     def __init__(
         self,
         monkeypatch: pytest.MonkeyPatch,
         *,
-        path: str | None = "/bin/claude",
+        missing: str | None = None,
         returncode: int = 0,
         stderr: str = "",
         timeout: bool = False,
+        code_returncode: int = 0,
         during: collections.abc.Callable[[], object] | None = None,
     ) -> None:
         self.calls: list[tuple[list[str], dict[str, object]]] = []
-        self._path = path
+        self.opened: list[str] = []
+        self._missing = missing
         self._returncode = returncode
         self._stderr = stderr
         self._timeout = timeout
+        self._code_returncode = code_returncode
         self._during = during
         monkeypatch.setattr(web.shutil, "which", self._which)
         monkeypatch.setattr(web.subprocess, "run", self._run)
 
     def _which(self, name: str) -> str | None:
-        return self._path if name == "claude" else None
+        return None if name == self._missing else f"/bin/{name}"
 
     def _run(
         self, args: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
+        if args[0] == "/bin/code":
+            assert args[1] == "--open-url"
+            self.opened.append(args[2])
+            return subprocess.CompletedProcess(
+                args, self._code_returncode, "", "code broke\n"
+            )
         self.calls.append((args, kwargs))
         if self._during is not None:
             self._during()
@@ -2675,10 +2684,6 @@ class _FakeClaude:
     def session_id(self) -> str:
         args = self.calls[0][0]
         return args[args.index("--session-id") + 1]
-
-
-def _opened(response: werkzeug.test.TestResponse) -> str:
-    return json.loads(response.headers["HX-Trigger"])["open-session"]
 
 
 def _start_session(database: pathlib.Path) -> werkzeug.test.TestResponse:
@@ -2697,9 +2702,9 @@ class TestSession:
         args, kwargs = claude.calls[0]
         session_id = claude.session_id
         assert response.status_code == 204
-        assert _opened(response) == (
+        assert claude.opened == [
             f"vscode://anthropic.claude-code/open?session={session_id}&prompt=go"
-        )
+        ]
         assert args == [
             "/bin/claude",
             "-p",
@@ -2725,25 +2730,30 @@ class TestSession:
         response = _start_session(database)
 
         assert response.status_code == 204
-        assert _opened(response) == ("vscode://anthropic.claude-code/open?session=s1")
+        assert claude.opened == ["vscode://anthropic.claude-code/open?session=s1"]
         assert claude.calls == []
 
     def test_second_start_opens_existing(
         self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         engine = core.open_project(database.parent.parent)
-        _FakeClaude(monkeypatch, during=lambda: core.link_session(engine, 2, "s9"))
+        claude = _FakeClaude(
+            monkeypatch, during=lambda: core.link_session(engine, 2, "s9")
+        )
 
         response = _start_session(database)
 
-        assert _opened(response) == ("vscode://anthropic.claude-code/open?session=s9")
+        assert response.status_code == 204
+        assert claude.opened == ["vscode://anthropic.claude-code/open?session=s9"]
         assert core.get_branch(engine, 2).session_id == "s9"
 
     @pytest.mark.parametrize(
         ("fake", "message"),
         [
             pytest.param(
-                {"path": None}, "Claude Code `claude` command not found", id="missing"
+                {"missing": "claude"},
+                "Claude Code `claude` command not found",
+                id="missing",
             ),
             pytest.param(
                 {"returncode": 1, "stderr": "not signed in\n"},
@@ -2771,6 +2781,30 @@ class TestSession:
         assert html.escape(message, quote=False) in response.text
         engine = core.open_project(database.parent.parent)
         assert core.get_branch(engine, 2).session_id is None
+
+    @pytest.mark.parametrize(
+        ("fake", "message"),
+        [
+            pytest.param(
+                {"missing": "code"}, "VS Code `code` command not found", id="missing"
+            ),
+            pytest.param({"code_returncode": 1}, "code broke", id="fails"),
+        ],
+    )
+    def test_open_error_shown(
+        self,
+        database: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        fake: dict[str, typing.Any],
+        message: str,
+    ) -> None:
+        _FakeClaude(monkeypatch, **fake)
+        core.link_session(core.open_project(database.parent.parent), 2, "s1")
+
+        response = _start_session(database)
+
+        assert response.status_code == 422
+        assert message in response.text
 
     def test_pruned_branch_not_found(
         self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch

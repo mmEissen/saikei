@@ -82,9 +82,6 @@
     setPanelWidth(PANEL_DEFAULT, false);
   });
 
-  document.body.addEventListener("open-session", (event) => {
-    window.location.href = event.detail.value;
-  });
   let fromBottom = null;
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id === "tree") {
