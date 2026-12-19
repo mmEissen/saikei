@@ -2621,6 +2621,49 @@ def _open_spans(engine: sqlalchemy.Engine) -> list[tuple[str, int]]:
     )
 
 
+class TestSpanOnClaimedBranch:
+    def test_start_opens_span_on_claimed_branch(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 3, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+
+    def test_claim_moves_open_span(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 3, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+        assert [s.branch_id for s in _spans(tree_engine)] == [3, 4]
+
+    def test_focus_change_leaves_claimed_session(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+        core.start_turn(tree_engine, "s2")
+
+        _set_status(tree_engine, 3, DOING)
+
+        assert _open_spans(tree_engine) == [("s1", 4), ("s2", 3)]
+        assert len([s for s in _spans(tree_engine) if s.session_id == "s1"]) == 1
+
+    def test_claimed_branch_done_keeps_span(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DONE)
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+
+
 class TestSpanFollowsFocus:
     """Each test starts with C (4, under A) doing and a turn of session s1 running."""
 
