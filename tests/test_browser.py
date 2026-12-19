@@ -255,6 +255,9 @@ def test_drag_onto_descendant_does_not_reparent(
     assert _parent_of(database, 2) == 1
 
 
+@pytest.mark.skip(
+    reason="Flaky: failed 3 of ~10 parallel full runs (2026-12-19). Bonsai branch #101."
+)
 def test_drag_onto_row_makes_new_row(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
