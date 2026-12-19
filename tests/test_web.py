@@ -1380,7 +1380,7 @@ class TestReparent:
         _set(database, 1, status=models.Status.DOING)
         _set(database, 2, status=models.Status.DOING)
         client = web.create_app(database).test_client()
-        token = core.Reparent(2, 5, (5,), ()).token
+        token = core.Reparent((2,), 5, (5,), ()).token
 
         refused = client.post(
             "/branches/2/parent",
@@ -1403,7 +1403,7 @@ class TestReparent:
         _set(database, 2, status=models.Status.DOING)
         _set(database, 4, status=models.Status.DOING)
         client = web.create_app(database).test_client()
-        token = core.Reparent(4, 3, (3,), (2,)).token
+        token = core.Reparent((4,), 3, (3,), (2,)).token
 
         refused = client.post("/branches/4/parent", data={"parent": "3"}, headers=HTMX)
 
