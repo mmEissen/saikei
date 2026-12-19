@@ -394,6 +394,21 @@ class OpenChildrenError(Exception):
         super().__init__(f"branch {branch_id} has open sub-branches {listed}")
 
 
+class BranchClaimedError(Exception):
+    def __init__(self, branch_id: int, session_id: str) -> None:
+        super().__init__(
+            f"#{branch_id} belongs to session {session_id}: "
+            f"resume it with claude --resume {session_id}"
+        )
+
+
+class SessionBusyError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(
+            f"this session works on #{branch_id}: start a new session for another branch"
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class StatusChange:
     """What ``set_status`` does (or would do) to the tree."""
@@ -457,6 +472,7 @@ def set_status(
     status: models.Status,
     *,
     confirmed: str | None = None,
+    session_id: str | None = None,
 ) -> StatusChange:
     """Set a branch's status, keeping the priority rules true, and return what changed.
 
@@ -472,12 +488,19 @@ def set_status(
     The trunk never moves. Only visible branches (see ``tree_nodes``) take part. The same
     status as now changes nothing.
 
+    Doing with ``session_id`` claims the branch for that Claude Code session (not its
+    ancestors), also when it is doing already. A branch keeps the session that claimed it;
+    a session claims one branch.
+
     Raises
     ------
     ConfirmationNeededError
         The change ``needs_confirm`` and ``confirmed`` is not its ``token``.
     BranchNotFoundError, BranchPrunedError, OpenChildrenError, BranchDoneError
         Nothing is changed. Not visible counts as pruned.
+    BranchClaimedError, SessionBusyError
+        Nothing is changed: the branch belongs to another session, or ``session_id`` has
+        claimed another branch.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
     with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
@@ -488,7 +511,13 @@ def set_status(
         own_row = next((index for index, row in enumerate(rows) if branch in row), None)
         if own_row is None:
             raise BranchPrunedError(branch_id)
+        claim = session_id if status is doing else None
+        if claim is not None:
+            _check_claim(session, branch, claim)
         if branch.status is status:
+            if claim is not None and branch.session_id is None:
+                branch.session_id = claim
+                session.commit()
             return StatusChange(branch_id, status, False, (), ())
         visible = {b.id: b for row in rows for b in row}
         if status is done:
@@ -549,6 +578,8 @@ def set_status(
             raise ConfirmationNeededError(change)
 
         branch.status = status
+        if claim is not None:
+            branch.session_id = claim
         for promoted_id in change.promoted:
             visible[promoted_id].status = doing
         for demoted_id in change.demoted:
@@ -568,6 +599,20 @@ def set_status(
             _place(others, [[branch]], lowest_done_row + 1)
         session.commit()
         return change
+
+
+def _check_claim(
+    session: sqlalchemy.orm.Session, branch: models.Branch, session_id: str
+) -> None:
+    if branch.session_id is not None and branch.session_id != session_id:
+        raise BranchClaimedError(branch.id, branch.session_id)
+    held = session.scalar(
+        sqlalchemy.select(models.Branch.id).where(
+            models.Branch.session_id == session_id, models.Branch.id != branch.id
+        )
+    )
+    if held is not None:
+        raise SessionBusyError(held)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -975,6 +1020,8 @@ class BranchDetails:
     """Output tokens on the branch and its sub-branches (see ``spans.output_tokens``)."""
     cost: float = 0.0
     """API-equivalent dollars on the branch and its sub-branches (see ``spans.cost``)."""
+    session_id: str | None = None
+    """The Claude Code session that claimed the branch."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1139,6 +1186,7 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         worked=spans.worked(session, branch_id),
         tokens=spans.output_tokens(session, branch_id),
         cost=spans.cost(session, branch_id),
+        session_id=branch.session_id,
     )
 
 
