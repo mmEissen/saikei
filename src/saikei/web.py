@@ -135,12 +135,30 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return flask.render_template("save_status.html", error=str(error)), 422
         return flask.render_template("save_status.html", message="Restored"), 200
 
+    def branch_panel(branch_id: int, **values: object) -> str:
+        """The branch's panel; while a proposal waits, the branch as it leaves it."""
+        pending = proposals.pending(engine)
+        proposed = (
+            proposals.preview_branch(engine, pending[0], branch_id) if pending else None
+        )
+        shown = {node.id for node in core.tree_nodes(engine)}
+        if proposed is None:
+            if branch_id not in shown:
+                flask.abort(404)
+            return flask.render_template(
+                "branch.html", branch=core.get_branch(engine, branch_id), **values
+            )
+        return flask.render_template(
+            "branch.html",
+            branch=proposed,
+            proposed=True,
+            new=branch_id not in shown,
+            **values,
+        )
+
     @app.get("/branches/<int:branch_id>")
     def branch(branch_id: int) -> str:
-        require_shown_branch(branch_id)
-        return flask.render_template(
-            "branch.html", branch=core.get_branch(engine, branch_id)
-        )
+        return branch_panel(branch_id)
 
     @app.post("/branches/<int:branch_id>/title")
     def save_title(branch_id: int) -> tuple[str, int]:
@@ -177,9 +195,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             core.start_thread(engine, branch_id, text)
         except core.EmptyCommentError as error:
             return status_line_error(str(error))
-        return flask.render_template(
-            "branch.html", branch=core.get_branch(engine, branch_id)
-        )
+        return branch_panel(branch_id)
 
     @app.post("/threads/<int:thread_id>/comments")
     def reply(thread_id: int) -> str | flask.Response:
@@ -191,9 +207,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             core.reply(engine, thread_id, text)
         except core.EmptyCommentError as error:
             return status_line_error(str(error))
-        return flask.render_template(
-            "branch.html", branch=core.get_branch(engine, branch_id)
-        )
+        return branch_panel(branch_id)
 
     project_root = database.resolve().parent.parent
 

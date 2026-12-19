@@ -2341,6 +2341,15 @@ def _propose_rename(database: pathlib.Path) -> int:
     return proposal_id
 
 
+def _propose(database: pathlib.Path, *steps: tuple[str, dict[str, object]]) -> int:
+    engine = db.open_database(database)
+    for operation, arguments in steps:
+        proposals.draft_if_needed(engine, proposals.Step(operation, arguments))
+    proposal_id = proposals.commit(engine)
+    engine.dispose()
+    return proposal_id
+
+
 def _proposal(database: pathlib.Path, proposal_id: int) -> models.Proposal:
     engine = db.open_database(database)
     with sqlalchemy.orm.Session(engine) as session:
@@ -2401,8 +2410,76 @@ class TestProposals:
         assert "add-child" not in text
         assert "edit-details" not in text
         assert "/prune" not in text
-        assert "Read-only while a proposal waits" in text
+        assert "Proposed: how this branch looks after you accept." in text
         assert 'aria-label="New thread"' in text
+
+    def test_new_branch_opens_from_preview(self, database: pathlib.Path) -> None:
+        _propose(database, ("create_branch", {"parent_id": 2, "title": "Newcomer"}))
+        client = web.create_app(database).test_client()
+
+        tree = client.get("/tree").text
+        text = client.get("/branches/5").text
+
+        assert 'href="#branch-5"' in tree
+        assert 'hx-get="/branches/5"' in tree
+        assert 'value="Newcomer"' in text
+        assert 'aria-label="Title" disabled' in text
+        assert "Proposed: how this branch looks after you accept." in text
+        assert 'aria-label="New thread"' not in text
+
+    def test_panel_shows_proposed_title(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        text = client.get("/branches/2").text
+
+        assert 'value="X"' in text
+
+    def test_panel_children_include_new_branch(self, database: pathlib.Path) -> None:
+        _propose(database, ("create_branch", {"parent_id": 2, "title": "Newcomer"}))
+        client = web.create_app(database).test_client()
+
+        text = client.get("/branches/2").text
+
+        assert 'hx-get="/branches/5"' in text
+
+    def test_panel_shows_pruned_branch(self, database: pathlib.Path) -> None:
+        _propose(database, ("prune_branch", {"branch_id": 4}))
+        client = web.create_app(database).test_client()
+
+        response = client.get("/branches/4")
+
+        assert response.status_code == 200
+        assert "Proposed: how this branch looks after you accept." in response.text
+
+    def test_reply_shows_proposed_branch(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/threads", data={"text": "why?"}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        assert 'value="X"' in response.text
+        assert "why?" in response.text
+
+    def test_new_branch_missing_when_stale(self, database: pathlib.Path) -> None:
+        _propose(database, ("create_branch", {"parent_id": 2, "title": "Newcomer"}))
+        user = db.open_database(database, actor=models.Actor.USER)
+        core.edit_title(user, 3, "Changed")
+        user.dispose()
+        client = web.create_app(database).test_client()
+
+        assert client.get("/branches/5").status_code == 404
+
+    def test_new_branch_takes_no_threads(self, database: pathlib.Path) -> None:
+        _propose(database, ("create_branch", {"parent_id": 2, "title": "Newcomer"}))
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/5/threads", data={"text": "hi"}, headers=HTMX)
+
+        assert response.status_code == 404
 
     def test_branch_panel_editable_without_proposal(
         self, database: pathlib.Path

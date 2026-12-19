@@ -19,7 +19,9 @@
     <span class="id">#{{ branch.id }}</span>
     <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
   </header>
-  {%- if locked %}
+  {%- if proposed %}
+  <p class="read-only-note">Proposed: how this branch looks after you accept.</p>
+  {%- elif locked %}
   <p class="read-only-note">Read-only while a proposal waits for your answer.</p>
   {%- endif %}
   {%- if branch.worked or branch.tokens or branch.cost %}
@@ -74,6 +76,7 @@
     <div class="details-view markdown">{{ branch.details | markdown }}</div>
     <textarea class="details-field" name="details" rows="3" aria-label="Details" hidden hx-post="/branches/{{ branch.id }}/details" hx-trigger="input changed delay:5s" hx-target="#save-status">{{ branch.details }}</textarea>
   </section>
+  {%- if not new %}
   <section class="comments">
     <h3>Comments</h3>
     {%- for thread in branch.threads %}
@@ -93,6 +96,7 @@
     {%- endfor %}
     <textarea class="comment-field" name="text" rows="1" aria-label="New thread" placeholder="New thread…" hx-post="/branches/{{ branch.id }}/threads" hx-trigger="send" hx-target="#panel"></textarea>
   </section>
+  {%- endif %}
   <div class="panel-footer">
     <p id="save-status" class="save-status" aria-live="polite">{% if message %}<span class="saved">{{ message }}</span>{% endif %}</p>
     {%- if branch.parent and not locked %}
