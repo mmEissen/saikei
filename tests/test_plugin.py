@@ -86,6 +86,12 @@ class TestPackageData:
             assert f"bonsai hook {command}" in hook["command"]
             assert command in cli.main.commands["hook"].commands  # type: ignore[attr-defined]
 
+    def test_session_start_runs_on_resume(self) -> None:
+        hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
+        [entry] = hooks["hooks"]["SessionStart"]
+
+        assert entry["matcher"].split("|") == ["startup", "clear", "compact", "resume"]
+
     def test_progress_hook_is_async(self) -> None:
         # it runs after every tool call: it must never hold the agent up
         hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())

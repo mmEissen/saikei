@@ -1188,6 +1188,79 @@ class TestHookSessionStart:
         assert result.stdout == ""
 
 
+def _linked_project(folder: pathlib.Path) -> sqlalchemy.Engine:
+    """Root (1) and A (2), A linked to session ``s1``; returns a user engine."""
+    make_project(folder, (1, "A"))
+    core.link_session(core.open_project(folder), 2, "s1")
+    return db.open_database(folder / db.DATABASE_PATH, actor=models.Actor.USER)
+
+
+def _hook(command: str, folder: pathlib.Path, **payload: str) -> click.testing.Result:
+    stdin = json.dumps({"session_id": "s1", "cwd": str(folder), **payload})
+    return click.testing.CliRunner().invoke(cli.main, ["hook", command], input=stdin)
+
+
+_NOTE = "Since your last turn the user changed #2: goal. Run bonsai show 2."
+
+
+class TestHookNote:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        core.edit_goal(_linked_project(tmp_path), 2, "new goal")
+
+        result = _hook("prompt-submit", tmp_path)
+
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == {
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": _NOTE,
+            }
+        }
+
+    def test_prompt_without_changes_prints_nothing(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        _linked_project(tmp_path)
+
+        result = _hook("prompt-submit", tmp_path)
+
+        assert (result.exit_code, result.stdout) == (0, "")
+
+    def test_resume_prints_only_note(self, tmp_path: pathlib.Path) -> None:
+        core.edit_goal(_linked_project(tmp_path), 2, "new goal")
+
+        result = _hook("session-start", tmp_path, source="resume")
+
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": _NOTE,
+            }
+        }
+
+    def test_resume_without_changes_prints_nothing(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        _linked_project(tmp_path)
+
+        result = _hook("session-start", tmp_path, source="resume")
+
+        assert (result.exit_code, result.stdout) == (0, "")
+
+    def test_startup_prints_intro(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        core.edit_goal(_linked_project(tmp_path), 2, "new goal")
+        monkeypatch.chdir(tmp_path)
+
+        result = _hook("session-start", tmp_path, source="startup")
+
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert context.startswith("# Using bonsai")
+        assert "Since your last turn" not in context
+
+
 def _span_rows(folder: pathlib.Path) -> list[tuple[str, bool]]:
     engine = core.open_project(folder)
     with sqlalchemy.orm.Session(engine) as session:
