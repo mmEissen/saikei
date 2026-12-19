@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: next-task-waits
-description: "next-task names the rank-0 branch and waits for the user's OK."
+description: "start-branch names the rank-0 branch and waits for the user's OK."
 tags: [next-task]
 context:
   scaffold_script: scaffold.sh
@@ -9,4 +9,4 @@ execution:
   timeout_seconds: 300
   allowed_tools: [Bash, Read, Glob, Grep, Skill, Edit, Write]
   prompt: |
-    /bonsai:next-task
+    /bonsai:start-branch

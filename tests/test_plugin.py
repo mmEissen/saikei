@@ -12,7 +12,7 @@ from saikei import cli, core, db, models, plugin
 
 _SKILLS = {
     "using-bonsai",
-    "next-task",
+    "start-branch",
     "split",
     "prioritise",
     "capture",
@@ -258,7 +258,7 @@ class TestHooksJson:
 _TOKEN_BUDGETS = {
     "session-start": 480,
     "using-bonsai": 625,
-    "next-task": 440,
+    "start-branch": 440,
     "split": 380,
     "prioritise": 260,
     "capture": 250,

@@ -41,7 +41,7 @@ The page swaps `#tree` and `#proposals` at any moment: once after every page loa
 - Before unskipping a flaky test, stress it: a file in `tests/scratch/` with 60 copies (`test_copy_0 = test_browser.test_x`, …, after `sys.path.insert(0, "tests")`), run in parallel a few times, then several full `uv run pytest` runs.
 
 ## Planning
-The project is tracked in bonsai. Start work with `/bonsai:next-task`.
+The project is tracked in bonsai. Start work with `/bonsai:start-branch`.
 
 ## Changing skill wording
 Before you change a line in `src/saikei/claude_plugin/` (skills, hooks), micro-test it: a case in `evals/micro/` with the line as `guidance`, run with `scripts/micro.py` (see "Wording micro-tests" in `evals/README.md`; ask for a budget first). If the `without` arm is clean, there is nothing to fix. Try 1–2 phrasings and pick fewer matches, low variance, fewer words. Read every match. Then confirm with the bench tag before merging.

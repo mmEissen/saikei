@@ -1,16 +1,12 @@
 ---
-name: next-task
+name: start-branch
 description: Use in a bonsai project when you start work, when the user says "next" or asks for the next task, or when a task is complete and the next task must start.
 ---
 
-# Next task
+# Start branch
 
 1. Run `bonsai list`.
-2. Select the branch:
-   - If a `doing` branch has no `todo` or `doing` children, continue that branch. Tell the user which branch.
-   - If not, select the `todo` branch with rank 0. A `doing` parent stays `doing` while it has open children. It is not the work item.
-   - If the user gave a branch, select that branch.
-   - Tell the user which branch you selected. Wait for the user to agree.
+2. Select the branch the user gave. Without one, suggest the `todo` branch with rank 0 (never a `doing` branch: another session works on it) and wait for the user to agree.
 3. Run `bonsai show ID`. Read the goal, the details, and the goal of the parent.
 4. If the branch shows `Estimate: -`, set an estimate: the time that one engineer needs for all of the branch (XS ≪ 1 hour, S ~ 1 hour, M ~ 1 day, L ~ 1 week, XL ≫ 1 week).
 5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. This session ends there: tell the user to start each sub-branch in a new session.

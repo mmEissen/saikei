@@ -10,7 +10,7 @@ description: Use in a project that has a `.bonsai/` folder, before you run `bons
 - **Trunk:** The root of the tree. It is the project and its goal.
 - **Branch:** A node with a goal that gives a result. The branch helps to complete the goal of its parent.
 - **Goal and details:** The goal is one line. It tells why the branch is necessary. The details contain context, decisions, and links to files (paths from the repository root), in markdown.
-- **Status:** `todo`, `doing`, or `done`. One branch is `doing` (the focus), and its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
+- **Status:** `todo`, `doing`, or `done`. Each session works on one `doing` branch; its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
 - **Estimate:** The size of the work, from XS to XL. `-` means no estimate. Load `bonsai:estimate` only when the user asks you to estimate branches.
 - **Priority:** Each branch is in a row. A higher row has a higher priority. `bonsai list` shows the row as RANK. 0 is the highest.
   - A child is always above its parent.

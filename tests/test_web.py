@@ -2713,7 +2713,7 @@ class TestSession:
             session_id,
             (
                 "You work on branch #2. Use no tools now. When the user writes next, "
-                "start with /bonsai:next-task 2. Reply only: Ready for #2."
+                "start with /bonsai:start-branch 2. Reply only: Ready for #2."
             ),
         ]
         assert kwargs["timeout"] == 60
