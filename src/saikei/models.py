@@ -223,6 +223,21 @@ class WorkSpan(Base):
     zero duration and is confirmed when recorded."""
 
 
+class SessionCursor(Base):
+    """The newest ``change`` and ``comment`` ids a Claude Code session has been told about.
+
+    Written only by ``notes`` through Core statements, outside the undo history.
+    """
+
+    __tablename__ = "session_cursor"
+
+    session_id: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(
+        primary_key=True
+    )
+    change_id: sqlalchemy.orm.Mapped[int]
+    comment_id: sqlalchemy.orm.Mapped[int]
+
+
 class ProposalStatus(enum.StrEnum):
     DRAFT = "draft"
     """Still being put together by the agent; not shown to the user."""

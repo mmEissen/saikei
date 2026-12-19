@@ -24,6 +24,9 @@
   {%- elif locked %}
   <p class="read-only-note">Read-only while a proposal waits for your answer.</p>
   {%- endif %}
+  {%- if not proposed and (branch.session_id or (not locked and branch.status.value != 'done')) %}
+  <p class="session"><button type="button" class="session-button" hx-post="/branches/{{ branch.id }}/session" hx-swap="none" hx-sync="this:drop"><span class="idle">Open session</span><span class="busy">Starting session…</span></button></p>
+  {%- endif %}
   {%- if branch.worked or branch.tokens or branch.cost %}
   <p class="worked">
     {%- if branch.worked %}<span class="time" title="Agent time, including sub-branches"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>{{ format_worked(branch.worked) }}</span>{% endif %}

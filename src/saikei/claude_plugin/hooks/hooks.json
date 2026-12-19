@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|clear|compact",
+        "matcher": "startup|clear|compact|resume",
         "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook session-start || true" }]
       }
     ],

@@ -12,7 +12,7 @@ import typing
 import click
 import sqlalchemy
 
-from saikei import core, db, models, plugin, proposals, upgrade, web
+from saikei import core, db, models, notes, plugin, proposals, upgrade, web
 
 _logger = logging.getLogger(__name__)
 
@@ -659,7 +659,17 @@ def hook() -> None:
 
 @hook.command(name="session-start")
 def hook_session_start() -> None:
-    """Print the context that loads the using-bonsai skill, inside a project only."""
+    """Print the context that loads the using-bonsai skill, inside a project only; on
+    resume, only what the user changed on the session's branch since it was last told."""
+    text = sys.stdin.read()
+    if _payload(text).get("source") == "resume":
+        _run_hook(
+            lambda engine, session_id, _: _context(
+                "SessionStart", notes.note(engine, session_id)
+            ),
+            text,
+        )
+        return
     output = plugin.session_start_output(pathlib.Path.cwd())
     if output is not None:
         click.echo(output)
@@ -667,8 +677,34 @@ def hook_session_start() -> None:
 
 @hook.command(name="prompt-submit")
 def hook_prompt_submit() -> None:
-    """Start timing the agent's turn on the focus branch (UserPromptSubmit hook)."""
-    _run_hook(lambda engine, session_id, _: core.start_turn(engine, session_id))
+    """Start timing the agent's turn on the focus branch, and tell the agent what the user
+    changed on its branch (UserPromptSubmit hook)."""
+
+    def record(
+        engine: sqlalchemy.Engine, session_id: str, _: dict[str, object]
+    ) -> str | None:
+        core.start_turn(engine, session_id)
+        return _context("UserPromptSubmit", notes.note(engine, session_id))
+
+    _run_hook(record)
+
+
+def _context(event: str, line: str | None) -> str | None:
+    """The hook JSON that adds ``line`` to the agent's context; ``None`` without a line."""
+    if line is None:
+        return None
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": event, "additionalContext": line}}
+    )
+
+
+def _payload(text: str) -> dict[str, object]:
+    """The hook input as an object; empty when it is not a JSON object."""
+    try:
+        loaded: object = json.loads(text or "null")
+    except ValueError:
+        return {}
+    return typing.cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
 
 
 @hook.command(name="stop")
@@ -717,17 +753,18 @@ def _path(payload: dict[str, object], key: str) -> pathlib.Path | None:
 
 
 def _run_hook(
-    record: collections.abc.Callable[[sqlalchemy.Engine, str, dict[str, object]], None],
+    record: collections.abc.Callable[
+        [sqlalchemy.Engine, str, dict[str, object]], str | None
+    ],
+    text: str | None = None,
 ) -> None:
-    """Run ``record`` with the project, session id and hook input read from stdin.
+    """Run ``record`` with the project, session id and hook input (``text``, else read
+    from stdin); print what it returns.
 
-    Silent and never fails: a hook error must not get in the way of the user's prompt.
+    Never fails: a hook error must not get in the way of the user's prompt.
     """
     try:
-        loaded: object = json.loads(sys.stdin.read() or "null")
-        if not isinstance(loaded, dict):
-            return
-        payload = typing.cast("dict[str, object]", loaded)
+        payload = _payload(sys.stdin.read() if text is None else text)
         session_id = payload.get("session_id")
         if not isinstance(session_id, str):
             return
@@ -740,11 +777,14 @@ def _run_hook(
         _logger.exception("hook could not open the project")
         return
     try:
-        record(engine, session_id, payload)
+        output = record(engine, session_id, payload)
     except Exception:
         _logger.exception("hook could not record the turn")
+        return
     finally:
         engine.dispose()
+    if output is not None:
+        click.echo(output)
 
 
 @main.group(name="plugin")

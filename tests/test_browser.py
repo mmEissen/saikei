@@ -2,6 +2,7 @@ import datetime
 import os
 import pathlib
 import re
+import subprocess
 import threading
 import time
 
@@ -11,7 +12,7 @@ import sqlalchemy
 from conftest import wait_for
 from playwright.sync_api import expect
 
-from saikei import core, db, models, proposals
+from saikei import core, db, models, proposals, web
 
 
 def test_page_shows_tree_without_errors(
@@ -1557,3 +1558,33 @@ def test_drag_unselected_moves_only_it(
     )
     assert len(bodies) == 1
     assert "selected" not in bodies[0]
+
+
+def test_open_session_button(
+    page: playwright.sync_api.Page,
+    live_url: str,
+    database: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[str] = []
+
+    def which(name: str) -> str:
+        return f"/bin/{name}"
+
+    def run(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "/bin/code":
+            opened.append(args[2])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(web.shutil, "which", which)
+    monkeypatch.setattr(web.uuid, "uuid4", lambda: "s1")
+    monkeypatch.setattr(web.subprocess, "run", run)
+    page.goto(live_url)
+    _open_panel(page, 2)
+
+    page.get_by_role("button", name="Open session").click()
+
+    assert wait_for(lambda: bool(opened))
+    assert opened == ["vscode://anthropic.claude-code/open?session=s1&prompt=go"]
+    expect(page.locator(".branch-panel .session-button .idle")).to_be_visible()
+    expect(page.locator(".branch-panel .session-button .busy")).to_be_hidden()
