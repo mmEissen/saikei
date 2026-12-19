@@ -1516,6 +1516,18 @@ def layout_nodes(
         )
     )
     awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
+    branch_waits = session.execute(
+        sqlalchemy.select(models.Branch.id, models.SessionCursor.awaiting_pid).join(
+            models.SessionCursor,
+            models.SessionCursor.session_id == models.Branch.session_id,
+        )
+    )
+    awaiting |= {row.id for row in branch_waits if _awaiting(row.awaiting_pid)}
+    awaiting |= {
+        b.id
+        for b in branches.values()
+        if models.DocumentState.WAITING in (b.design_state, b.plan_state)
+    }
     shown = {b.id for b in _visible(branches)} | (include & branches.keys())
     return [
         layout.Node(

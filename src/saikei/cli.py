@@ -702,6 +702,29 @@ def await_(thread_id: int) -> None:
     click.echo("\n\n".join(comment.text for comment in replies))
 
 
+@main.command(name="await-branch")
+@click.argument("branch_id", metavar="ID", type=int)
+def await_branch(branch_id: int) -> None:
+    """Wait until the user approves or sends back the design or plan of branch ID, or
+    comments on it, and print what the user changed. ID is this session's branch. Blocks
+    without timeout: run it in the background."""
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session_id:
+        raise click.ClickException(
+            "bonsai await-branch runs inside a Claude Code session"
+        )
+    engine = _open_project()
+    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    try:
+        line = notes.await_note(engine, session_id, branch_id)
+    except notes.NotSessionBranchError as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        engine.dispose()
+    click.echo(line)
+
+
 def _exit_on_sigterm(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 

@@ -493,6 +493,45 @@ class TestTreeNodes:
             "B": False,
         }
 
+    def test_awaiting_waiting_document(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.attach_document(project_engine, tree["B"], "design", "d.md")
+        core.approve_document(user_engine, tree["B"], models.Document.DESIGN)
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
+    def test_awaiting_branch_wait(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.link_session(project_engine, tree["A"], "live")
+        core.link_session(project_engine, tree["B"], "dead")
+        with project_engine.begin() as connection:
+            for session_id, pid in (("live", os.getpid()), ("dead", _dead_pid())):
+                connection.execute(
+                    sqlalchemy.update(models.SessionCursor)
+                    .where(models.SessionCursor.session_id == session_id)
+                    .values(awaiting_pid=pid)
+                )
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
 
 class TestEditTitle:
     def test_happy_path(

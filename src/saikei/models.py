@@ -278,6 +278,9 @@ class SessionCursor(Base):
     )
     change_id: sqlalchemy.orm.Mapped[int]
     comment_id: sqlalchemy.orm.Mapped[int]
+    awaiting_pid: sqlalchemy.orm.Mapped[int | None]
+    """The ``bonsai await-branch`` process waiting for the user's next decision or comment
+    on the session's branch."""
 
 
 class ProposalStatus(enum.StrEnum):

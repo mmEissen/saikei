@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import os
 import pathlib
 import subprocess
 import sys
@@ -880,6 +881,70 @@ class TestAttachDocument:
         result = click.testing.CliRunner().invoke(cli.main, ["show", "2"])
 
         assert "Design:" not in result.output
+
+
+class TestAwaitBranch:
+    def test_needs_session(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "2"])
+
+        assert result.exit_code == 1
+        assert "runs inside a Claude Code session" in result.output
+
+    def test_prints_pending_decision(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.link_session(engine, 2, "s1")
+        core.attach_document(engine, 2, "design", "d.md")
+        user = db.open_database(tree, actor=models.Actor.USER)
+        core.approve_document(user, 2, models.Document.DESIGN)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "2"])
+
+        assert result.exit_code == 0
+        assert result.output == (
+            "Since your last turn the user changed #2: design approved. "
+            "Run bonsai show 2.\n"
+        )
+
+    def test_refuses_other_branch(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        core.link_session(db.open_database(tree), 2, "s1")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "3"])
+
+        assert result.exit_code == 1
+        assert "is not this session's branch" in result.output
+
+    def test_sigterm_clears_pid(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        core.link_session(engine, 2, "s1")
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "from saikei import cli; cli.main()",
+                "await-branch",
+                "2",
+            ],
+            cwd=tree.parent.parent,
+            env={**os.environ, "CLAUDE_CODE_SESSION_ID": "s1"},
+        )
+        try:
+            assert wait_for(lambda: _cursor_pid(engine) == process.pid)
+            process.terminate()
+            assert process.wait(5) != 0
+        finally:
+            process.kill()
+        assert _cursor_pid(engine) is None
+
+
+def _cursor_pid(engine: sqlalchemy.Engine) -> int | None:
+    with engine.connect() as connection:
+        return connection.scalar(sqlalchemy.select(models.SessionCursor.awaiting_pid))
 
 
 class TestDashText:

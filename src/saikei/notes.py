@@ -7,6 +7,7 @@ so undo never touches them.
 """
 
 import dataclasses
+import os
 import typing
 
 import sqlalchemy
@@ -38,41 +39,133 @@ def start_cursor(session: sqlalchemy.orm.Session, session_id: str) -> None:
     )
 
 
+class NotSessionBranchError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(f"branch {branch_id} is not this session's branch")
+
+
 def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
     """Return the line that tells ``session_id`` what the user changed on its branch since
     it was last told, and move its cursor past those changes.
 
-    Reported: the user's (not undone) changes to the branch's ``FIELDS``, the user's new
-    comments in its threads, and its children added, pruned or with a new status. ``None``
-    when nothing is new or the session holds no branch. A session without a cursor gets
-    one at the newest changes and is told nothing.
+    Reported: the user's (not undone) changes to the branch's ``FIELDS``, the user's
+    decisions on its design and plan, the user's new comments in its threads, and its
+    children added, pruned or with a new status. ``None`` when nothing is new or the
+    session holds no branch. A session without a cursor gets one at the newest changes
+    and is told nothing.
     """
     with db.locked_session(engine) as session:
-        branch_id = session.scalar(
-            sqlalchemy.select(models.Branch.id).where(
-                models.Branch.session_id == session_id
-            )
-        )
+        branch_id = _session_branch(session, session_id)
         if branch_id is None:
             return None
-        cursor = session.execute(
-            sqlalchemy.select(_cursor.c.change_id, _cursor.c.comment_id).where(
-                _cursor.c.session_id == session_id
-            )
-        ).first()
-        if cursor is None:
+        if _cursor_of(session, session_id) is None:
             start_cursor(session, session_id)
             session.commit()
             return None
-        fields, children = _changes(session, branch_id, cursor.change_id)
-        parts = fields + _comments(session, branch_id, cursor.comment_id) + children
-        change_id, comment_id = _newest(session)
-        session.connection().execute(
-            sqlalchemy.update(_cursor)
-            .where(_cursor.c.session_id == session_id)
-            .values(change_id=change_id, comment_id=comment_id)
-        )
+        line = _take(session, session_id, branch_id, events_only=False)
         session.commit()
+    return line
+
+
+def await_note(
+    engine: sqlalchemy.Engine,
+    session_id: str,
+    branch_id: int,
+    *,
+    poll_seconds: float = 0.5,
+) -> str:
+    """Wait until the user decides on the branch's design or plan or comments on it, then
+    return ``note``'s line (with everything else new) and move the cursor.
+
+    Returns at once if such an event is already past the cursor. While waiting, the
+    session's cursor holds this process's pid, so the UI shows that the agent waits; it
+    is cleared on every exit unless another wait has taken it over. No timeout.
+
+    Raises
+    ------
+    NotSessionBranchError
+        If ``branch_id`` is not the branch ``session_id`` holds.
+    """
+    pid = os.getpid()
+    with engine.connect() as watcher:
+        version = db.data_version(watcher)
+        with db.locked_session(engine) as session:
+            if _session_branch(session, session_id) != branch_id:
+                raise NotSessionBranchError(branch_id)
+            start_cursor(session, session_id)
+            line = _take(session, session_id, branch_id, events_only=True)
+            if line is None:
+                _set_awaiting(session, session_id, pid, None)
+            session.commit()
+        if line is not None:
+            return line
+        try:
+            while True:
+                version = db.wait_for_commit(watcher, version, poll_seconds)
+                with db.locked_session(engine) as session:
+                    line = _take(session, session_id, branch_id, events_only=True)
+                    session.commit()
+                if line is not None:
+                    return line
+        finally:
+            with db.locked_session(engine) as session:
+                _set_awaiting(session, session_id, None, pid)
+                session.commit()
+
+
+def _session_branch(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
+    return session.scalar(
+        sqlalchemy.select(models.Branch.id).where(
+            models.Branch.session_id == session_id
+        )
+    )
+
+
+def _cursor_of(
+    session: sqlalchemy.orm.Session, session_id: str
+) -> sqlalchemy.Row[tuple[int, int]] | None:
+    return session.execute(
+        sqlalchemy.select(_cursor.c.change_id, _cursor.c.comment_id).where(
+            _cursor.c.session_id == session_id
+        )
+    ).first()
+
+
+def _set_awaiting(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    pid: int | None,
+    only_if: int | None,
+) -> None:
+    statement = sqlalchemy.update(_cursor).where(_cursor.c.session_id == session_id)
+    if only_if is not None:
+        statement = statement.where(_cursor.c.awaiting_pid == only_if)
+    session.connection().execute(statement.values(awaiting_pid=pid))
+
+
+def _take(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    branch_id: int,
+    *,
+    events_only: bool,
+) -> str | None:
+    """The note line past the cursor, moving the cursor; with ``events_only``, ``None``
+    and the cursor kept unless a decision or user comment is among the changes."""
+    cursor = _cursor_of(session, session_id)
+    if cursor is None:
+        return None
+    fields, decisions, children = _changes(session, branch_id, cursor.change_id)
+    comments = _comments(session, branch_id, cursor.comment_id)
+    if events_only and not (decisions or comments):
+        return None
+    change_id, comment_id = _newest(session)
+    session.connection().execute(
+        sqlalchemy.update(_cursor)
+        .where(_cursor.c.session_id == session_id)
+        .values(change_id=change_id, comment_id=comment_id)
+    )
+    parts = fields + decisions + comments + children
     if not parts:
         return None
     return (
@@ -91,7 +184,7 @@ def _newest(session: sqlalchemy.orm.Session) -> tuple[int, int]:
 
 def _changes(
     session: sqlalchemy.orm.Session, branch_id: int, after: int
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
     entries = session.scalars(
         sqlalchemy.select(models.Change)
         .where(
@@ -102,6 +195,7 @@ def _changes(
         .order_by(models.Change.id)
     )
     fields: set[str] = set()
+    decisions: dict[str, str] = {}
     children: dict[int, _Child] = {}
     for entry in entries:
         for row in entry.rows:
@@ -113,6 +207,7 @@ def _changes(
             if key["id"] == branch_id:
                 if before is not None and after_image is not None:
                     fields.update(f for f in FIELDS if before[f] != after_image[f])
+                    decisions.update(_decisions(before, after_image))
                 continue
             images = [image for image in (before, after_image) if image is not None]
             if not any(image["parent_id"] == branch_id for image in images):
@@ -135,7 +230,28 @@ def _changes(
             parts.append(f"child #{child_id} pruned")
         if child.status is not None:
             parts.append(f"child #{child_id} now {child.status}")
-    return field_parts, parts
+    decision_parts = [decisions[d] for d in ("design", "plan") if d in decisions]
+    return field_parts, decision_parts, parts
+
+
+def _decisions(before: dict[str, object], after: dict[str, object]) -> dict[str, str]:
+    """The user's decisions on the design and plan between two images of a branch, by
+    document; images recorded before the documents existed have none."""
+    found: dict[str, str] = {}
+    for document in ("design", "plan"):
+        state = after.get(f"{document}_state")
+        if state == before.get(f"{document}_state"):
+            continue
+        if state == models.DocumentState.APPROVED.value:
+            build = after.get("plan_build") if document == "plan" else None
+            found[document] = (
+                f"{document} approved"
+                if build is None
+                else f"{document} approved: {build}"
+            )
+        elif state == models.DocumentState.CHANGES.value:
+            found[document] = f"{document}: changes requested"
+    return found
 
 
 def _comments(session: sqlalchemy.orm.Session, branch_id: int, after: int) -> list[str]:
