@@ -120,6 +120,10 @@ OPERATIONS: dict[str, Operation] = {
         ),
     ),
     "edit_estimate": Operation(_edit_estimate, _estimate_summary),
+    "attach_document": Operation(
+        core.attach_document,
+        lambda a: f"Attach {a['document']} of #{a['branch_id']}: {a['path']}",
+    ),
 }
 
 _ASK_FIRST = frozenset(
