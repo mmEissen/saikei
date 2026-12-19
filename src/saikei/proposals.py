@@ -706,13 +706,16 @@ def preview_branch(
 ) -> core.BranchDetails | None:
     """Branch ``branch_id`` as it would be after accepting ``proposal``. Changes nothing.
 
-    ``None`` if ``proposal`` has no preview (see ``preview``) or the branch does not
-    exist after it.
+    ``None`` if ``proposal`` has no preview (see ``preview``) or the branch is not in
+    the preview tree.
     """
     with _rolled_back(engine, proposal) as session:
-        if session is None or not _replay_proposal(engine, session, proposal):
+        if session is None:
             return None
-        try:
-            return core.branch_details(session, branch_id)
-        except core.BranchNotFoundError:
+        visible_before = {node.id for node in core.layout_nodes(session)}
+        if not _replay_proposal(engine, session, proposal):
             return None
+        shown = core.layout_nodes(session, include=visible_before)
+        if branch_id not in {node.id for node in shown}:
+            return None
+        return core.branch_details(session, branch_id)

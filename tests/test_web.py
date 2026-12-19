@@ -2473,6 +2473,17 @@ class TestProposals:
 
         assert client.get("/branches/5").status_code == 404
 
+    def test_compost_branch_missing_while_waiting(self, database: pathlib.Path) -> None:
+        user = db.open_database(database, actor=models.Actor.USER)
+        with pytest.raises(core.PruneConfirmationNeededError) as needed:
+            core.prune_branch(user, 3)
+        core.prune_branch(user, 3, confirmed=needed.value.prune.token)
+        user.dispose()
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        assert client.get("/branches/3").status_code == 404
+
     def test_new_branch_takes_no_threads(self, database: pathlib.Path) -> None:
         _propose(database, ("create_branch", {"parent_id": 2, "title": "Newcomer"}))
         client = web.create_app(database).test_client()
