@@ -7,7 +7,7 @@ An agent that works a branch end to end (#150 AI ownership) stops only for desig
 - A branch has up to two documents: a design and a plan. Each is a repo path and a state: `waiting`, `approved`, `changes`. The plan also has a build mode once approved: `inline` or `subagents`.
 - `bonsai design ID PATH` and `bonsai plan ID PATH` attach a document and set it to `waiting`. Attaching again (a new path, or the same path after `changes`) sets it to `waiting` again. Attaching needs no OK from the user (like `edit details --append`). A path that is not a file in the repo is an error.
 - The flow: design → `waiting` → approved → plan → `waiting` → approved → build in the chosen mode. A plan cannot be attached while the design is not approved, if the branch has a design. A small change shown whole in the chat has no design and no plan (as brainstorming does today).
-- The flow applies to every branch an agent starts (start-branch), not only to owned branches (#155). (My call; thread #19 open.)
+- The flow applies to every branch an agent starts (start-branch), not only to owned branches (#155). (User, thread #19.)
 - Approval decisions are the user's changes to the branch: they go into the undo history and `notes.note` reports them (`design approved`, `plan approved: subagents`, `design: changes requested`).
 - Request changes takes a reason. The reason becomes the user's comment in a new thread on the branch, so the existing thread and note machinery carries it.
 
