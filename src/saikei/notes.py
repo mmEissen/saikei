@@ -123,12 +123,14 @@ def _session_branch(session: sqlalchemy.orm.Session, session_id: str) -> int | N
 
 def _cursor_of(
     session: sqlalchemy.orm.Session, session_id: str
-) -> sqlalchemy.Row[tuple[int, int]] | None:
-    return session.execute(
+) -> tuple[int, int] | None:
+    """The session's cursor as (change id, comment id)."""
+    row = session.execute(
         sqlalchemy.select(_cursor.c.change_id, _cursor.c.comment_id).where(
             _cursor.c.session_id == session_id
         )
     ).first()
+    return None if row is None else (row.change_id, row.comment_id)
 
 
 def _set_awaiting(
@@ -155,8 +157,9 @@ def _take(
     cursor = _cursor_of(session, session_id)
     if cursor is None:
         return None
-    fields, decisions, children = _changes(session, branch_id, cursor.change_id)
-    comments = _comments(session, branch_id, cursor.comment_id)
+    change_after, comment_after = cursor
+    fields, decisions, children = _changes(session, branch_id, change_after)
+    comments = _comments(session, branch_id, comment_after)
     if events_only and not (decisions or comments):
         return None
     change_id, comment_id = _newest(session)
