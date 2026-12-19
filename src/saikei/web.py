@@ -590,6 +590,7 @@ CHANGE_GLYPHS: dict[str, ChangeGlyph] = {
     "edit_details": ChangeGlyph("✎", layout.Mark.CHANGED, ("Replace", "Add to")),
     "set_status": ChangeGlyph("■", layout.Mark.CHANGED, ("Set",)),
     "edit_estimate": ChangeGlyph("◔", layout.Mark.CHANGED, ("Set", "Clear")),
+    "attach_document": ChangeGlyph("📎", layout.Mark.CHANGED, ("Attach",)),
 }
 
 
