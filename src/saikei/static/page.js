@@ -173,11 +173,24 @@
     htmx.process(form);
     htmx.trigger(form, "submit");
   });
+  let openProposals = [];
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id !== "proposals" || event.detail.requestConfig.verb !== "get") return;
     if (event.detail.target.querySelector(".proposal-reason:focus, .proposal-reason:not(:placeholder-shown)")) {
       event.detail.shouldSwap = false;
+      return;
     }
+    openProposals = [...event.detail.target.querySelectorAll(".proposal:has(.proposal-changes[open])")]
+      .map((form) => form.getAttribute("aria-label"));
+  });
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id !== "proposals") return;
+    for (const form of event.detail.target.querySelectorAll(".proposal")) {
+      if (openProposals.includes(form.getAttribute("aria-label"))) {
+        form.querySelector(".proposal-changes").open = true;
+      }
+    }
+    openProposals = [];
   });
 
   // Live reloads of the panel are skipped while focus is inside it (so typing is never

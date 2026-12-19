@@ -1070,6 +1070,7 @@ def test_two_change_proposal_accept(
         ("edit_goal", {"branch_id": 3, "goal": "g"}),
     )
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    proposal.get_by_text("2 changes").click()
     expect(proposal.get_by_role("listitem")).to_have_text(
         ['✎–A #2 to "X"', "✎goal of –B #3: g"]
     )
@@ -1093,6 +1094,7 @@ def test_proposal_preview_marks(
     preview = page.get_by_role("group", name="Branch tree after the proposal")
     expect(preview.locator('a.branch[data-branch-id="5"]')).to_contain_text("(new)")
     expect(preview.locator('a.branch[data-branch-id="3"]')).to_contain_text("(changed)")
+    page.get_by_text("2 changes").click()
     expect(page.locator(".proposal-legend")).to_contain_text("New")
 
     page.get_by_role("button", name="Accept").click()
@@ -1100,6 +1102,45 @@ def test_proposal_preview_marks(
     expect(page.get_by_role("group", name="Branch tree", exact=True)).to_be_visible()
     expect(page.locator('[class*="mark-"]')).to_have_count(0)
     waiting.answer()
+
+
+def test_proposal_collapsed_by_default(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+
+    expect(proposal.get_by_text("1 change", exact=True)).to_be_visible()
+    expect(proposal.get_by_role("listitem")).to_be_hidden()
+    expect(proposal.get_by_role("button", name="Accept")).to_be_visible()
+    expect(proposal.get_by_role("textbox", name="Reason")).to_be_visible()
+    expect(proposal.get_by_role("button", name="Reject")).to_be_visible()
+
+    proposal.get_by_text("1 change", exact=True).click()
+
+    expect(proposal.get_by_role("listitem")).to_have_text(['✎–A #2 to "X"'])
+    proposal.get_by_role("button", name="Accept").click()
+    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+
+
+def test_open_proposal_stays_open_on_reload(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(database, ("edit_goal", {"branch_id": 2, "goal": "g"}))
+    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
+    proposal.get_by_text("1 change", exact=True).click()
+    proposal.evaluate("form => form.setAttribute('data-before-reload', '')")
+
+    engine = db.open_database(database)
+    core.edit_title(engine, 3, "Renamed meanwhile")
+    engine.dispose()
+
+    expect(page.locator("#proposals [data-before-reload]")).to_have_count(0)
+    expect(proposal.get_by_role("listitem")).to_be_visible()
+    proposal.get_by_role("button", name="Reject").click()
+    assert waiting.answer().status is models.ProposalStatus.REJECTED
 
 
 @pytest.mark.skip(
@@ -1200,7 +1241,7 @@ def test_proposal_summaries_use_full_width(
         ("edit_title", {"branch_id": 3, "title": "Another fairly long title here"}),
     )
     proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
-    expect(proposal).to_be_visible()
+    proposal.get_by_text("2 changes").click()
 
     form = _box(page, ".proposal")
     summaries = _box(page, ".proposal-summaries")

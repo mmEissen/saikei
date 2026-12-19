@@ -227,8 +227,14 @@ body {
   border-left: 4px solid var(--doing); font-size: .75rem;
 }
 #proposals .proposal-message { font-size: .8rem; color: var(--danger); }
-#proposals :is(.proposal-legend, .proposal-summaries) { grid-column: 1 / -1; }
+#proposals .proposal { align-items: start; }
+#proposals .proposal > * { grid-row: 1; }
+#proposals .proposal-changes { grid-column: 1 / -1; }
 #proposals .proposal-accept { grid-column: 2; }
+#proposals .proposal-reason { grid-column: 3; }
+#proposals .proposal-reject { grid-column: 4; }
+#proposals .proposal-changes summary { width: fit-content; cursor: pointer; line-height: 22px; }
+#proposals .proposal-changes[open] summary { margin-bottom: 4px; }
 #proposals .proposal-summaries { margin: 0; padding: 0; list-style: none; line-height: 17px; }
 #proposals .change-glyph { display: inline-block; width: 1.2em; text-align: center; font-weight: 600; color: var(--mark); }
 #proposals .proposal-summaries .ref { cursor: default; margin: 0 2px; }
@@ -252,7 +258,7 @@ body {
 .ref.mark-pruned { opacity: .6; text-decoration: line-through; }
 .branch-tree.preview .branch { cursor: default; }
 .branch-tree.preview .branch[href] { cursor: pointer; }
-#proposals .proposal-legend { display: flex; align-items: center; gap: 10px; margin: 0; white-space: nowrap; font-size: .75rem; color: var(--muted); }
+#proposals .proposal-legend { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; white-space: nowrap; font-size: .75rem; color: var(--muted); }
 #proposals .proposal-legend span::before {
   content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 4px;
   background: color-mix(in srgb, var(--mark) 35%, var(--panel)); border-radius: 2px; vertical-align: -.05em;
