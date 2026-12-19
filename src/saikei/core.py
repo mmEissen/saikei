@@ -13,7 +13,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, history, layout, models, spans
+from saikei import db, history, layout, models, notes, spans
 
 
 def version() -> str:
@@ -517,6 +517,7 @@ def set_status(
         if branch.status is status:
             if claim is not None and branch.session_id is None:
                 branch.session_id = claim
+                notes.start_cursor(session, claim)
                 session.commit()
             return StatusChange(branch_id, status, False, (), ())
         visible = {b.id: b for row in rows for b in row}
@@ -580,6 +581,7 @@ def set_status(
         branch.status = status
         if claim is not None:
             branch.session_id = claim
+            notes.start_cursor(session, claim)
         for promoted_id in change.promoted:
             visible[promoted_id].status = doing
         for demoted_id in change.demoted:
@@ -618,6 +620,7 @@ def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> 
         if branch.session_id is not None:
             return branch.session_id
         branch.session_id = session_id
+        notes.start_cursor(session, session_id)
         session.commit()
         return session_id
 
