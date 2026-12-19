@@ -1352,6 +1352,85 @@ class TestMove:
         assert _order(database) == [4, 2, 3, 1]
 
 
+def _siblings(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Root (1) with A (2), B (3) and X (4) under it; rows top first: X, A, B, Root."""
+    database = make_project(tmp_path, (1, "A"), (1, "B"), (1, "X"))
+    for branch_id, rank in ((4, 0), (2, 1), (3, 2), (1, 3)):
+        _set(database, branch_id, rank=rank)
+    return database
+
+
+class TestSelected:
+    def test_move_with_selected(self, tmp_path: pathlib.Path) -> None:
+        database = _siblings(tmp_path)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/3/move",
+            data={"placement": "above", "target": "4", "selected": ["2"]},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 200
+        assert _order(database) == [2, 3, 4, 1]
+
+    def test_reparent_with_selected(self, tmp_path: pathlib.Path) -> None:
+        database = _siblings(tmp_path)
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/parent", data={"parent": "4", "selected": ["3"]}, headers=HTMX
+        )
+
+        assert response.status_code == 200
+        assert (_parent_id(database, 2), _parent_id(database, 3)) == (4, 4)
+
+    def test_reparent_selected_confirm_round_trip(self, tmp_path: pathlib.Path) -> None:
+        database = _siblings(tmp_path)
+        _set(database, 1, status=models.Status.DOING)
+        _set(database, 2, status=models.Status.DOING)
+        client = web.create_app(database).test_client()
+        token = core.Reparent((2, 3), 4, (4,), ()).token
+
+        refused = client.post(
+            "/branches/2/parent", data={"parent": "4", "selected": ["3"]}, headers=HTMX
+        )
+
+        assert refused.status_code == 409
+        assert '"selected": ["3"]' in refused.text
+        confirmed = client.post(
+            "/branches/2/parent",
+            data={"parent": "4", "selected": ["3"], "confirm": token},
+            headers=HTMX,
+        )
+        assert confirmed.status_code == 200
+        assert (_parent_id(database, 2), _parent_id(database, 3)) == (4, 4)
+
+    @pytest.mark.parametrize("path", ["/branches/3/move", "/branches/3/parent"])
+    def test_selected_not_shown_404(self, tmp_path: pathlib.Path, path: str) -> None:
+        client = web.create_app(_siblings(tmp_path)).test_client()
+
+        response = client.post(
+            path,
+            data={"placement": "above", "target": "4", "parent": "4", "selected": "99"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize("path", ["/branches/3/move", "/branches/3/parent"])
+    def test_selected_not_integer_422(self, tmp_path: pathlib.Path, path: str) -> None:
+        client = web.create_app(_siblings(tmp_path)).test_client()
+
+        response = client.post(
+            path,
+            data={"placement": "above", "target": "4", "parent": "4", "selected": "x"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 422
+
+
 def _parent_id(database: pathlib.Path, branch_id: int) -> int | None:
     engine = core.open_project(database.parent.parent)
     try:
@@ -1380,7 +1459,7 @@ class TestReparent:
         _set(database, 1, status=models.Status.DOING)
         _set(database, 2, status=models.Status.DOING)
         client = web.create_app(database).test_client()
-        token = core.Reparent(2, 5, (5,), ()).token
+        token = core.Reparent((2,), 5, (5,), ()).token
 
         refused = client.post(
             "/branches/2/parent",
@@ -1403,7 +1482,7 @@ class TestReparent:
         _set(database, 2, status=models.Status.DOING)
         _set(database, 4, status=models.Status.DOING)
         client = web.create_app(database).test_client()
-        token = core.Reparent(4, 3, (3,), (2,)).token
+        token = core.Reparent((4,), 3, (3,), (2,)).token
 
         refused = client.post("/branches/4/parent", data={"parent": "3"}, headers=HTMX)
 

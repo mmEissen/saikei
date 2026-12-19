@@ -1380,6 +1380,113 @@ class TestMoveBranchWithDescendants:
         assert _rows(project_engine) == [["C"], ["B"], ["D"], ["A"], ["Root"]]
 
 
+class TestMoveBranches:
+    def test_block_keeps_order_as_one_run(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["X"], ["A"], ["Y"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root", "Y": "Root"},
+        )
+
+        result = core.move_branches(
+            project_engine, [ids["B"], ids["A"]], core.Placement.BELOW, ids["X"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["A"], ["B"], ["Y"], ["Root"]]
+        assert result.message is None
+
+    def test_shared_row_stays_shared(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["A", "B"], ["X"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root"},
+        )
+
+        core.move_branches(
+            project_engine, [ids["A"], ids["B"]], core.Placement.BELOW, ids["X"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["A", "B"], ["Root"]]
+
+    def test_clamped_above_lowest_outside_parent(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["A"], ["X"], ["B"], ["P"], ["Y"], ["Root"]],
+            {"P": "Root", "X": "Root", "B": "Root", "Y": "Root", "A": "P"},
+        )
+
+        result = core.move_branches(
+            project_engine, [ids["A"], ids["B"]], core.Placement.ABOVE, ids["Y"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["A"], ["B"], ["P"], ["Y"], ["Root"]]
+        assert result.message == f"placed directly above parent #{ids['P']}"
+
+    def test_selected_descendant_stays_in_block(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["X"], ["A"], ["Y"], ["Root"]],
+            {"A": "Root", "X": "Root", "Y": "Root", "C": "A"},
+        )
+
+        core.move_branches(
+            project_engine, [ids["A"], ids["C"]], core.Placement.BELOW, ids["Y"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["Y"], ["C"], ["A"], ["Root"]]
+
+    def test_branch_between_selected_moves_along(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["C"], ["X"], ["A"], ["Y"], ["Root"]],
+            {"A": "Root", "X": "Root", "Y": "Root", "C": "A", "D": "C"},
+        )
+
+        core.move_branches(
+            project_engine, [ids["A"], ids["D"]], core.Placement.BELOW, ids["Y"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["Y"], ["D"], ["C"], ["A"], ["Root"]]
+
+    def test_target_in_selection_refused(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root"},
+        )
+
+        with pytest.raises(core.SameBranchMoveError):
+            core.move_branches(
+                project_engine, [ids["A"], ids["B"]], core.Placement.BELOW, ids["B"]
+            )
+
+        assert _rows(project_engine) == [["A"], ["B"], ["Root"]]
+
+    def test_one_undo_step(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["X"], ["A"], ["Y"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root", "Y": "Root"},
+        )
+
+        core.move_branches(
+            project_engine, [ids["A"], ids["B"]], core.Placement.ABOVE, ids["X"]
+        )
+        core.undo(project_engine)
+
+        assert _rows(project_engine) == [["X"], ["A"], ["Y"], ["B"], ["Root"]]
+
+
 class TestStatusChange:
     def test_token_is_stable(self) -> None:
         change = core.StatusChange(3, DOING, True, (1, 2), (7,))
@@ -1801,7 +1908,7 @@ class TestReparentBranch:
 
         assert _parent(project_engine, "C") == "B"
         assert _rows(project_engine) == [["A"], ["C"], ["B"], ["Root"]]
-        assert result == core.Reparent(ids["C"], ids["B"], (), ())
+        assert result == core.Reparent((ids["C"],), ids["B"], (), ())
 
     def test_with_descendants_moves_block(
         self, project_engine: sqlalchemy.Engine
@@ -1849,7 +1956,7 @@ class TestReparentBranch:
 
         result = core.reparent_branch(project_engine, ids["C"], ids["A"])
 
-        assert result == core.Reparent(ids["C"], ids["A"], (), ())
+        assert result == core.Reparent((ids["C"],), ids["A"], (), ())
         assert _all_ranks(project_engine) == before
         assert _history_count(project_engine) == changes
 
@@ -2003,6 +2110,100 @@ class TestReparentBranch:
         core.undo(project_engine)
 
         assert _parent(project_engine, "C") == "A"
+        assert _all_ranks(project_engine) == before
+
+
+class TestReparentBranches:
+    def test_all_keep_order(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["T"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "T": "Root"},
+        )
+
+        result = core.reparent_branches(project_engine, [ids["B"], ids["A"]], ids["T"])
+
+        assert (_parent(project_engine, "A"), _parent(project_engine, "B")) == (
+            "T",
+            "T",
+        )
+        assert _rows(project_engine) == [["A"], ["B"], ["T"], ["Root"]]
+        assert result == core.Reparent(
+            tuple(sorted((ids["A"], ids["B"]))), ids["T"], (), ()
+        )
+
+    def test_skips_selected_descendant(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["T"], ["A"], ["Root"]],
+            {"A": "Root", "T": "Root", "C": "A"},
+        )
+
+        core.reparent_branches(project_engine, [ids["A"], ids["C"]], ids["T"])
+
+        assert (_parent(project_engine, "A"), _parent(project_engine, "C")) == (
+            "T",
+            "A",
+        )
+        assert _rows(project_engine) == [["C"], ["A"], ["T"], ["Root"]]
+
+    def test_combined_confirm(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["X"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "X": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C")
+
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branches(project_engine, [ids["C"], ids["X"]], ids["B"])
+        reparent = raised.value.reparent
+        assert (reparent.promoted, reparent.demoted) == ((ids["B"],), (ids["A"],))
+        assert reparent.summary.startswith(
+            f"#{min(ids['C'], ids['X'])}, #{max(ids['C'], ids['X'])} now under"
+        )
+        assert _parent(project_engine, "X") == "Root"
+
+        core.reparent_branches(
+            project_engine,
+            [ids["C"], ids["X"]],
+            ids["B"],
+            confirmed=reparent.token,
+        )
+
+        assert (_parent(project_engine, "C"), _parent(project_engine, "X")) == (
+            "B",
+            "B",
+        )
+        assert _statuses(project_engine)["A"] is TODO
+
+    def test_cycle_refused_for_any(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+
+        with pytest.raises(core.ReparentCycleError):
+            core.reparent_branches(project_engine, [ids["B"], ids["A"]], ids["C"])
+
+        assert _parent(project_engine, "B") == "Root"
+
+    def test_one_undo_step(self, project_engine: sqlalchemy.Engine) -> None:
+        ids = _plant(
+            project_engine,
+            [["T"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "T": "Root"},
+        )
+        before = _all_ranks(project_engine)
+
+        core.reparent_branches(project_engine, [ids["A"], ids["B"]], ids["T"])
+        core.undo(project_engine)
+
+        assert (_parent(project_engine, "A"), _parent(project_engine, "B")) == (
+            "Root",
+            "Root",
+        )
         assert _all_ranks(project_engine) == before
 
 

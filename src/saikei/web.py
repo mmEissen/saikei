@@ -240,12 +240,13 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         try:
             parsed = core.Placement(placement)
             target_id = int(flask.request.form.get("target", ""))
+            branch_ids = shown_selection(branch_id)
         except ValueError:
             return flask.render_template("save_status.html", error="invalid move"), 422
         with_children = flask.request.form.get("with_children") == "1"
         return moved(
-            lambda: core.move_branch(
-                engine, branch_id, parsed, target_id, with_descendants=with_children
+            lambda: core.move_branches(
+                engine, branch_ids, parsed, target_id, with_descendants=with_children
             )
         )
 
@@ -254,6 +255,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         require_shown_branch(branch_id)
         try:
             parent_id = int(flask.request.form.get("parent", ""))
+            branch_ids = shown_selection(branch_id)
         except ValueError:
             return flask.render_template(
                 "save_status.html", error="invalid parent"
@@ -261,9 +263,9 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         confirmed = flask.request.form.get("confirm")
         with_children = flask.request.form.get("with_children") == "1"
         try:
-            result = core.reparent_branch(
+            result = core.reparent_branches(
                 engine,
-                branch_id,
+                branch_ids,
                 parent_id,
                 confirmed=confirmed,
                 with_descendants=with_children,
@@ -273,7 +275,17 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 flask.render_template(
                     "move_confirm.html",
                     reparent=error.reparent,
-                    with_children=with_children,
+                    branch_id=branch_id,
+                    values={
+                        "parent": parent_id,
+                        "confirm": error.reparent.token,
+                        **({"with_children": "1"} if with_children else {}),
+                        **(
+                            {"selected": [str(i) for i in branch_ids[1:]]}
+                            if branch_ids[1:]
+                            else {}
+                        ),
+                    },
                 ),
                 409,
             )
@@ -414,6 +426,17 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     def require_shown_branch(branch_id: int) -> None:
         if branch_id not in {node.id for node in core.tree_nodes(engine)}:
             flask.abort(404)
+
+    def shown_selection(branch_id: int) -> list[int]:
+        """``branch_id`` and the form's ``selected`` ids; 404 unless all are shown.
+
+        Raises ValueError when a ``selected`` value is not an integer.
+        """
+        selected = [int(value) for value in flask.request.form.getlist("selected")]
+        shown = {node.id for node in core.tree_nodes(engine)}
+        if not shown.issuperset(selected):
+            flask.abort(404)
+        return [branch_id, *selected]
 
     def require_shown_branch_and_field(branch_id: int, field: str) -> str:
         require_shown_branch(branch_id)

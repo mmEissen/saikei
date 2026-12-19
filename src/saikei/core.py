@@ -237,47 +237,86 @@ def move_branch(
     *,
     with_descendants: bool = False,
 ) -> MoveResult:
-    """Move a branch relative to ``target_id``'s row.
+    """Move one branch relative to ``target_id``'s row; see ``move_branches``."""
+    return move_branches(
+        engine, [branch_id], placement, target_id, with_descendants=with_descendants
+    )
 
-    Only visible branches (see ``tree_nodes``) take part; a row is a distinct rank among them.
-    Two clamps keep the tree valid: the branch goes no lower than directly above its parent's
-    row and no higher than directly below the lowest done row. Descendants that end up at or
-    below the branch are lifted into new rows directly above it, keeping their order;
-    every other branch keeps its row. With ``with_descendants``, all its open descendants
-    move into rows directly above it instead (see ``_place``). Visible branches are
-    renumbered (rank = row index), others keep their rank.
+
+def move_branches(
+    engine: sqlalchemy.Engine,
+    branch_ids: collections.abc.Sequence[int],
+    placement: Placement,
+    target_id: int,
+    *,
+    with_descendants: bool = False,
+) -> MoveResult:
+    """Move branches as one block relative to ``target_id``'s row, in one undo step.
+
+    The block is the branches' rows in their current order (a row shared by several of them
+    stays shared); a branch on the path between two of them joins it. Only visible branches (see ``tree_nodes``) take part; a row is a distinct
+    rank among them. Two clamps keep the tree valid: the block goes no lower than directly
+    above the highest row holding the parent of a moved branch that is not moved itself, and
+    no higher than directly below the lowest done row. Descendants that end up at or below
+    the block are lifted into new rows directly above it, keeping their order; every other
+    branch keeps its row. With ``with_descendants``, all their open descendants move into
+    rows directly above it instead (see ``_place``). Visible branches are renumbered
+    (rank = row index), others keep their rank.
 
     Raises
     ------
     BranchNotFoundError, SameBranchMoveError, BranchPrunedError, TrunkMoveError,
     DoneBranchMoveError
-        Nothing is changed. Not visible counts as pruned.
+        Nothing is changed. Not visible counts as pruned. ``SameBranchMoveError`` when
+        ``target_id`` is one of the moved branches.
     """
-    with db.write_session(engine, f"move #{branch_id}") as session:
-        branch = session.get(models.Branch, branch_id)
+    moved = sorted(set(branch_ids))
+    with db.write_session(engine, f"move {_listed(moved)}") as session:
+        branches: list[models.Branch] = []
+        for branch_id in moved:
+            branch = session.get(models.Branch, branch_id)
+            if branch is None:
+                raise BranchNotFoundError(branch_id)
+            branches.append(branch)
         target = session.get(models.Branch, target_id)
-        if branch is None:
-            raise BranchNotFoundError(branch_id)
         if target is None:
             raise BranchNotFoundError(target_id)
-        if branch_id == target_id:
+        if target_id in moved:
             raise SameBranchMoveError
         rows = _rows(session)
         visible = {b.id for row in rows for b in row}
-        for checked in (branch, target):
+        for checked in (*branches, target):
             if checked.id not in visible:
                 raise BranchPrunedError(checked.id)
-        if branch.parent_id is None:
-            raise TrunkMoveError
-        for checked in (branch, target):
+        for branch in branches:
+            if branch.parent_id is None:
+                raise TrunkMoveError
+        for checked in (*branches, target):
             if checked.status is models.Status.DONE:
                 raise DoneBranchMoveError(checked.id)
 
+        by_id = {b.id: b for row in rows for b in row}
+        in_block = set(moved)
+        for branch in branches:
+            between: list[int] = []
+            ancestor = branch.parent_id
+            while ancestor is not None and ancestor not in moved:
+                between.append(ancestor)
+                ancestor = by_id[ancestor].parent_id
+            if ancestor is not None:
+                in_block.update(between)
+        block = [
+            row for row in ([b for b in r if b.id in in_block] for r in rows) if row
+        ]
         rows = [
-            row for row in ([b for b in r if b.id != branch_id] for r in rows) if row
+            row for row in ([b for b in r if b.id not in in_block] for r in rows) if row
         ]
         row_index = {b.id: index for index, row in enumerate(rows) for b in row}
-        parent_row = row_index[branch.parent_id]
+        parent_row, parent_id = min(
+            (row_index[b.parent_id], b.parent_id)
+            for b in (by_id[branch_id] for branch_id in in_block)
+            if b.parent_id is not None and b.parent_id not in in_block
+        )
         lowest_done_row = max(
             (
                 index
@@ -294,29 +333,39 @@ def move_branch(
             message = "placed directly below the done branches"
         if position > parent_row:
             position = parent_row
-            message = f"placed directly above parent #{branch.parent_id}"
-        _place(rows, branch, position, with_descendants=with_descendants)
+            message = f"placed directly above parent #{parent_id}"
+        _place(rows, block, position, with_descendants=with_descendants)
         session.commit()
         return MoveResult(message)
 
 
+def _listed(ids: collections.abc.Iterable[int]) -> str:
+    return ", ".join(f"#{branch_id}" for branch_id in ids)
+
+
 def _place(
     rows: list[list[models.Branch]],
-    branch: models.Branch,
+    block: list[list[models.Branch]],
     row: int,
     *,
     with_descendants: bool = False,
-) -> None:
-    """Put ``branch`` into a new row before index ``row``, then lift its descendants at or
-    below it into new rows directly above it (keeping their order) and renumber every row
-    (rank = row index). ``rows`` must not hold ``branch``.
+) -> list[list[models.Branch]]:
+    """Put the rows of ``block`` before index ``row``, then lift the block's descendants at
+    or below it into new rows directly above it (keeping their order) and renumber every row
+    (rank = row index). ``rows`` must not hold the block's branches. Returns the new rows.
 
-    With ``with_descendants``, every open descendant is lifted, wherever it is, so the branch
+    With ``with_descendants``, every open descendant is lifted, wherever it is, so the block
     and its sub-branches form one block; rows left empty are dropped. Done branches never move.
     """
-    rows.insert(row, [branch])
+    rows[row:row] = block
 
-    descendants = _descendant_ids(branch.id, rows)
+    members = {b.id for current in block for b in current}
+    descendants = {
+        descendant
+        for member in members
+        for descendant in _descendant_ids(member, rows)
+        if descendant not in members
+    }
     lifted: list[list[models.Branch]] = []
     for current in rows[0 if with_descendants else row :]:
         moving = [
@@ -336,6 +385,7 @@ def _place(
     for index, current in enumerate(placed):
         for b in current:
             b.rank = index
+    return placed
 
 
 class OpenChildrenError(Exception):
@@ -515,7 +565,7 @@ def set_status(
                 ),
                 default=-1,
             )
-            _place(others, branch, lowest_done_row + 1)
+            _place(others, [[branch]], lowest_done_row + 1)
         session.commit()
         return change
 
@@ -602,9 +652,10 @@ def prune_branch(
 
 @dataclasses.dataclass(frozen=True)
 class Reparent:
-    """What ``reparent_branch`` does (or would do) to the tree."""
+    """What ``reparent_branches`` does (or would do) to the tree."""
 
-    branch_id: int
+    branch_ids: tuple[int, ...]
+    """The branches asked to move, ascending ids."""
     parent_id: int
     promoted: tuple[int, ...]
     """New ancestors going from to-do to doing, ascending ids."""
@@ -618,19 +669,16 @@ class Reparent:
     @property
     def token(self) -> str:
         """Short fingerprint: equal reparents have equal tokens."""
-        fields = (self.branch_id, self.parent_id, self.promoted, self.demoted)
+        fields = (self.branch_ids, self.parent_id, self.promoted, self.demoted)
         return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
 
     @property
     def summary(self) -> str:
-        def listed(ids: tuple[int, ...]) -> str:
-            return ", ".join(f"#{branch_id}" for branch_id in ids)
-
-        parts = [f"#{self.branch_id} now under #{self.parent_id}"]
+        parts = [f"{_listed(self.branch_ids)} now under #{self.parent_id}"]
         if self.promoted:
-            parts.append(f"{listed(self.promoted)} now doing")
+            parts.append(f"{_listed(self.promoted)} now doing")
         if self.demoted:
-            parts.append(f"{listed(self.demoted)} back to todo")
+            parts.append(f"{_listed(self.demoted)} back to todo")
         return "; ".join(parts)
 
 
@@ -650,13 +698,34 @@ def reparent_branch(
     confirmed: str | None = None,
     with_descendants: bool = False,
 ) -> Reparent:
-    """Make ``parent_id`` the parent of ``branch_id``.
+    """Make ``parent_id`` the parent of ``branch_id``; see ``reparent_branches``."""
+    return reparent_branches(
+        engine,
+        [branch_id],
+        parent_id,
+        confirmed=confirmed,
+        with_descendants=with_descendants,
+    )
 
-    The branch gets a new row directly above its new parent's row, its descendants lifted
-    above it (all open ones with ``with_descendants``; see ``_place``). When the branch is doing, its old ancestors off the new path
-    to the trunk become to-do and its to-do new ancestors become doing; that needs
-    ``confirmed`` to be the reparent's ``token``. The current parent changes nothing. Only
-    visible branches (see ``tree_nodes``) take part; done branches are never reparented.
+
+def reparent_branches(
+    engine: sqlalchemy.Engine,
+    branch_ids: collections.abc.Sequence[int],
+    parent_id: int,
+    *,
+    confirmed: str | None = None,
+    with_descendants: bool = False,
+) -> Reparent:
+    """Make ``parent_id`` the parent of each branch in ``branch_ids``, in one undo step.
+
+    A branch whose ancestor is also given keeps its parent and moves along with that
+    ancestor. Each moved branch gets a new row directly above its new parent's row, the
+    top one first so they keep their order, its descendants lifted above it (all open ones
+    with ``with_descendants``; see ``_place``). When a moved branch is doing, its old
+    ancestors off the new path to the trunk become to-do and its to-do new ancestors become
+    doing; that needs ``confirmed`` to be the reparent's ``token``. A branch already under
+    ``parent_id`` changes nothing. Only visible branches (see ``tree_nodes``) take part;
+    done branches are never reparented.
 
     Raises
     ------
@@ -667,28 +736,32 @@ def reparent_branch(
         Nothing is changed. Not visible counts as pruned.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
-    with db.write_session(engine, f"reparent #{branch_id} → #{parent_id}") as session:
-        branch = session.get(models.Branch, branch_id)
-        if branch is None:
-            raise BranchNotFoundError(branch_id)
+    asked = sorted(set(branch_ids))
+    label = f"reparent {_listed(asked)} → #{parent_id}"
+    with db.write_session(engine, label) as session:
+        branches: list[models.Branch] = []
+        for branch_id in asked:
+            branch = session.get(models.Branch, branch_id)
+            if branch is None:
+                raise BranchNotFoundError(branch_id)
+            branches.append(branch)
         parent = session.get(models.Branch, parent_id)
         if parent is None:
             raise BranchNotFoundError(parent_id)
         rows = _rows(session)
         visible = {b.id: b for row in rows for b in row}
-        for checked in (branch, parent):
+        for checked in (*branches, parent):
             if checked.id not in visible:
                 raise BranchPrunedError(checked.id)
-        if branch.parent_id is None:
-            raise TrunkMoveError
-        if parent_id == branch_id or parent_id in _descendant_ids(branch_id, rows):
-            raise ReparentCycleError(branch_id, parent_id)
-        if branch.status is done:
-            raise DoneBranchMoveError(branch_id)
+        for branch in branches:
+            if branch.parent_id is None:
+                raise TrunkMoveError
+            if parent_id == branch.id or parent_id in _descendant_ids(branch.id, rows):
+                raise ReparentCycleError(branch.id, parent_id)
+            if branch.status is done:
+                raise DoneBranchMoveError(branch.id)
         if parent.status is done:
             raise BranchDoneError(parent_id)
-        if branch.parent_id == parent_id:
-            return Reparent(branch_id, parent_id, (), ())
 
         def path(start: int | None) -> list[int]:
             ids: list[int] = []
@@ -697,30 +770,46 @@ def reparent_branch(
                 start = visible[start].parent_id
             return ids
 
-        promoted: list[int] = []
-        demoted: list[int] = []
-        if branch.status is doing:
-            old_path, new_path = path(branch.parent_id), path(parent_id)
-            demoted = [
-                a for a in old_path if a not in new_path and visible[a].status is doing
-            ]
-            promoted = [a for a in new_path if visible[a].status is todo]
+        row_index = {b.id: index for index, row in enumerate(rows) for b in row}
+        moving = sorted(
+            (
+                b
+                for b in branches
+                if b.parent_id != parent_id
+                and not set(path(b.parent_id)).intersection(asked)
+            ),
+            key=lambda b: row_index[b.id],
+        )
+        promoted: set[int] = set()
+        demoted: set[int] = set()
+        new_path = path(parent_id)
+        for branch in moving:
+            if branch.status is doing:
+                demoted.update(
+                    a
+                    for a in path(branch.parent_id)
+                    if a not in new_path and visible[a].status is doing
+                )
+                promoted.update(a for a in new_path if visible[a].status is todo)
         reparent = Reparent(
-            branch_id, parent_id, tuple(sorted(promoted)), tuple(sorted(demoted))
+            tuple(asked), parent_id, tuple(sorted(promoted)), tuple(sorted(demoted))
         )
         if reparent.needs_confirm and confirmed != reparent.token:
             raise ReparentConfirmationNeededError(reparent)
 
-        branch.parent_id = parent_id
         for promoted_id in reparent.promoted:
             visible[promoted_id].status = doing
         for demoted_id in reparent.demoted:
             visible[demoted_id].status = todo
-        others = [
-            row for row in ([b for b in r if b is not branch] for r in rows) if row
-        ]
-        parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, branch, parent_row, with_descendants=with_descendants)
+        for branch in moving:
+            branch.parent_id = parent_id
+            others = [
+                row for row in ([b for b in r if b is not branch] for r in rows) if row
+            ]
+            parent_row = next(i for i, row in enumerate(others) if parent in row)
+            rows = _place(
+                others, [[branch]], parent_row, with_descendants=with_descendants
+            )
         session.commit()
         return reparent
 
@@ -762,7 +851,7 @@ def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) ->
             if row
         ]
         parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, branch, parent_row, with_descendants=True)
+        _place(others, [[branch]], parent_row, with_descendants=True)
         session.commit()
 
 
