@@ -1441,6 +1441,21 @@ class TestMoveBranches:
 
         assert _rows(project_engine) == [["X"], ["Y"], ["C"], ["A"], ["Root"]]
 
+    def test_branch_between_selected_moves_along(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["C"], ["X"], ["A"], ["Y"], ["Root"]],
+            {"A": "Root", "X": "Root", "Y": "Root", "C": "A", "D": "C"},
+        )
+
+        core.move_branches(
+            project_engine, [ids["A"], ids["D"]], core.Placement.BELOW, ids["Y"]
+        )
+
+        assert _rows(project_engine) == [["X"], ["Y"], ["D"], ["C"], ["A"], ["Root"]]
+
     def test_target_in_selection_refused(
         self, project_engine: sqlalchemy.Engine
     ) -> None:

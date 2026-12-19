@@ -448,11 +448,15 @@
   function dropSpots(group) {
     const ids = new Set(group.map((g) => g.getAttribute("data-branch-id")));
     const ownRow = Number(group[0].getAttribute("data-row"));
+    const byId = new Map(treeBranches().map((branch) => [branch.getAttribute("data-branch-id"), branch]));
+    const ancestors = (g) => {
+      const found = [];
+      for (let id = g.getAttribute("data-parent-id"); id; id = byId.get(id).getAttribute("data-parent-id")) found.push(id);
+      return found;
+    };
     const parentRow = Math.min(...group
-      .filter((g) => !ids.has(g.getAttribute("data-parent-id")))
-      .map((g) => Number(document.querySelector(
-        `.branch-tree .branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
-      ).getAttribute("data-row"))));
+      .filter((g) => !ancestors(g).some((id) => ids.has(id)))
+      .map((g) => Number(byId.get(g.getAttribute("data-parent-id")).getAttribute("data-row"))));
     const rows = [];
     let lowestDone = -1;
     for (const branch of treeBranches()) {

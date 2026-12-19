@@ -254,7 +254,7 @@ def move_branches(
     """Move branches as one block relative to ``target_id``'s row, in one undo step.
 
     The block is the branches' rows in their current order (a row shared by several of them
-    stays shared). Only visible branches (see ``tree_nodes``) take part; a row is a distinct
+    stays shared); a branch on the path between two of them joins it. Only visible branches (see ``tree_nodes``) take part; a row is a distinct
     rank among them. Two clamps keep the tree valid: the block goes no lower than directly
     above the highest row holding the parent of a moved branch that is not moved itself, and
     no higher than directly below the lowest done row. Descendants that end up at or below
@@ -295,15 +295,27 @@ def move_branches(
             if checked.status is models.Status.DONE:
                 raise DoneBranchMoveError(checked.id)
 
-        block = [row for row in ([b for b in r if b.id in moved] for r in rows) if row]
+        by_id = {b.id: b for row in rows for b in row}
+        in_block = set(moved)
+        for branch in branches:
+            between: list[int] = []
+            ancestor = branch.parent_id
+            while ancestor is not None and ancestor not in moved:
+                between.append(ancestor)
+                ancestor = by_id[ancestor].parent_id
+            if ancestor is not None:
+                in_block.update(between)
+        block = [
+            row for row in ([b for b in r if b.id in in_block] for r in rows) if row
+        ]
         rows = [
-            row for row in ([b for b in r if b.id not in moved] for r in rows) if row
+            row for row in ([b for b in r if b.id not in in_block] for r in rows) if row
         ]
         row_index = {b.id: index for index, row in enumerate(rows) for b in row}
         parent_row, parent_id = min(
             (row_index[b.parent_id], b.parent_id)
-            for b in branches
-            if b.parent_id is not None and b.parent_id not in moved
+            for b in (by_id[branch_id] for branch_id in in_block)
+            if b.parent_id is not None and b.parent_id not in in_block
         )
         lowest_done_row = max(
             (
