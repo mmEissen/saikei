@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import threading
+import time
 
 import playwright.sync_api
 import pytest
@@ -180,10 +181,13 @@ def _box(
 ) -> playwright.sync_api.FloatRect:
     # A catch-up tree reload right after page load briefly detaches the branches.
     locator = page.locator(selector)
-    expect(locator).to_be_visible()
-    box = locator.bounding_box()
-    assert box is not None
-    return box
+    deadline = time.monotonic() + 5
+    while True:
+        expect(locator).to_be_visible()
+        box = locator.bounding_box()
+        if box is not None:
+            return box
+        assert time.monotonic() < deadline, f"no bounding box for {selector}"
 
 
 def _drag_to(
@@ -232,10 +236,6 @@ def test_drag_onto_node_reparents(
     assert _parent_of(database, 4) == 3
 
 
-@pytest.mark.skip(
-    reason="Flaky: failed once in a parallel full run (2026-11-25), passes alone and in"
-    " reruns. Bonsai branch #101."
-)
 def test_drag_onto_descendant_does_not_reparent(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
@@ -255,9 +255,6 @@ def test_drag_onto_descendant_does_not_reparent(
     assert _parent_of(database, 2) == 1
 
 
-@pytest.mark.skip(
-    reason="Flaky: failed 3 of ~10 parallel full runs (2026-12-19). Bonsai branch #101."
-)
 def test_drag_onto_row_makes_new_row(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
@@ -268,13 +265,12 @@ def test_drag_onto_row_makes_new_row(
     _drag_to(page, 3, tree_box["x"] + 2, a_box["y"] + a_box["height"] / 2 - 3)
 
     expect(page.locator("#move-status")).to_have_text(re.compile("Moved|placed"))
-    rows = {
-        branch_id: page.locator(
-            f'a.branch[data-branch-id="{branch_id}"]'
-        ).get_attribute("data-row")
-        for branch_id in (2, 3)
-    }
-    assert rows[2] != rows[3]
+    expect(page.locator('a.branch[data-branch-id="3"]')).to_have_attribute(
+        "data-row", "1"
+    )
+    expect(page.locator('a.branch[data-branch-id="2"]')).to_have_attribute(
+        "data-row", "2"
+    )
     assert _parent_of(database, 3) == 1
 
 
@@ -1143,10 +1139,6 @@ def test_open_proposal_stays_open_on_reload(
     assert waiting.answer().status is models.ProposalStatus.REJECTED
 
 
-@pytest.mark.skip(
-    reason="Flaky: failed twice in parallel full runs (2026-12-18), passes alone."
-    " Bonsai branch #101."
-)
 def test_proposal_preview_no_drag(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
