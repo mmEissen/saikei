@@ -2130,6 +2130,62 @@ class TestReparentBranch:
             "C": DOING,
         }
 
+    def test_reparent_one_of_two_doing_keeps_old_parent(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C1", "C2"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C1": "A", "C2": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C1", "C2")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C1"], ids["B"])
+        reparent = raised.value.reparent
+        assert (reparent.promoted, reparent.demoted) == ((ids["B"],), ())
+
+        core.reparent_branch(
+            project_engine, ids["C1"], ids["B"], confirmed=reparent.token
+        )
+
+        assert _statuses(project_engine)["A"] is DOING
+
+    def test_reparented_doing_goes_above_new_todo_siblings(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["R"], ["C"], ["B"], ["A"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A", "R": "B"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        )
+
+        assert _rows(project_engine) == [["C"], ["R"], ["B"], ["A"], ["Root"]]
+
+    def test_reparent_keeps_sibling_rule_for_both_parents(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["D"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "D": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C", "D")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        )
+
+        assert _rows(project_engine) == [["C"], ["B"], ["D"], ["A"], ["Root"]]
+
     def test_shared_ancestor_stays_doing(
         self, project_engine: sqlalchemy.Engine
     ) -> None:

@@ -922,8 +922,11 @@ def reparent_branches(
     ancestor. Each moved branch gets a new row directly above its new parent's row, the
     top one first so they keep their order, its descendants lifted above it (all open ones
     with ``with_descendants``; see ``_place``). When a moved branch is doing, its old
-    ancestors off the new path to the trunk become to-do and its to-do new ancestors become
-    doing; that needs ``confirmed`` to be the reparent's ``token``. A branch already under
+    ancestors off the new path to the trunk left without a doing child become to-do and its
+    to-do new ancestors become doing; that needs ``confirmed`` to be the reparent's
+    ``token``. The priority rule then holds: a moved doing branch and each promoted
+    ancestor go directly above their highest to-do sibling, each demoted ancestor directly
+    below its lowest doing sibling. A branch already under
     ``parent_id`` changes nothing. Only visible branches (see ``tree_nodes``) take part;
     done branches are never reparented.
 
@@ -983,14 +986,20 @@ def reparent_branches(
         promoted: set[int] = set()
         demoted: set[int] = set()
         new_path = path(parent_id)
+        moving_ids = {b.id for b in moving}
         for branch in moving:
             if branch.status is doing:
-                demoted.update(
-                    a
-                    for a in path(branch.parent_id)
-                    if a not in new_path and visible[a].status is doing
-                )
                 promoted.update(a for a in new_path if visible[a].status is todo)
+                for a in path(branch.parent_id):
+                    if a in new_path or any(
+                        c.parent_id == a
+                        and c.status is doing
+                        and c.id not in moving_ids
+                        and c.id not in demoted
+                        for c in visible.values()
+                    ):
+                        break
+                    demoted.add(a)
         reparent = Reparent(
             tuple(asked), parent_id, tuple(sorted(promoted)), tuple(sorted(demoted))
         )
@@ -1010,6 +1019,17 @@ def reparent_branches(
             rows = _place(
                 others, [[branch]], parent_row, with_descendants=with_descendants
             )
+            sibling = _todo_sibling_above(rows, branch)
+            if branch.status is doing and sibling is not None:
+                rows = _put(rows, branch, sibling, below=False)
+        for promoted_id in reversed(new_path):
+            sibling = _todo_sibling_above(rows, visible[promoted_id])
+            if promoted_id in reparent.promoted and sibling is not None:
+                rows = _put(rows, visible[promoted_id], sibling, below=False)
+        for demoted_id in reparent.demoted:
+            sibling = _doing_sibling_below(rows, visible[demoted_id])
+            if sibling is not None:
+                rows = _put(rows, visible[demoted_id], sibling, below=True)
         session.commit()
         return reparent
 

@@ -1477,7 +1477,7 @@ class TestReparent:
             headers=HTMX,
         )
         assert confirmed.status_code == 200
-        assert _order(database) == [3, 4, 2, 5, 1]
+        assert _order(database) == [4, 2, 5, 3, 1]
 
     def test_needs_confirm_then_confirms(self, database: pathlib.Path) -> None:
         _set(database, 1, status=models.Status.DOING)
