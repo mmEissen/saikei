@@ -1308,3 +1308,196 @@ def test_panel_stays_in_window_with_wide_tree(
     panel = _box(page, "#panel")
     assert panel["x"] + panel["width"] <= 900
     assert page.evaluate("document.documentElement.scrollWidth") <= 900
+
+
+def _set_branch(database: pathlib.Path, branch_id: int, **values: object) -> None:
+    engine = core.open_project(database.parent.parent)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == branch_id)
+            .values(**values)
+        )
+    engine.dispose()
+
+
+def _add_under_root(database: pathlib.Path, *titles: str) -> None:
+    engine = core.open_project(database.parent.parent)
+    for title in titles:
+        core.create_branch(engine, 1, title)
+    engine.dispose()
+
+
+def _multi_selected(page: playwright.sync_api.Page) -> list[int]:
+    return sorted(
+        int(element.get_attribute("data-branch-id") or "")
+        for element in page.locator(".branch-tree .branch.multi-selected").all()
+    )
+
+
+def _cmd_click(page: playwright.sync_api.Page, branch_id: int) -> None:
+    page.locator(f'a.branch[data-branch-id="{branch_id}"]').click(
+        modifiers=["ControlOrMeta"]
+    )
+
+
+def _expect_multi_selected(page: playwright.sync_api.Page, ids: list[int]) -> None:
+    assert wait_for(lambda: _multi_selected(page) == ids), _multi_selected(page)
+
+
+def test_cmd_click_selects_without_panel(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+
+    _expect_multi_selected(page, [2, 3])
+    expect(page.locator("#panel")).to_be_empty()
+    _cmd_click(page, 2)
+    _expect_multi_selected(page, [3])
+
+
+def test_shift_click_selects_sibling_range(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _add_under_root(database, "D", "E")
+    for branch_id, rank in ((4, 0), (6, 1), (5, 2), (2, 3), (3, 4), (1, 5)):
+        _set_branch(database, branch_id, rank=rank)
+    _set_branch(database, 5, status=models.Status.DONE)
+    page.goto(live_url)
+
+    page.locator('a.branch[data-branch-id="3"]').click()
+    page.locator('a.branch[data-branch-id="6"]').click(modifiers=["Shift"])
+
+    _expect_multi_selected(page, [2, 3, 6])
+
+
+def test_shift_click_non_sibling_adds_one(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+
+    page.locator('a.branch[data-branch-id="3"]').click()
+    page.locator('a.branch[data-branch-id="4"]').click(modifiers=["Shift"])
+
+    _expect_multi_selected(page, [3, 4])
+
+
+def test_plain_click_clears_selection(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+    _expect_multi_selected(page, [2, 3])
+
+    page.locator('a.branch[data-branch-id="4"]').click()
+
+    _expect_multi_selected(page, [])
+    expect(page.locator("#panel > [data-branch-id]")).to_have_attribute(
+        "data-branch-id", "4"
+    )
+
+
+def test_escape_clears_selection(page: playwright.sync_api.Page, live_url: str) -> None:
+    page.goto(live_url)
+    _cmd_click(page, 2)
+    _expect_multi_selected(page, [2])
+
+    page.keyboard.press("Escape")
+
+    _expect_multi_selected(page, [])
+
+
+def test_trunk_and_done_not_selectable(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_branch(database, 3, status=models.Status.DONE)
+    page.goto(live_url)
+
+    _cmd_click(page, 1)
+    _cmd_click(page, 3)
+    _cmd_click(page, 2)
+
+    _expect_multi_selected(page, [2])
+
+
+def test_selection_survives_tree_refresh(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+    _expect_multi_selected(page, [2, 3])
+
+    engine = core.open_project(database.parent.parent)
+    with pytest.raises(core.PruneConfirmationNeededError) as needed:
+        core.prune_branch(engine, 3)
+    core.prune_branch(engine, 3, confirmed=needed.value.prune.token)
+    engine.dispose()
+
+    expect(page.locator('a.branch[data-branch-id="3"]')).to_have_count(0)
+    _expect_multi_selected(page, [2])
+
+
+def test_drag_selection_reprioritises(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _add_under_root(database, "D")
+    for branch_id, rank in ((5, 0), (4, 1), (2, 2), (3, 3), (1, 4)):
+        _set_branch(database, branch_id, rank=rank)
+    page.goto(live_url)
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+    d_box = _box(page, 'a.branch[data-branch-id="5"]')
+    tree_box = _box(page, ".branch-tree")
+
+    _drag_to(page, 2, tree_box["x"] + 2, d_box["y"] + d_box["height"] / 2 - 7)
+
+    expect(page.locator('a.branch[data-branch-id="5"]')).to_have_attribute(
+        "data-row", "3"
+    )
+    assert (_row(page, 4), _row(page, 2), _row(page, 3)) == (0, 1, 2)
+
+
+def test_drag_selection_reparents(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _add_under_root(database, "D")
+    page.goto(live_url)
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+
+    _drag_onto(page, 2, 5)
+
+    expect(page.locator('a.branch[data-branch-id="3"]')).to_have_attribute(
+        "data-parent-id", "5"
+    )
+    assert (_parent_of(database, 2), _parent_of(database, 3)) == (5, 5)
+
+
+def test_drag_unselected_moves_only_it(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    bodies: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            bodies.append(request.post_data or "")
+            if request.url.endswith("/parent")
+            else None
+        ),
+    )
+    _cmd_click(page, 2)
+    _cmd_click(page, 3)
+
+    _drag_onto(page, 4, 3)
+
+    expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
+        "data-parent-id", "3"
+    )
+    assert len(bodies) == 1
+    assert "selected" not in bodies[0]

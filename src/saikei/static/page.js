@@ -445,13 +445,14 @@
     return clientY - tree.getBoundingClientRect().top;
   }
 
-  function dropSpots(g) {
-    const id = g.getAttribute("data-branch-id");
-    const ownRow = Number(g.getAttribute("data-row"));
-    const parent = document.querySelector(
-      `.branch-tree .branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
-    );
-    const parentRow = Number(parent.getAttribute("data-row"));
+  function dropSpots(group) {
+    const ids = new Set(group.map((g) => g.getAttribute("data-branch-id")));
+    const ownRow = Number(group[0].getAttribute("data-row"));
+    const parentRow = Math.min(...group
+      .filter((g) => !ids.has(g.getAttribute("data-parent-id")))
+      .map((g) => Number(document.querySelector(
+        `.branch-tree .branch[data-branch-id="${g.getAttribute("data-parent-id")}"]`
+      ).getAttribute("data-row"))));
     const rows = [];
     let lowestDone = -1;
     for (const branch of treeBranches()) {
@@ -460,7 +461,7 @@
       const centre = parseFloat(branch.style.top);
       if (!rows[row]) rows[row] = { centre, others: [] };
       // Other branches a drop can name as its target: done branches never are.
-      if (branch.getAttribute("data-branch-id") !== id && branch.getAttribute("data-status") !== "done") {
+      if (!ids.has(branch.getAttribute("data-branch-id")) && branch.getAttribute("data-status") !== "done") {
         rows[row].others.push(branch.getAttribute("data-branch-id"));
       }
       if (branch.getAttribute("data-status") === "done") lowestDone = Math.max(lowestDone, row);
@@ -475,14 +476,14 @@
         ? { placement: "below", target: above.others[0] }
         : { placement: "above", target: below.others[0] };
       if (!move.target) continue;
-      spots.push({ y, ...move, unchanged: i === ownRow || i === ownRow + 1 });
+      spots.push({ y, ...move, unchanged: group.length === 1 && (i === ownRow || i === ownRow + 1) });
     }
     return spots;
   }
 
   // The branch and its descendants: add children of the set until nothing is added.
-  function subtreeIds(g) {
-    const subtree = new Set([g.getAttribute("data-branch-id")]);
+  function subtreeIds(group) {
+    const subtree = new Set(group.map((g) => g.getAttribute("data-branch-id")));
     for (let size = 0; size !== subtree.size;) {
       size = subtree.size;
       for (const branch of treeBranches()) {
@@ -492,11 +493,11 @@
     return subtree;
   }
 
-  function reparentTargets(g) {
-    const subtree = subtreeIds(g);
+  function reparentTargets(group) {
+    const subtree = subtreeIds(group);
     return treeBranches().filter(
       (branch) => !subtree.has(branch.getAttribute("data-branch-id"))
-        && branch.getAttribute("data-branch-id") !== g.getAttribute("data-parent-id")
+        && !group.every((g) => g.getAttribute("data-parent-id") === branch.getAttribute("data-branch-id"))
         && branch.getAttribute("data-status") !== "done"
     );
   }
@@ -531,7 +532,7 @@
   // Move the dragged branch by the pointer's offset, its open sub-branches too while shift is held.
   function slide() {
     const transform = `translate(${drag.dx}px, ${drag.dy}px)`;
-    drag.g.style.transform = transform;
+    for (const member of drag.group) member.style.transform = transform;
     for (const child of drag.children) child.style.transform = drag.shift ? transform : "";
   }
 
@@ -539,9 +540,11 @@
     if (!drag) return;
     const { g, tree } = drag;
     if (drag.target) drag.target.classList.remove("reparent-target");
-    g.style.transform = "";
+    for (const member of drag.group || [g]) {
+      member.style.transform = "";
+      member.classList.remove("dragging");
+    }
     if (drag.children) drag.children.forEach((child) => { child.style.transform = ""; });
-    g.classList.remove("dragging");
     const indicator = tree.querySelector(".drop-indicator");
     if (indicator) indicator.remove();
     drag = null;
@@ -571,16 +574,22 @@
     if (!drag.started) {
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
       drag.started = true;
-      drag.spots = dropSpots(drag.g);
-      drag.targets = reparentTargets(drag.g);
-      const subtree = subtreeIds(drag.g);
+      const pressed = drag.g.getAttribute("data-branch-id");
+      drag.group = selection.has(pressed) && selection.size > 1
+        ? [drag.g, ...mainBranches().filter(
+          (branch) => branch !== drag.g && selection.has(branch.getAttribute("data-branch-id"))
+        )]
+        : [drag.g];
+      drag.spots = dropSpots(drag.group);
+      drag.targets = reparentTargets(drag.group);
+      const subtree = subtreeIds(drag.group);
       drag.children = treeBranches().filter(
-        (branch) => branch !== drag.g && subtree.has(branch.getAttribute("data-branch-id"))
+        (branch) => !drag.group.includes(branch) && subtree.has(branch.getAttribute("data-branch-id"))
           && branch.getAttribute("data-status") !== "done"
       );
       drag.originY = treeY(drag.tree, drag.startY);
       drag.g.setPointerCapture(event.pointerId);
-      drag.g.classList.add("dragging");
+      for (const member of drag.group) member.classList.add("dragging");
     }
     const y = treeY(drag.tree, event.clientY);
     drag.dx = event.clientX - drag.startX;
@@ -607,6 +616,8 @@
       setTimeout(() => { suppressClick = false; }, 0);
       const { g, spot, target } = drag;
       const withChildren = event.shiftKey ? { with_children: "1" } : {};
+      const others = drag.group.slice(1).map((member) => member.getAttribute("data-branch-id"));
+      if (others.length) withChildren.selected = others;
       // Releasing outside the tree cancels.
       const box = scroller.getBoundingClientRect();
       const inside = event.clientX >= box.left && event.clientX <= box.right
@@ -657,6 +668,75 @@
       event.preventDefault();
       treeRefreshHeld = true;
     }
+  });
+
+  const selection = new Set();
+  let anchor = null;
+
+  function mainBranches() {
+    return Array.from(document.querySelectorAll(".branch-tree:not(.preview) .branch"));
+  }
+
+  function selectable(g) {
+    return Boolean(g && g.getAttribute("data-status") !== "done" && g.getAttribute("data-parent-id")
+      && !g.closest(".preview"));
+  }
+
+  function markMultiSelected() {
+    const shown = new Map(mainBranches().map((g) => [g.getAttribute("data-branch-id"), g]));
+    for (const id of Array.from(selection)) {
+      if (!selectable(shown.get(id))) selection.delete(id);
+    }
+    for (const [id, g] of shown) g.classList.toggle("multi-selected", selection.has(id));
+  }
+
+  function siblingRange(from, to) {
+    const rows = [Number(from.getAttribute("data-row")), Number(to.getAttribute("data-row"))];
+    const [low, high] = [Math.min(...rows), Math.max(...rows)];
+    return mainBranches().filter((g) => {
+      const row = Number(g.getAttribute("data-row"));
+      return selectable(g) && g.getAttribute("data-parent-id") === from.getAttribute("data-parent-id")
+        && row >= low && row <= high;
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const g = event.target.closest && event.target.closest(".branch-tree:not(.preview) .branch");
+    if (!g) return;
+    const id = g.getAttribute("data-branch-id");
+    if (!(event.metaKey || event.ctrlKey || event.shiftKey)) {
+      selection.clear();
+      anchor = id;
+      markMultiSelected();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!selectable(g)) return;
+    if (event.shiftKey) {
+      const from = mainBranches().find((branch) => branch.getAttribute("data-branch-id") === anchor);
+      if (selectable(from) && from.getAttribute("data-parent-id") === g.getAttribute("data-parent-id")) {
+        for (const branch of siblingRange(from, g)) selection.add(branch.getAttribute("data-branch-id"));
+      } else {
+        if (selectable(from)) selection.add(anchor);
+        selection.add(id);
+        if (!from) anchor = id;
+      }
+    } else {
+      if (selection.has(id)) selection.delete(id);
+      else selection.add(id);
+      anchor = id;
+    }
+    markMultiSelected();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !selection.size) return;
+    if (event.target.closest && event.target.closest("input, textarea")) return;
+    selection.clear();
+    markMultiSelected();
+  });
+  document.body.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id === "tree") markMultiSelected();
   });
 
   // Drag a branch out of the compost onto a tree branch to restore it under that branch
