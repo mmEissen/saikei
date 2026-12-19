@@ -2470,6 +2470,14 @@ class TestSessionClaim:
         _set_status(tree_engine, 3, DOING, session_id="s1")
         assert core.get_branch(tree_engine, 3).session_id == "s1"
 
+    def test_redo_restores_claim(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.undo(tree_engine)
+
+        core.redo(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).session_id == "s1"
+
 
 def _spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
     with sqlalchemy.orm.Session(engine, expire_on_commit=False) as session:
@@ -2662,6 +2670,17 @@ class TestSpanOnClaimedBranch:
         _set_status(tree_engine, 4, DONE)
 
         assert _open_spans(tree_engine) == [("s1", 4)]
+
+    def test_undo_claim_moves_span_to_focus(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 3, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+
+        core.undo(tree_engine)
+
+        assert _open_spans(tree_engine) == [("s1", 3)]
 
 
 class TestSpanFollowsFocus:

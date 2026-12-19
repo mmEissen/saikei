@@ -1826,3 +1826,18 @@ class TestSessionClaim:
         assert result.exit_code == 1
         assert "claude --resume s2" in result.output
         assert len(_draft_steps(tree)) == 1
+
+    def test_accepted_draft_claims_branch(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        runner = click.testing.CliRunner()
+        assert runner.invoke(cli.main, ["prune", "3"]).exit_code == 0
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+        assert runner.invoke(cli.main, ["status", "4", "doing"]).exit_code == 0
+        engine = db.open_database(tree)
+        proposal_id = proposals.commit(engine)
+
+        proposals.accept(engine, proposal_id)
+
+        assert core.get_branch(engine, 4).session_id == "s1"
+        engine.dispose()
