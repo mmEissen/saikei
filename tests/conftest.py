@@ -45,6 +45,11 @@ def wait_for(predicate: collections.abc.Callable[[], bool], seconds: float = 5) 
 
 
 @pytest.fixture(autouse=True)
+def outside_claude_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_fixed_browser_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fixed waits slow the suite and still race: wait on a condition (``expect``)."""
 

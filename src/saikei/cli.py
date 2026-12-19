@@ -3,6 +3,7 @@
 import collections.abc
 import json
 import logging
+import os
 import pathlib
 import signal
 import sys
@@ -298,15 +299,25 @@ def status(branch_id: int, status: str) -> None:
     doing that moves the branch or sets other branches back to todo, go into the draft
     proposal (see `bonsai commit`); so does every status while a draft is open.
     """
+    session_id = (
+        os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+        if status == models.Status.DOING.value
+        else None
+    )
+    claim = {} if session_id is None else {"session_id": session_id}
     engine = _open_project()
     try:
-        if not _draft(engine, "set_status", branch_id=branch_id, status=status):
-            core.set_status(engine, branch_id, models.Status(status))
+        if not _draft(
+            engine, "set_status", branch_id=branch_id, status=status, **claim
+        ):
+            core.set_status(engine, branch_id, models.Status(status), **claim)
     except (
         core.BranchNotFoundError,
         core.BranchPrunedError,
         core.BranchDoneError,
         core.OpenChildrenError,
+        core.BranchClaimedError,
+        core.SessionBusyError,
     ) as error:
         raise click.ClickException(str(error)) from error
     finally:
@@ -456,7 +467,8 @@ def _format_branch(details: core.BranchDetails) -> str:
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Estimate: {_format_estimate(details.estimate)}\n"
         f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"
-        f"Parent: {parent}\n"
+        + (f"Session: {details.session_id}\n" if details.session_id else "")
+        + f"Parent: {parent}\n"
         f"Children: {children}\n"
         "\n"
         "## Goal\n"

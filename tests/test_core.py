@@ -2393,12 +2393,90 @@ def tree_engine(database: pathlib.Path) -> sqlalchemy.Engine:
 
 
 def _set_status(
-    engine: sqlalchemy.Engine, branch_id: int, status: models.Status
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    status: models.Status,
+    session_id: str | None = None,
 ) -> None:
     try:
-        core.set_status(engine, branch_id, status)
+        core.set_status(engine, branch_id, status, session_id=session_id)
     except core.ConfirmationNeededError as error:
-        core.set_status(engine, branch_id, status, confirmed=error.change.token)
+        core.set_status(
+            engine,
+            branch_id,
+            status,
+            confirmed=error.change.token,
+            session_id=session_id,
+        )
+
+
+class TestSessionClaim:
+    def test_doing_claims_branch(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert core.get_branch(tree_engine, 4).session_id == "s1"
+        assert core.get_branch(tree_engine, 2).session_id is None
+
+    def test_without_session_claims_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+
+        assert core.get_branch(tree_engine, 4).session_id is None
+
+    def test_other_session_refused(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 4, TODO)
+
+        with pytest.raises(core.BranchClaimedError, match="claude --resume s1"):
+            core.set_status(tree_engine, 4, DOING, session_id="s2")
+
+    def test_second_branch_refused(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        with pytest.raises(core.SessionBusyError, match="#4"):
+            core.set_status(tree_engine, 3, DOING, session_id="s1")
+        assert core.get_branch(tree_engine, 3).status is TODO
+
+    def test_claim_kept_after_done(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 4, DONE)
+
+        assert core.get_branch(tree_engine, 4).session_id == "s1"
+
+    def test_reopen_own_branch(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 4, DONE)
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert core.get_branch(tree_engine, 4).status is DOING
+
+    def test_claims_doing_branch_without_session(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING)
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert core.get_branch(tree_engine, 4).session_id == "s1"
+
+    def test_undo_removes_claim(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        core.undo(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).session_id is None
+        _set_status(tree_engine, 3, DOING, session_id="s1")
+        assert core.get_branch(tree_engine, 3).session_id == "s1"
+
+    def test_redo_restores_claim(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.undo(tree_engine)
+
+        core.redo(tree_engine)
+
+        assert core.get_branch(tree_engine, 4).session_id == "s1"
 
 
 def _spans(engine: sqlalchemy.Engine) -> list[models.WorkSpan]:
@@ -2549,6 +2627,60 @@ def _open_spans(engine: sqlalchemy.Engine) -> list[tuple[str, int]]:
     return sorted(
         (s.session_id, s.branch_id) for s in _spans(engine) if s.ended_at is None
     )
+
+
+class TestSpanOnClaimedBranch:
+    def test_start_opens_span_on_claimed_branch(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 3, DOING)
+
+        core.start_turn(tree_engine, "s1")
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+
+    def test_claim_moves_open_span(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 3, DOING)
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+        assert [s.branch_id for s in _spans(tree_engine)] == [3, 4]
+
+    def test_focus_change_leaves_claimed_session(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+        core.start_turn(tree_engine, "s2")
+
+        _set_status(tree_engine, 3, DOING)
+
+        assert _open_spans(tree_engine) == [("s1", 4), ("s2", 3)]
+        assert len([s for s in _spans(tree_engine) if s.session_id == "s1"]) == 1
+
+    def test_claimed_branch_done_keeps_span(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DONE)
+
+        assert _open_spans(tree_engine) == [("s1", 4)]
+
+    def test_undo_claim_moves_span_to_focus(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        _set_status(tree_engine, 3, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        core.start_turn(tree_engine, "s1")
+
+        core.undo(tree_engine)
+
+        assert _open_spans(tree_engine) == [("s1", 3)]
 
 
 class TestSpanFollowsFocus:

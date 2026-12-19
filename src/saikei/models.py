@@ -73,7 +73,10 @@ class Branch(Base):
     __tablename__ = "branch"
     # Ids are referenced outside the database (commits, notes): never hand out an id
     # again after undo deletes its branch.
-    __table_args__ = ({"sqlite_autoincrement": True},)
+    __table_args__ = (
+        sqlalchemy.Index("ix_branch_session_id", "session_id", unique=True),
+        {"sqlite_autoincrement": True},
+    )
 
     id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
     parent_id: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
@@ -95,6 +98,9 @@ class Branch(Base):
     rank: sqlalchemy.orm.Mapped[int]
     """Priority: lower is higher priority; visible branches have distinct ranks."""
     pruned_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
+    session_id: sqlalchemy.orm.Mapped[str | None]
+    """The Claude Code session that claimed the branch by setting it doing; kept after done.
+    A session claims at most one branch."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=utc_now
     )

@@ -1,5 +1,5 @@
-"""Agent working time and tokens: spans of Claude Code turns, credited to the focus branch,
-and agent spans holding a subagent's tokens on the branch it was spawned for.
+"""Agent working time and tokens: spans of Claude Code turns, credited to the branch the
+session claimed (``models.Branch.session_id``), else to the focus branch, and agent spans holding a subagent's tokens on the branch it was spawned for.
 
 Spans are written with Core statements on the session's connection, never as ORM objects:
 ``history`` records only ORM changes, so undo never touches recorded time.
@@ -46,12 +46,22 @@ def focus_id(session: sqlalchemy.orm.Session) -> int | None:
     )
 
 
+def _target(
+    session: sqlalchemy.orm.Session, session_id: str, focus: int | None
+) -> int | None:
+    """The branch ``session_id`` claimed, else ``focus``."""
+    claimed = session.connection().scalar(
+        sqlalchemy.select(_branch.c.id).where(_branch.c.session_id == session_id)
+    )
+    return focus if claimed is None else claimed
+
+
 def _unconfirmed(session_id: str) -> sqlalchemy.ColumnElement[bool]:
     return sqlalchemy.and_(_span.c.session_id == session_id, ~_span.c.confirmed)
 
 
 def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
-    """Open a span on the focus for a new turn of ``session_id``.
+    """Open a span for a new turn of ``session_id`` on its claimed branch, else the focus.
 
     Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): discarded
     work is still work, so they are confirmed up to the turn's last measurement
@@ -85,11 +95,11 @@ def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
             .where(_unconfirmed(session_id))
             .values(confirmed=True)
         )
-    focus = focus_id(session)
-    if focus is not None:
+    target = _target(session, session_id, focus_id(session))
+    if target is not None:
         connection.execute(
             sqlalchemy.insert(_span).values(
-                branch_id=focus, session_id=session_id, started_at=models.utc_now()
+                branch_id=target, session_id=session_id, started_at=models.utc_now()
             )
         )
 
@@ -275,8 +285,9 @@ def record_agent(
 
 
 def follow_focus(session: sqlalchemy.orm.Session) -> None:
-    """Move running turns to the current focus: close each open span on another branch and,
-    if there is a focus, continue the turn there.
+    """Move running turns to their target: the branch the session claimed, else the current
+    focus. Close each open span on another branch and, if there is a target, continue the
+    turn there.
 
     Registered before each commit of a locked session, so every write that changes statuses
     (CLI, web, undo and redo) credits the rest of the turn to the right branch.
@@ -284,28 +295,30 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
     session.flush()
     connection = session.connection()
     focus = focus_id(session)
-    moved = connection.execute(
-        sqlalchemy.select(_span.c.id, _span.c.session_id).where(
-            _span.c.ended_at.is_(None),
-            sqlalchemy.true() if focus is None else _span.c.branch_id != focus,
+    moved = [
+        (row.id, row.session_id, target)
+        for row in connection.execute(
+            sqlalchemy.select(_span.c.id, _span.c.session_id, _span.c.branch_id).where(
+                _span.c.ended_at.is_(None)
+            )
         )
-    ).all()
+        if row.branch_id != (target := _target(session, row.session_id, focus))
+    ]
     if not moved:
         return
     now = models.utc_now()
     connection.execute(
         sqlalchemy.update(_span)
-        .where(_span.c.id.in_([row.id for row in moved]))
+        .where(_span.c.id.in_([span_id for span_id, _, _ in moved]))
         .values(ended_at=now)
     )
-    if focus is not None:
-        connection.execute(
-            sqlalchemy.insert(_span),
-            [
-                {"branch_id": focus, "session_id": row.session_id, "started_at": now}
-                for row in moved
-            ],
-        )
+    opened = [
+        {"branch_id": target, "session_id": session_id, "started_at": now}
+        for _, session_id, target in moved
+        if target is not None
+    ]
+    if opened:
+        connection.execute(sqlalchemy.insert(_span), opened)
 
 
 def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelta:

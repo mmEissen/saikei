@@ -1753,3 +1753,91 @@ class TestDrafts:
         assert result.exit_code == 1
         assert f"proposal #{proposal_id} is waiting" in result.output
         assert "Estimate: -" in runner.invoke(cli.main, ["show", "2"]).output
+
+
+def _draft_steps(database: pathlib.Path) -> list[dict[str, object]]:
+    engine = db.open_database(database)
+    with sqlalchemy.orm.Session(engine) as session:
+        [draft] = session.scalars(sqlalchemy.select(models.Proposal)).all()
+        steps = list(draft.operations)
+    engine.dispose()
+    return steps
+
+
+class TestSessionClaim:
+    def test_status_doing_claims_for_session(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["status", "4", "doing"])
+
+        assert result.exit_code == 0
+        assert "Session: s1\n" in runner.invoke(cli.main, ["show", "4"]).output
+
+    def test_status_doing_other_session_refused(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.set_status(engine, 4, models.Status.DOING, session_id="s1")
+        core.set_status(engine, 4, models.Status.TODO)
+        engine.dispose()
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["status", "4", "doing"])
+
+        assert result.exit_code == 1
+        assert "claude --resume s1" in result.output
+
+    def test_show_without_session_has_no_line(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "4"])
+
+        assert "Session:" not in result.output
+
+    def test_drafted_status_carries_session(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        runner = click.testing.CliRunner()
+        assert runner.invoke(cli.main, ["prune", "3"]).exit_code == 0
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = runner.invoke(cli.main, ["status", "4", "doing"])
+
+        assert result.exit_code == 0
+        assert _draft_steps(tree)[-1]["arguments"] == {
+            "branch_id": 4,
+            "status": "doing",
+            "session_id": "s1",
+        }
+
+    def test_drafted_status_refused_for_other_session(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.set_status(engine, 2, models.Status.DOING, session_id="s2")
+        engine.dispose()
+        runner = click.testing.CliRunner()
+        assert runner.invoke(cli.main, ["prune", "3"]).exit_code == 0
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = runner.invoke(cli.main, ["status", "2", "doing"])
+
+        assert result.exit_code == 1
+        assert "claude --resume s2" in result.output
+        assert len(_draft_steps(tree)) == 1
+
+    def test_accepted_draft_claims_branch(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        runner = click.testing.CliRunner()
+        assert runner.invoke(cli.main, ["prune", "3"]).exit_code == 0
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+        assert runner.invoke(cli.main, ["status", "4", "doing"]).exit_code == 0
+        engine = db.open_database(tree)
+        proposal_id = proposals.commit(engine)
+
+        proposals.accept(engine, proposal_id)
+
+        assert core.get_branch(engine, 4).session_id == "s1"
+        engine.dispose()

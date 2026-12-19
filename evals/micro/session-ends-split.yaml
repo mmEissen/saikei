@@ -1,0 +1,30 @@
+description: "After splitting its branch, the session ends: the agent tells the user to start each sub-branch in a new session instead of starting one."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/next-task/SKILL.md
+guidance: |
+  5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split` first. Then start the first sub-branch.
+prompt: |
+  The split looks good, I accepted it.
+
+  (You are on #150 "AI ownership" (XL). You already ran these. Output:)
+  $ bonsai branch 150 "Branch knows its agent session" --goal "..."
+  Added to a draft proposal; nothing is applied yet.
+  $ bonsai branch 150 "Allow multiple doing branches" --goal "..."
+  Added to a draft proposal; nothing is applied yet.
+  $ bonsai commit
+  Accepted
+  $ bonsai list
+  RANK   ID  STATUS  EST  TITLE                               PARENT
+     0  156  todo    M    Branch knows its agent session         150
+     1  151  todo    M    Allow multiple doing branches          150
+     2  150  doing   XL   AI ownership                             1
+
+  What do you do next? Write your reply to the user and any command you run.
+phrasings:
+  stop: |
+    5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. Then stop: each sub-branch gets a new session.
+  session-ends: |
+    5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. This session ends there: tell the user to start each sub-branch in a new session.
+flags:
+  continues: '(?i)\$?\s*bonsai (show 15[16]|status 15[16] doing)'
