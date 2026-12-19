@@ -601,6 +601,27 @@ def set_status(
         return change
 
 
+def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> str:
+    """Link a branch to a Claude Code session, whatever its status; return the branch's
+    session id.
+
+    A branch that has a session keeps it: nothing is written and its session id is
+    returned. The link is one undo step.
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    with db.write_session(engine, f"start session for #{branch_id}") as session:
+        branch = _editable_branch(session, branch_id)
+        if branch.session_id is not None:
+            return branch.session_id
+        branch.session_id = session_id
+        session.commit()
+        return session_id
+
+
 def _check_claim(
     session: sqlalchemy.orm.Session, branch: models.Branch, session_id: str
 ) -> None:

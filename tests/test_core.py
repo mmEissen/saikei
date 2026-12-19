@@ -3581,3 +3581,46 @@ class TestFocus:
 
         assert core.focus(engine) == (4, "C")
         engine.dispose()
+
+
+class TestLinkSession:
+    def test_happy_path(self, tree_engine: sqlalchemy.Engine) -> None:
+        linked = core.link_session(tree_engine, 2, "s1")
+
+        branch = core.get_branch(tree_engine, 2)
+        assert linked == "s1"
+        assert branch.session_id == "s1"
+        assert branch.status is TODO
+
+    def test_keeps_existing_session(self, tree_engine: sqlalchemy.Engine) -> None:
+        core.link_session(tree_engine, 2, "s1")
+
+        linked = core.link_session(tree_engine, 2, "s2")
+
+        assert linked == "s1"
+        assert core.get_branch(tree_engine, 2).session_id == "s1"
+
+    def test_undo_unlinks(self, tree_engine: sqlalchemy.Engine) -> None:
+        core.link_session(tree_engine, 2, "s1")
+
+        step = core.undo(tree_engine)
+
+        assert step.label == "start session for #2"
+        assert core.get_branch(tree_engine, 2).session_id is None
+
+    def test_pruned_refused(self, tree_engine: sqlalchemy.Engine) -> None:
+        with pytest.raises(core.PruneConfirmationNeededError) as error:
+            core.prune_branch(tree_engine, 4)
+        core.prune_branch(tree_engine, 4, confirmed=error.value.prune.token)
+
+        with pytest.raises(core.BranchPrunedError):
+            core.link_session(tree_engine, 4, "s1")
+
+    def test_doing_by_linked_session_keeps_link(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
+        core.link_session(tree_engine, 2, "s1")
+
+        _set_status(tree_engine, 2, DOING, session_id="s1")
+
+        assert core.get_branch(tree_engine, 2).session_id == "s1"
