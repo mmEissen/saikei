@@ -368,7 +368,9 @@ def move_branches(
         if position > parent_row:
             position = parent_row
             message = f"placed directly above parent #{parent_id}"
-        _place(rows, block, position, with_descendants=with_descendants)
+        rows = _place(rows, block, position, with_descendants=with_descendants)
+        if _keep_sibling_rule(rows, [by_id[b] for b in in_block]):
+            message = "placed to keep doing branches above todo siblings"
         session.commit()
         return MoveResult(message)
 
@@ -705,6 +707,38 @@ def _doing_sibling_below(
         if branch in row:
             return None
     return None
+
+
+def _keep_sibling_rule(
+    rows: list[list[models.Branch]], moved: list[models.Branch]
+) -> bool:
+    """Put each doing branch among ``moved`` and their siblings directly above its highest
+    to-do sibling, and each to-do one directly below its lowest doing sibling, until the
+    priority rule holds for them. Return whether anything moved."""
+    parents = {b.parent_id for b in moved if b.parent_id is not None}
+    changed = False
+    while True:
+        for row in list(rows):
+            for b in row:
+                if b.parent_id not in parents:
+                    continue
+                if b.status is models.Status.DOING:
+                    anchor = _todo_sibling_above(rows, b)
+                    below = False
+                elif b.status is models.Status.TODO:
+                    anchor = _doing_sibling_below(rows, b)
+                    below = True
+                else:
+                    continue
+                if anchor is not None:
+                    rows[:] = _put(rows, b, anchor, below=below)
+                    changed = True
+                    break
+            else:
+                continue
+            break
+        else:
+            return changed
 
 
 def _siblings(

@@ -1352,6 +1352,42 @@ class TestMoveSiblingRule:
         assert _rows(project_engine) == [["x1"], ["c1"], ["c2"], ["B"], ["X"], ["Root"]]
 
 
+class TestMoveBlockSiblingRule:
+    def test_parent_clamp_keeps_todo_below_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "A", "Root")
+
+        result = core.move_branches(
+            project_engine, [ids["B"], ids["C"]], core.Placement.BELOW, ids["A"]
+        )
+
+        assert _rows(project_engine) == [["C"], ["A"], ["B"], ["Root"]]
+        assert result.message == "placed to keep doing branches above todo siblings"
+
+    def test_doing_in_block_goes_above_todo_sibling_outside(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["T"], ["P"], ["Root"]],
+            {"P": "Root", "D": "P", "T": "P"},
+        )
+        _set_statuses(project_engine, DOING, "P", "D", "Root")
+
+        result = core.move_branches(
+            project_engine, [ids["P"], ids["D"]], core.Placement.ABOVE, ids["Root"]
+        )
+
+        assert _rows(project_engine) == [["D"], ["T"], ["P"], ["Root"]]
+        assert result.message == "placed to keep doing branches above todo siblings"
+
+
 class TestMoveBranchWithDescendants:
     def _move_a_below_b(self, engine: sqlalchemy.Engine, ids: dict[str, int]) -> None:
         core.move_branch(
