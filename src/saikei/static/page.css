@@ -140,6 +140,12 @@ body {
 .title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
 .branch-panel header .id { font-size: .85em; }
 .branch-panel .session { margin: 4px 0 8px; }
+.branch-panel .session-button {
+  font: inherit; font-size: .8em; padding: 2px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--edge); background: none; color: var(--fg);
+}
+.branch-panel .session-button:hover, .branch-panel .session-button:focus-visible { background: var(--hover); }
+.branch-panel .session-button.htmx-request { cursor: progress; color: var(--muted); }
 .branch-panel .session-button .busy, .branch-panel .session-button.htmx-request .idle { display: none; }
 .branch-panel .session-button.htmx-request .busy { display: inline; }
 .branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85em; color: var(--muted); }
