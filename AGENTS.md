@@ -33,6 +33,13 @@ def test_look(page: playwright.sync_api.Page, live_url: str) -> None:
 ```
 Run it with `uv run pytest tests/scratch/test_look.py`, then read the PNG. When what you checked guards behaviour, make it a real test in `tests/test_browser.py`.
 
+### Browser tests that do not flake
+The page swaps `#tree` and `#proposals` at any moment: once after every page load (catch-up), and after every commit.
+- After an action, assert with `expect(...)` (it retries). Read once (`get_attribute`, `bounding_box`, `inner_text`, `count`) only what cannot change, or in a retry loop like `_box`.
+- Wait for the end state, not a signal on the way: "Moved" in `#move-status` arrives before the new tree.
+- Assert the exact expected value, not a difference (`!=` also passes when nothing moved).
+- Before unskipping a flaky test, stress it: a file in `tests/scratch/` with 60 copies (`test_copy_0 = test_browser.test_x`, …, after `sys.path.insert(0, "tests")`), run in parallel a few times, then several full `uv run pytest` runs.
+
 ## Planning
 The project is tracked in bonsai. Start work with `/bonsai:next-task`.
 
