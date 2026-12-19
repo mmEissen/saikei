@@ -798,6 +798,17 @@ def hook_stop() -> None:
     )
 
 
+@hook.command(name="tool-done")
+def hook_tool_done() -> None:
+    """Tell the agent what the user changed on its branch during its turn (synchronous
+    PostToolUse hook)."""
+    _run_hook(
+        lambda engine, session_id, _: _context(
+            "PostToolUse", notes.note(engine, session_id)
+        )
+    )
+
+
 @hook.command(name="progress")
 def hook_progress() -> None:
     """Record the running turn's tokens so far (PostToolUse hook)."""

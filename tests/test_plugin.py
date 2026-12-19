@@ -80,10 +80,15 @@ class TestPackageData:
             ("Stop", "stop"),
             ("SubagentStop", "subagent-stop"),
             ("PostToolUse", "progress"),
+            ("PostToolUse", "tool-done"),
         ]:
-            [entry] = hooks[event]
-            [hook] = entry["hooks"]
-            assert f"bonsai hook {command}" in hook["command"]
+            matching = [
+                hook
+                for entry in hooks[event]
+                for hook in entry["hooks"]
+                if f"bonsai hook {command} " in hook["command"]
+            ]
+            assert len(matching) == 1
             assert command in cli.main.commands["hook"].commands  # type: ignore[attr-defined]
 
     def test_session_start_runs_on_resume(self) -> None:
@@ -95,8 +100,12 @@ class TestPackageData:
     def test_progress_hook_is_async(self) -> None:
         # it runs after every tool call: it must never hold the agent up
         hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
-        [entry] = hooks["hooks"]["PostToolUse"]
-        [hook] = entry["hooks"]
+        [hook] = [
+            hook
+            for entry in hooks["hooks"]["PostToolUse"]
+            for hook in entry["hooks"]
+            if "bonsai hook progress " in hook["command"]
+        ]
         assert hook["async"] is True
 
     def test_commands_exist(self) -> None:

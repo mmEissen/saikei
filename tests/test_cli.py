@@ -1376,6 +1376,24 @@ _NOTE = "Since your last turn the user changed #2: goal. Run bonsai show 2."
 
 
 class TestHookNote:
+    def test_tool_done_reports_approval(self, tmp_path: pathlib.Path) -> None:
+        user = _linked_project(tmp_path)
+        core.attach_document(core.open_project(tmp_path), 2, "design", "d.md")
+        core.approve_document(user, 2, models.Document.DESIGN)
+
+        first = _hook("tool-done", tmp_path)
+        second = _hook("tool-done", tmp_path)
+
+        assert first.exit_code == 0
+        assert json.loads(first.stdout) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "Since your last turn the user changed #2: "
+                "design approved. Run bonsai show 2.",
+            }
+        }
+        assert (second.exit_code, second.stdout) == (0, "")
+
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         core.edit_goal(_linked_project(tmp_path), 2, "new goal")
 

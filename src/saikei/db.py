@@ -3,6 +3,7 @@
 import collections.abc
 import contextlib
 import contextvars
+import os
 import pathlib
 import sqlite3
 import time
@@ -193,3 +194,14 @@ def wait_for_commit(
             deadline is not None and time.monotonic() >= deadline
         ):
             return current
+
+
+def process_alive(pid: int) -> bool:
+    """Whether a process with this pid runs on this machine (the CLI and web UI share it)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # It exists, owned by another user.
+    return True

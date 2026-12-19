@@ -51,8 +51,9 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
     Reported: the user's (not undone) changes to the branch's ``FIELDS``, the user's
     decisions on its design and plan, the user's new comments in its threads, and its
     children added, pruned or with a new status. ``None`` when nothing is new or the
-    session holds no branch. A session without a cursor gets one at the newest changes
-    and is told nothing.
+    session holds no branch, or while ``await_note`` waits for it (the wait reports
+    them). A session without a cursor gets one at the newest changes and is told
+    nothing.
     """
     with db.locked_session(engine) as session:
         branch_id = _session_branch(session, session_id)
@@ -61,6 +62,8 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
         if _cursor_of(session, session_id) is None:
             start_cursor(session, session_id)
             session.commit()
+            return None
+        if _waiting(session, session_id):
             return None
         line = _take(session, session_id, branch_id, events_only=False)
         session.commit()
@@ -131,6 +134,16 @@ def _cursor_of(
         )
     ).first()
     return None if row is None else (row.change_id, row.comment_id)
+
+
+def _waiting(session: sqlalchemy.orm.Session, session_id: str) -> bool:
+    """Whether a live ``await_note`` holds the session's cursor."""
+    pid = session.scalar(
+        sqlalchemy.select(_cursor.c.awaiting_pid).where(
+            _cursor.c.session_id == session_id
+        )
+    )
+    return pid is not None and db.process_alive(pid)
 
 
 def _set_awaiting(

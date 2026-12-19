@@ -297,3 +297,28 @@ class TestAwaitNote:
     def test_refuses_other_branch(self, linked: sqlalchemy.Engine) -> None:
         with pytest.raises(notes.NotSessionBranchError):
             notes.await_note(linked, "s1", 3)
+
+
+class TestNoteWhileAwaiting:
+    def test_silent_while_wait_runs(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with designed.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.SessionCursor).values(awaiting_pid=os.getpid())
+            )
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") is None
+        assert notes.await_note(designed, "s1", 2) == _line("design approved")
+
+    def test_reports_after_dead_wait(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with designed.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.SessionCursor).values(awaiting_pid=2**22 + 1)
+            )
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") == _line("design approved")

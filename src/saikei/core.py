@@ -1478,18 +1478,7 @@ def _comment_view(comment: models.Comment) -> CommentView:
 
 
 def _awaiting(pid: int | None) -> bool:
-    return pid is not None and process_alive(pid)
-
-
-def process_alive(pid: int) -> bool:
-    """Whether a process with this pid runs on this machine (the CLI and web UI share it)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # It exists, owned by another user.
-    return True
+    return pid is not None and db.process_alive(pid)
 
 
 def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:

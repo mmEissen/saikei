@@ -339,7 +339,7 @@ def _is_pending(proposal: models.Proposal) -> bool:
     return (
         proposal.status is models.ProposalStatus.PENDING
         and proposal.waiting_pid is not None
-        and core.process_alive(proposal.waiting_pid)
+        and db.process_alive(proposal.waiting_pid)
     )
 
 
