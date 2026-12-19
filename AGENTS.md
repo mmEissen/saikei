@@ -34,7 +34,7 @@ def test_look(page: playwright.sync_api.Page, live_url: str) -> None:
 Run it with `uv run pytest tests/scratch/test_look.py`, then read the PNG. When what you checked guards behaviour, make it a real test in `tests/test_browser.py`.
 
 ## Planning
-The plan lives in bonsai, not in files: `bonsai list` / `bonsai ui`. Start work with `/bonsai:next-task`.
+The project is tracked in bonsai. Start work with `/bonsai:next-task`.
 
 ## Changing skill wording
 Before you change a line in `src/saikei/claude_plugin/` (skills, hooks), micro-test it: a case in `evals/micro/` with the line as `guidance`, run with `scripts/micro.py` (see "Wording micro-tests" in `evals/README.md`; ask for a budget first). If the `without` arm is clean, there is nothing to fix. Try 1–2 phrasings and pick fewer matches, low variance, fewer words. Read every match. Then confirm with the bench tag before merging.

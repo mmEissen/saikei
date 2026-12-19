@@ -7,6 +7,7 @@ proposal was made on, or ``reject``.
 """
 
 import collections.abc
+import contextlib
 import dataclasses
 import hashlib
 import logging
@@ -632,6 +633,36 @@ def _tree_rows(session: sqlalchemy.orm.Session) -> dict[int, tuple[object, ...]]
     return {row.id: tuple(row)[1:] for row in rows}
 
 
+@contextlib.contextmanager
+def _rolled_back(
+    engine: sqlalchemy.Engine, proposal: models.Proposal
+) -> collections.abc.Generator[sqlalchemy.orm.Session | None]:
+    """A session on the tree ``proposal`` was made on, rolled back on exit; ``None`` if
+    the tree changed since."""
+    with db.batch(engine, None) as session:
+        try:
+            yield session if proposal.fingerprint == fingerprint(session) else None
+        finally:
+            session.rollback()
+
+
+def _replay_proposal(
+    engine: sqlalchemy.Engine,
+    session: sqlalchemy.orm.Session,
+    proposal: models.Proposal,
+) -> bool:
+    """Apply ``proposal`` in ``session``; ``False`` if a change fails or is not known to
+    this version."""
+    steps = [Step.from_json(step) for step in proposal.operations]
+    try:
+        _replay(engine, session, steps, new_tokens=False)
+    except (ReplayError, UnknownOperationError) as error:
+        _logger.info("proposal #%s has no preview: %s", proposal.id, error)
+        return False
+    session.expire_all()
+    return True
+
+
 def preview(
     engine: sqlalchemy.Engine, proposal: models.Proposal
 ) -> list[layout.Node] | None:
@@ -645,21 +676,16 @@ def preview(
     moved_by_rank = {
         step.arguments["branch_id"] for step in steps if step.operation == "move_branch"
     }
-    with db.batch(engine, None) as session:
-        if proposal.fingerprint != fingerprint(session):
+    with _rolled_back(engine, proposal) as session:
+        if session is None:
             return None
         visible_before = {node.id for node in core.layout_nodes(session)}
         before = _tree_rows(session)
-        try:
-            _replay(engine, session, steps, new_tokens=False)
-        except (ReplayError, UnknownOperationError) as error:
-            _logger.info("proposal #%s has no preview: %s", proposal.id, error)
+        if not _replay_proposal(engine, session, proposal):
             return None
-        session.expire_all()
         after = _tree_rows(session)
         pruned = visible_before - {node.id for node in core.layout_nodes(session)}
         nodes = core.layout_nodes(session, include=pruned)
-        session.rollback()
 
     def mark(branch_id: int) -> layout.Mark | None:
         if branch_id in pruned:
@@ -673,3 +699,23 @@ def preview(
         return None
 
     return [dataclasses.replace(node, mark=mark(node.id)) for node in nodes]
+
+
+def preview_branch(
+    engine: sqlalchemy.Engine, proposal: models.Proposal, branch_id: int
+) -> core.BranchDetails | None:
+    """Branch ``branch_id`` as it would be after accepting ``proposal``. Changes nothing.
+
+    ``None`` if ``proposal`` has no preview (see ``preview``) or the branch is not in
+    the preview tree.
+    """
+    with _rolled_back(engine, proposal) as session:
+        if session is None:
+            return None
+        visible_before = {node.id for node in core.layout_nodes(session)}
+        if not _replay_proposal(engine, session, proposal):
+            return None
+        shown = core.layout_nodes(session, include=visible_before)
+        if branch_id not in {node.id for node in shown}:
+            return None
+        return core.branch_details(session, branch_id)

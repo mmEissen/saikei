@@ -679,3 +679,37 @@ def test_accept_stored_tie_move_is_stale(
     )
 
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.STALE
+
+
+def test_preview_branch_shows_new_branch(engine: sqlalchemy.Engine) -> None:
+    drafted = _propose(engine, "create_branch", {"parent_id": 2, "title": "N"})
+    (proposal,) = proposals.pending(engine)
+
+    branch = proposals.preview_branch(engine, proposal, int(drafted.output))
+
+    assert branch is not None
+    assert branch.title == "N"
+    assert branch.parent is not None
+    assert branch.parent.id == 2
+    assert _proposal_count(engine) == 1
+
+
+def test_preview_branch_shows_proposed_title(engine: sqlalchemy.Engine) -> None:
+    _rename(engine)
+    (proposal,) = proposals.pending(engine)
+
+    branch = proposals.preview_branch(engine, proposal, 2)
+
+    assert branch is not None
+    assert branch.title == "X"
+    assert _branch(engine, 2).title == "A"
+
+
+def test_preview_branch_none_when_stale(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    _rename(engine)
+    (proposal,) = proposals.pending(engine)
+    core.edit_title(user, 3, "Changed")
+
+    assert proposals.preview_branch(engine, proposal, 2) is None

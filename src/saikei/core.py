@@ -1102,36 +1102,44 @@ def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
     BranchNotFoundError
     """
     with sqlalchemy.orm.Session(engine) as session:
-        branch = session.get(models.Branch, branch_id)
-        if branch is None:
-            raise BranchNotFoundError(branch_id)
-        parent = (
-            None
-            if branch.parent_id is None
-            else session.get(models.Branch, branch.parent_id)
-        )
-        children = session.scalars(
-            sqlalchemy.select(models.Branch)
-            .where(
-                models.Branch.parent_id == branch_id, models.Branch.pruned_at.is_(None)
-            )
-            .order_by(*_by_priority())
-        )
-        return BranchDetails(
-            id=branch.id,
-            title=branch.title,
-            goal=branch.goal,
-            details=branch.details,
-            status=branch.status,
-            parent=None if parent is None else _ref(parent),
-            children=tuple(_ref(child) for child in children),
-            pruned=branch.pruned_at is not None,
-            threads=_threads(session, branch_id),
-            estimate=branch.estimate,
-            worked=spans.worked(session, branch_id),
-            tokens=spans.output_tokens(session, branch_id),
-            cost=spans.cost(session, branch_id),
-        )
+        return branch_details(session, branch_id)
+
+
+def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDetails:
+    """``get_branch`` read in ``session``.
+
+    Raises
+    ------
+    BranchNotFoundError
+    """
+    branch = session.get(models.Branch, branch_id)
+    if branch is None:
+        raise BranchNotFoundError(branch_id)
+    parent = (
+        None
+        if branch.parent_id is None
+        else session.get(models.Branch, branch.parent_id)
+    )
+    children = session.scalars(
+        sqlalchemy.select(models.Branch)
+        .where(models.Branch.parent_id == branch_id, models.Branch.pruned_at.is_(None))
+        .order_by(*_by_priority())
+    )
+    return BranchDetails(
+        id=branch.id,
+        title=branch.title,
+        goal=branch.goal,
+        details=branch.details,
+        status=branch.status,
+        parent=None if parent is None else _ref(parent),
+        children=tuple(_ref(child) for child in children),
+        pruned=branch.pruned_at is not None,
+        threads=_threads(session, branch_id),
+        estimate=branch.estimate,
+        worked=spans.worked(session, branch_id),
+        tokens=spans.output_tokens(session, branch_id),
+        cost=spans.cost(session, branch_id),
+    )
 
 
 def _threads(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[ThreadView, ...]:
