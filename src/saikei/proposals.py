@@ -636,7 +636,7 @@ def _tree_rows(session: sqlalchemy.orm.Session) -> dict[int, tuple[object, ...]]
 @contextlib.contextmanager
 def _rolled_back(
     engine: sqlalchemy.Engine, proposal: models.Proposal
-) -> collections.abc.Iterator[sqlalchemy.orm.Session | None]:
+) -> collections.abc.Generator[sqlalchemy.orm.Session | None]:
     """A session on the tree ``proposal`` was made on, rolled back on exit; ``None`` if
     the tree changed since."""
     with db.batch(engine, None) as session:
@@ -672,10 +672,9 @@ def preview(
     ``None`` if the tree changed since the proposal was made, or a change fails on it or
     is not known to this version.
     """
+    steps = [Step.from_json(step) for step in proposal.operations]
     moved_by_rank = {
-        step["arguments"]["branch_id"]
-        for step in proposal.operations
-        if step["operation"] == "move_branch"
+        step.arguments["branch_id"] for step in steps if step.operation == "move_branch"
     }
     with _rolled_back(engine, proposal) as session:
         if session is None:
