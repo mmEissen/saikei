@@ -2648,8 +2648,8 @@ def _backdate_spans(engine: sqlalchemy.Engine, hours: int) -> None:
 
 
 class TestTurns:
-    def test_start_opens_span_on_focus(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+    def test_start_opens_span_on_claimed(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
 
         core.start_turn(tree_engine, "s1")
 
@@ -2664,7 +2664,7 @@ class TestTurns:
         assert _spans(tree_engine) == []
 
     def test_end_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.end_turn(tree_engine, "s1")
@@ -2676,7 +2676,7 @@ class TestTurns:
     def test_start_drops_leftover_open_span(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.start_turn(tree_engine, "s1")
@@ -2685,7 +2685,8 @@ class TestTurns:
         assert span.ended_at is None
 
     def test_end_only_closes_own_session(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 3, DOING, session_id="s2")
         core.start_turn(tree_engine, "s1")
         core.start_turn(tree_engine, "s2")
 
@@ -2695,18 +2696,20 @@ class TestTurns:
         assert ended["s1"] is not None
         assert ended["s2"] is None
 
-    def test_focus_is_deepest_doing(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 2, DOING)
+    def test_unclaimed_session_records_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
         _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 3, DOING)
 
         core.start_turn(tree_engine, "s1")
 
-        assert [s.branch_id for s in _spans(tree_engine)] == [4]
+        assert _spans(tree_engine) == []
 
     def test_finished_turn_counts_all_its_segments(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
         _backdate_spans(tree_engine, 1)
         _set_status(tree_engine, 4, DONE)
@@ -2742,7 +2745,7 @@ class TestTurns:
     def test_interrupted_unmeasured_turn_dropped(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 4, 0, 10, "s1")
         _turn_span(tree_engine, 2, 10, None, "s1")
 
@@ -2754,7 +2757,7 @@ class TestTurns:
     def test_interrupted_split_turn_kept_up_to_last_measurement(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 4, 0, 10, "s1")
         _turn_span(tree_engine, 2, 10, None, "s1", measured_until=15)
 
@@ -2792,16 +2795,16 @@ class TestSpanOnClaimedBranch:
 
         assert _open_spans(tree_engine) == [("s1", 4)]
 
-    def test_claim_moves_open_span(self, tree_engine: sqlalchemy.Engine) -> None:
+    def test_claim_opens_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 3, DOING)
         core.start_turn(tree_engine, "s1")
 
         _set_status(tree_engine, 4, DOING, session_id="s1")
 
         assert _open_spans(tree_engine) == [("s1", 4)]
-        assert [s.branch_id for s in _spans(tree_engine)] == [3, 4]
+        assert [s.branch_id for s in _spans(tree_engine)] == [4]
 
-    def test_focus_change_leaves_claimed_session(
+    def test_other_doing_leaves_claimed_session(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
         _set_status(tree_engine, 4, DOING, session_id="s1")
@@ -2810,8 +2813,8 @@ class TestSpanOnClaimedBranch:
 
         _set_status(tree_engine, 3, DOING)
 
-        assert _open_spans(tree_engine) == [("s1", 4), ("s2", 3)]
-        assert len([s for s in _spans(tree_engine) if s.session_id == "s1"]) == 1
+        assert _open_spans(tree_engine) == [("s1", 4)]
+        assert len(_spans(tree_engine)) == 1
 
     def test_claimed_branch_done_keeps_span(
         self, tree_engine: sqlalchemy.Engine
@@ -2823,51 +2826,34 @@ class TestSpanOnClaimedBranch:
 
         assert _open_spans(tree_engine) == [("s1", 4)]
 
-    def test_undo_claim_moves_span_to_focus(
-        self, tree_engine: sqlalchemy.Engine
-    ) -> None:
+    def test_undo_claim_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 3, DOING)
         _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.undo(tree_engine)
 
-        assert _open_spans(tree_engine) == [("s1", 3)]
+        assert _open_spans(tree_engine) == []
 
 
-class TestSpanFollowsFocus:
-    """Each test starts with C (4, under A) doing and a turn of session s1 running."""
+class TestSpanFollowsClaim:
+    """Each test starts with C (4, under A) doing, claimed by session s1, and a turn of s1
+    running."""
 
     @pytest.fixture
     def engine(self, tree_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
         return tree_engine
 
-    def test_done_moves_span_to_parent(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, DONE)
-
-        first, second = _spans(engine)
-        assert (first.branch_id, first.ended_at is not None) == (4, True)
-        assert (second.branch_id, second.session_id, second.ended_at) == (2, "s1", None)
-        assert second.started_at == first.ended_at
-
-    def test_switch_focus_splits_span(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
-        _set_status(engine, 3, DOING)
-
-        assert _open_spans(engine) == [("s1", 3)]
-        assert {s.session_id for s in _spans(engine)} == {"s1"}
-        assert all(s.ended_at is not None for s in _spans(engine)[:-1])
-
-    def test_no_focus_closes_span(self, engine: sqlalchemy.Engine) -> None:
+    def test_claimed_todo_keeps_span(self, engine: sqlalchemy.Engine) -> None:
         _set_status(engine, 4, TODO)
         _set_status(engine, 2, TODO)
 
-        assert _open_spans(engine) == []
-        assert all(s.ended_at is not None for s in _spans(engine))
+        assert _open_spans(engine) == [("s1", 4)]
+        assert len(_spans(engine)) == 1
 
-    def test_unchanged_focus_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
+    def test_unchanged_claim_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
         [before] = _spans(engine)
 
         core.edit_title(engine, 4, "x")
@@ -2875,31 +2861,26 @@ class TestSpanFollowsFocus:
         [after] = _spans(engine)
         assert (after.id, after.ended_at) == (before.id, None)
 
-    def test_undo_moves_span(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
-        assert _open_spans(engine) == [("s1", 2)]
-
-        core.undo(engine)
-
-        assert _open_spans(engine) == [("s1", 4)]
-
-    def test_two_sessions_both_move(self, engine: sqlalchemy.Engine) -> None:
+    def test_two_sessions_keep_own_branch(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 3, DOING, session_id="s2")
         core.start_turn(engine, "s2")
 
         _set_status(engine, 4, TODO)
 
-        assert _open_spans(engine) == [("s1", 2), ("s2", 2)]
+        assert _open_spans(engine) == [("s1", 4), ("s2", 3)]
 
-    def test_prune_moves_span(self, engine: sqlalchemy.Engine) -> None:
+    def test_prune_keeps_claimed_span(self, engine: sqlalchemy.Engine) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, 4)
         core.prune_branch(engine, 4, confirmed=error.value.prune.token)
 
-        assert ("s1", 4) not in _open_spans(engine)
+        assert _open_spans(engine) == [("s1", 4)]
 
-    def test_split_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
+    def test_claim_span_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
+        core.start_turn(engine, "s2")
+        _set_status(engine, 3, DOING, session_id="s2")
 
+        assert ("s2", 3) in _open_spans(engine)
         with sqlalchemy.orm.Session(engine) as session:
             change = session.scalars(
                 sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
@@ -3367,7 +3348,8 @@ class TestRecordAgent:
     def test_open_turn_span_counts(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 4, DOING)  # else committing closes the open span
+        core.link_session(tree_engine, 4, "s")  # else committing closes the open span
+        _set_status(tree_engine, 4, DOING)
         _turn_span(tree_engine, 4, 0, None)
         path = _agent_transcript(
             tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
@@ -3575,7 +3557,8 @@ class TestProgress:
     def _running_turn(
         self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> pathlib.Path:
-        _set_status(engine, 2, DOING)  # the open span stays on the focus
+        core.link_session(engine, 2, "s")
+        _set_status(engine, 2, DOING)
         _turn_span(engine, 4, 0, 10)
         _turn_span(engine, 2, 10, None)
         return _transcript(
@@ -3629,7 +3612,7 @@ class TestProgress:
     def test_unreadable_transcript_keeps_counts(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 2, 0, None)
 
         core.progress(tree_engine, "s", tmp_path / "missing.jsonl")
@@ -3689,13 +3672,14 @@ class TestInterruptedThenFocusChange:
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
 
 
-class TestProgressAcrossFocusSwitch:
+class TestProgressAcrossClaimSwitch:
     def test_split_turn_measured_on_both_spans(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s")
         core.start_turn(tree_engine, "s")
-        _set_status(tree_engine, 4, DONE)  # focus moves to 2: span splits
+        core.undo(tree_engine)
+        _set_status(tree_engine, 2, DOING, session_id="s")
         first, second = _spans(tree_engine)
         assert first.ended_at is not None
         later = second.started_at + datetime.timedelta(microseconds=1)  # past the split
@@ -3716,23 +3700,21 @@ class TestProgressAcrossFocusSwitch:
             core.get_branch(tree_engine, 4).worked == first.ended_at - first.started_at
         )
         assert core.get_branch(tree_engine, 2).worked == (
-            second.measured_until - first.started_at
-        )
+            first.ended_at - first.started_at
+        ) + (second.measured_until - second.started_at)
 
 
-class TestFocus:
-    def test_none(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
+class TestSessionBranch:
+    def test_none(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
 
-        assert core.focus(engine) is None
-        engine.dispose()
+        assert core.session_branch(tree_engine, "s1") is None
 
-    def test_doing_leaf(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        core.set_status(engine, 4, models.Status.DOING)
+    def test_claimed(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 3, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
 
-        assert core.focus(engine) == (4, "C")
-        engine.dispose()
+        assert core.session_branch(tree_engine, "s1") == (4, "C")
 
 
 class TestLinkSession:

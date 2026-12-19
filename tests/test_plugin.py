@@ -124,8 +124,8 @@ def _make_project(root: pathlib.Path) -> pathlib.Path:
     return database
 
 
-def _context(cwd: pathlib.Path) -> str:
-    output = plugin.session_start_output(cwd)
+def _context(cwd: pathlib.Path, session_id: str | None = None) -> str:
+    output = plugin.session_start_output(cwd, session_id)
     assert output is not None
     hook = json.loads(output)["hookSpecificOutput"]
     assert hook["hookEventName"] == "SessionStart"
@@ -159,22 +159,28 @@ class TestSessionStartOutput:
         assert "## Which skill to use" not in skill
 
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
-        output = plugin.session_start_output(tmp_path)
+        output = plugin.session_start_output(tmp_path, None)
 
         assert output is None
 
-    def test_focus(self, tmp_path: pathlib.Path) -> None:
+    def test_session_branch(self, tmp_path: pathlib.Path) -> None:
         database = make_project(tmp_path, (1, "A"), (2, "C"))
         engine = db.open_database(database)
-        core.set_status(engine, 3, models.Status.DOING)
+        core.set_status(engine, 3, models.Status.DOING, session_id="s1")
         engine.dispose()
 
-        assert "Current focus: #3 C" in _context(tmp_path)
+        assert "You work on #3 C\n" in _context(tmp_path, "s1")
 
-    def test_no_focus(self, tmp_path: pathlib.Path) -> None:
-        make_project(tmp_path)
+    def test_no_session_branch(self, tmp_path: pathlib.Path) -> None:
+        database = make_project(tmp_path, (1, "A"), (2, "C"))
+        engine = db.open_database(database)
+        core.set_status(engine, 3, models.Status.DOING, session_id="s1")
+        engine.dispose()
 
-        assert "Nothing is in progress" in _context(tmp_path)
+        context = _context(tmp_path, "s2")
+
+        assert "You work on" not in context
+        assert "{focus}" not in context
 
     def test_unreadable_database(self, tmp_path: pathlib.Path) -> None:
         database = _make_project(tmp_path)
@@ -183,8 +189,7 @@ class TestSessionStartOutput:
         context = _context(tmp_path)
 
         assert "## Changes to the tree" in context
-        assert "Current focus" not in context
-        assert "Nothing is in progress" not in context
+        assert "You work on" not in context
 
 
 class _FakeRun:

@@ -46,23 +46,24 @@ def install(
             )
 
 
-def session_start_output(cwd: pathlib.Path) -> str | None:
+def session_start_output(cwd: pathlib.Path, session_id: str | None) -> str | None:
     """Return the SessionStart hook JSON, or None outside a project.
 
-    The context is short: an intro, the current focus, the rules on what the agent may
-    change and which skill to use, and a pointer to load using-bonsai for the rest. A
-    database that cannot be read leaves out the focus; the hook never fails.
+    The context is short: an intro, the branch ``session_id`` works on if it holds one, the
+    rules on what the agent may change and which skill to use, and a pointer to load
+    using-bonsai for the rest. A database that cannot be read leaves out the branch; the
+    hook never fails.
     """
     try:
         database = db.find_database(cwd)
     except db.ProjectNotFoundError:
         return None
     template = (PLUGIN_DIR / "hooks" / "session-start.md").read_text()
-    focus_line = _focus_line(database)
-    if focus_line is None:
+    branch_line = None if session_id is None else _branch_line(database, session_id)
+    if branch_line is None:
         context = template.replace("{focus}\n\n", "")
     else:
-        context = template.replace("{focus}", focus_line)
+        context = template.replace("{focus}", branch_line)
     return json.dumps(
         {
             "hookSpecificOutput": {
@@ -73,21 +74,22 @@ def session_start_output(cwd: pathlib.Path) -> str | None:
     )
 
 
-def _focus_line(database: pathlib.Path) -> str | None:
-    """Return the line naming the current focus, or None if the database cannot be read."""
+def _branch_line(database: pathlib.Path, session_id: str) -> str | None:
+    """Return the line naming the branch ``session_id`` works on, or None if it holds none
+    or the database cannot be read."""
     try:
         engine = db.open_database(database)
     except Exception:
         _logger.exception("session start could not open the project")
         return None
     try:
-        focus = core.focus(engine)
+        branch = core.session_branch(engine, session_id)
     except Exception:
-        _logger.exception("session start could not read the focus")
+        _logger.exception("session start could not read the session's branch")
         return None
     finally:
         engine.dispose()
-    if focus is None:
-        return "Nothing is in progress: no branch is doing."
-    branch_id, title = focus
-    return f"Current focus: #{branch_id} {title}"
+    if branch is None:
+        return None
+    branch_id, title = branch
+    return f"You work on #{branch_id} {title}"

@@ -662,7 +662,8 @@ def hook_session_start() -> None:
     """Print the context that loads the using-bonsai skill, inside a project only; on
     resume, only what the user changed on the session's branch since it was last told."""
     text = sys.stdin.read()
-    if _payload(text).get("source") == "resume":
+    payload = _payload(text)
+    if payload.get("source") == "resume":
         _run_hook(
             lambda engine, session_id, _: _context(
                 "SessionStart", notes.note(engine, session_id)
@@ -670,14 +671,17 @@ def hook_session_start() -> None:
             text,
         )
         return
-    output = plugin.session_start_output(pathlib.Path.cwd())
+    session_id = payload.get("session_id")
+    output = plugin.session_start_output(
+        pathlib.Path.cwd(), session_id if isinstance(session_id, str) else None
+    )
     if output is not None:
         click.echo(output)
 
 
 @hook.command(name="prompt-submit")
 def hook_prompt_submit() -> None:
-    """Start timing the agent's turn on the focus branch, and tell the agent what the user
+    """Start timing the agent's turn on its session's branch, and tell the agent what the user
     changed on its branch (UserPromptSubmit hook)."""
 
     def record(

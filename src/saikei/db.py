@@ -118,7 +118,7 @@ def locked_session(
     may already be stale when the write happens (e.g. the CLI and UI changing ranks at the
     same time). Other writers wait (busy timeout) until the caller commits or leaves the block.
 
-    Each commit first moves running agent turns to the current focus (``spans.follow_focus``).
+    Each commit first moves running agent turns to their session's branch (``spans.follow_claims``).
 
     Inside ``batch`` (same context) it yields the batch's session instead, whose ``commit``
     only flushes until the block ends: the batch's owner commits or rolls back.
@@ -136,7 +136,7 @@ def locked_session(
                 outer.commit = saved  # type: ignore[method-assign]
         return
     with sqlalchemy.orm.Session(engine) as session:
-        sqlalchemy.event.listen(session, "before_commit", spans.follow_focus)
+        sqlalchemy.event.listen(session, "before_commit", spans.follow_claims)
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         yield session
 

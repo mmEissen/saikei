@@ -1275,6 +1275,7 @@ def _span_rows(folder: pathlib.Path) -> list[tuple[str, bool]]:
 def _doing(folder: pathlib.Path, branch_id: int) -> None:
     engine = core.open_project(folder)
     try:
+        core.link_session(engine, branch_id, "s1")
         core.set_status(engine, branch_id, models.Status.DOING)
     except core.ConfirmationNeededError as error:
         core.set_status(

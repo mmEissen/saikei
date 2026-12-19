@@ -2315,8 +2315,9 @@ class TestOpen:
         assert "boom" in response.text
 
 
-def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
+def test_status_change_in_ui_keeps_claimed_span(database: pathlib.Path) -> None:
     engine = core.open_project(database.parent.parent)
+    core.link_session(engine, 4, "s1")
     client = web.create_app(database).test_client()
     client.post("/branches/4/status", data={"status": "doing"}, headers=HTMX)
     core.start_turn(engine, "s1")
@@ -2330,7 +2331,7 @@ def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
             )
         ).all()
     engine.dispose()
-    assert open_spans == [2]
+    assert open_spans == [4]
 
 
 def _propose_rename(database: pathlib.Path) -> int:

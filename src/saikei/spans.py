@@ -1,5 +1,6 @@
 """Agent working time and tokens: spans of Claude Code turns, credited to the branch the
-session claimed (``models.Branch.session_id``), else to the focus branch, and agent spans holding a subagent's tokens on the branch it was spawned for.
+session claimed (``models.Branch.session_id``), and agent spans holding a subagent's tokens on
+the branch it was spawned for. A session without a branch records nothing.
 
 Spans are written with Core statements on the session's connection, never as ORM objects:
 ``history`` records only ORM changes, so undo never touches recorded time.
@@ -22,38 +23,11 @@ _span = typing.cast("sqlalchemy.Table", models.WorkSpan.__table__)
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
 
 
-def focus_id(session: sqlalchemy.orm.Session) -> int | None:
-    """The branch being worked on: a doing branch below the trunk without a doing child,
-    the highest priority one if there are several (pruning sets doing back to todo)."""
-    child = _branch.alias("child")
-    doing_child = (
-        sqlalchemy.select(child.c.id)
-        .where(
-            child.c.parent_id == _branch.c.id,
-            child.c.status == models.Status.DOING.value,
-        )
-        .exists()
-    )
+def _target(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
+    """The branch ``session_id`` claimed, if any."""
     return session.connection().scalar(
-        sqlalchemy.select(_branch.c.id)
-        .where(
-            _branch.c.status == models.Status.DOING.value,
-            _branch.c.parent_id.is_not(None),
-            ~doing_child,
-        )
-        .order_by(_branch.c.rank, _branch.c.id)
-        .limit(1)
-    )
-
-
-def _target(
-    session: sqlalchemy.orm.Session, session_id: str, focus: int | None
-) -> int | None:
-    """The branch ``session_id`` claimed, else ``focus``."""
-    claimed = session.connection().scalar(
         sqlalchemy.select(_branch.c.id).where(_branch.c.session_id == session_id)
     )
-    return focus if claimed is None else claimed
 
 
 def _unconfirmed(session_id: str) -> sqlalchemy.ColumnElement[bool]:
@@ -61,12 +35,12 @@ def _unconfirmed(session_id: str) -> sqlalchemy.ColumnElement[bool]:
 
 
 def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
-    """Open a span for a new turn of ``session_id`` on its claimed branch, else the focus.
+    """Open a span for a new turn of ``session_id`` on its claimed branch, if any.
 
     Spans left unconfirmed by an earlier turn ended without a Stop (interrupted): discarded
     work is still work, so they are confirmed up to the turn's last measurement
-    (``progress``), its known end. Time after it is dropped, even where a later focus
-    change closed or opened spans for the dead turn; a turn never measured is dropped whole.
+    (``progress``), its known end. Time after it is dropped, even where a later claim
+    closed or opened spans for the dead turn; a turn never measured is dropped whole.
     """
     connection = session.connection()
     last = connection.scalar(
@@ -95,7 +69,7 @@ def start_turn(session: sqlalchemy.orm.Session, session_id: str) -> None:
             .where(_unconfirmed(session_id))
             .values(confirmed=True)
         )
-    target = _target(session, session_id, focus_id(session))
+    target = _target(session, session_id)
     if target is not None:
         connection.execute(
             sqlalchemy.insert(_span).values(
@@ -244,12 +218,12 @@ def record_agent(
 
     That is the branch of the session's turn span holding the time the agent got its
     prompt (the transcript's first timestamp; the later span on a split boundary), even if
-    the turn has ended or the focus moved since: a background agent spawned at the end of a
+    the turn has ended or the claim moved since: a background agent spawned at the end of a
     turn answers after its Stop. An agent spawned in an interrupted turn after its last
     measurement finds no span (that time was dropped) and is not recorded.
     The agent span has zero duration, so it adds no time, and counts at once. Recording the
     same agent again replaces its span. Nothing is recorded without messages, without such
-    a turn span (no focus at spawn), or if the transcript cannot be read.
+    a turn span (no branch at spawn), or if the transcript cannot be read.
     """
     try:
         spawned_at = transcript.started_at(transcript_path)
@@ -284,17 +258,34 @@ def record_agent(
     )
 
 
-def follow_focus(session: sqlalchemy.orm.Session) -> None:
-    """Move running turns to their target: the branch the session claimed, else the current
-    focus. Close each open span on another branch and, if there is a target, continue the
-    turn there.
+def claim(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> None:
+    """Open a span of ``session_id`` on ``branch_id``, which it just claimed, unless one of
+    its spans is open: the claim comes from inside a turn, whose rest goes to the branch."""
+    connection = session.connection()
+    running = connection.scalar(
+        sqlalchemy.select(_span.c.id).where(
+            _span.c.session_id == session_id,
+            _span.c.agent_id.is_(None),
+            _span.c.ended_at.is_(None),
+        )
+    )
+    if running is None:
+        connection.execute(
+            sqlalchemy.insert(_span).values(
+                branch_id=branch_id, session_id=session_id, started_at=models.utc_now()
+            )
+        )
+
+
+def follow_claims(session: sqlalchemy.orm.Session) -> None:
+    """Move running turns to the branch their session claimed. Close each open span on
+    another branch and, if the session holds a branch, continue the turn there.
 
     Registered before each commit of a locked session, so every write that changes statuses
     (CLI, web, undo and redo) credits the rest of the turn to the right branch.
     """
     session.flush()
     connection = session.connection()
-    focus = focus_id(session)
     moved = [
         (row.id, row.session_id, target)
         for row in connection.execute(
@@ -302,7 +293,7 @@ def follow_focus(session: sqlalchemy.orm.Session) -> None:
                 _span.c.ended_at.is_(None)
             )
         )
-        if row.branch_id != (target := _target(session, row.session_id, focus))
+        if row.branch_id != (target := _target(session, row.session_id))
     ]
     if not moved:
         return
@@ -325,7 +316,7 @@ def worked(session: sqlalchemy.orm.Session, branch_id: int) -> datetime.timedelt
     """Agent time on ``branch_id`` and every branch below it, pruned ones included.
 
     A turn not confirmed yet (running, or interrupted) counts until its last measurement
-    (``progress``), nothing before one: time never grows by itself, even when a focus
+    (``progress``), nothing before one: time never grows by itself, even when a claim
     change closes a dead turn's span long after its last measurement.
     """
     connection = session.connection()

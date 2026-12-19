@@ -556,6 +556,8 @@ def set_status(
             if claim is not None and branch.session_id is None:
                 branch.session_id = claim
                 notes.start_cursor(session, claim)
+                session.flush()
+                spans.claim(session, claim, branch_id)
                 session.commit()
             return StatusChange(branch_id, status, (), (), ())
         visible = {b.id: b for row in rows for b in row}
@@ -639,9 +641,11 @@ def set_status(
             raise ConfirmationNeededError(change)
 
         branch.status = status
-        if claim is not None:
+        if claim is not None and branch.session_id is None:
             branch.session_id = claim
             notes.start_cursor(session, claim)
+            session.flush()
+            spans.claim(session, claim, branch_id)
         for promoted_id in change.promoted:
             visible[promoted_id].status = doing
         for demoted_id in change.demoted:
@@ -1306,14 +1310,17 @@ def list_branches(
     return views
 
 
-def focus(engine: sqlalchemy.Engine) -> tuple[int, str] | None:
-    """Return the id and title of the branch being worked on (see ``spans.focus_id``), or
-    None when nothing below the trunk is doing."""
+def session_branch(
+    engine: sqlalchemy.Engine, session_id: str
+) -> tuple[int, str] | None:
+    """Return the id and title of the branch ``session_id`` claimed, or None."""
     with sqlalchemy.orm.Session(engine) as session:
-        branch_id = spans.focus_id(session)
-        if branch_id is None:
-            return None
-        return branch_id, session.get_one(models.Branch, branch_id).title
+        branch = session.scalar(
+            sqlalchemy.select(models.Branch).where(
+                models.Branch.session_id == session_id
+            )
+        )
+        return None if branch is None else (branch.id, branch.title)
 
 
 def get_branch(engine: sqlalchemy.Engine, branch_id: int) -> BranchDetails:
@@ -1679,7 +1686,7 @@ def _editable_branch(session: sqlalchemy.orm.Session, branch_id: int) -> models.
 
 
 def start_turn(engine: sqlalchemy.Engine, session_id: str) -> None:
-    """Start timing an agent turn of ``session_id`` on the focus (see ``spans.start_turn``)."""
+    """Start timing an agent turn of ``session_id`` on its branch (see ``spans.start_turn``)."""
     with db.locked_session(engine) as session:
         spans.start_turn(session, session_id)
         session.commit()
