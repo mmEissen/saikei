@@ -62,3 +62,20 @@ def test_blocked_links_stay_source_text(link: str) -> None:
 
 def test_is_markup() -> None:
     assert hasattr(markdown.render("x"), "__html__")
+
+
+def test_file_link_posts_to_open() -> None:
+    html = markdown.file_link("docs/my_file.md")
+
+    assert html == (
+        '<a href="docs/my_file.md" hx-post="/open"'
+        ' hx-vals="{&quot;path&quot;: &quot;docs/my_file.md&quot;}"'
+        ' hx-target="#save-status">docs/my_file.md</a>'
+    )
+
+
+def test_file_link_escapes_markup() -> None:
+    html = markdown.file_link("docs/*x*<b>.md")
+
+    assert "<b>" not in html
+    assert "<em>" not in html
