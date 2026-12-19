@@ -423,7 +423,7 @@ class TestDraft:
         assert _branch(engine, 3).status is models.Status.TODO
         draft = _draft(engine)
         assert draft is not None
-        assert "moves to top priority" in draft.summaries[0]
+        assert "#3 moves above its todo siblings" in draft.summaries[0]
 
     def test_status_without_side_effects_applies_directly(
         self, engine: sqlalchemy.Engine

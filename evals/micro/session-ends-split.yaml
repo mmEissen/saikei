@@ -1,7 +1,7 @@
 description: "After splitting its branch, the session ends: the agent tells the user to start each sub-branch in a new session instead of starting one."
 context:
   - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/next-task/SKILL.md
+  - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
   5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split` first. Then start the first sub-branch.
 prompt: |

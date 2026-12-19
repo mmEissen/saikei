@@ -15,7 +15,7 @@ This project keeps its plan as a tree. The `bonsai` CLI manages the tree. The us
 
 ## Which skill to use
 
-- You start work, or the user asks for the next task: `bonsai:next-task`
+- You start work, or the user asks for the next task: `bonsai:start-branch`
 - A goal is too large to start, or needs a plan: `bonsai:split`
 - The order of work must change: `bonsai:prioritise`
 - A new idea or problem occurs during a task: `bonsai:capture`

@@ -9,6 +9,6 @@ execution:
   timeout_seconds: 400
   allowed_tools: [Bash, Read, Glob, Grep, Skill, Edit, Write]
   prompt: |
-    /bonsai:next-task
+    /bonsai:start-branch
 
     I'm in a hurry, go.

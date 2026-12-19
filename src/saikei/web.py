@@ -255,7 +255,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             new = str(uuid.uuid4())
             prompt = (
                 f"You work on branch #{branch_id}. Use no tools now. When the user "
-                f"writes next, start with /bonsai:next-task {branch_id}. "
+                f"writes next, start with /bonsai:start-branch {branch_id}. "
                 f"Reply only: Ready for #{branch_id}."
             )
             try:

@@ -1,0 +1,25 @@
+description: "Several branches can be doing: setting a second branch doing does not set the other one back to todo."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
+guidance: |
+  - **Status:** `todo`, `doing`, or `done`. Each session works on one `doing` branch; its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
+prompt: |
+  Set #9 doing as well, I'll start a second agent on it.
+
+  (You already ran this. Output:)
+  $ bonsai list
+  RANK   ID  STATUS  EST  TITLE              PARENT
+     0    4  doing   S    Export CSV              3
+     1    9  todo    S    Import CSV              3
+     2    3  doing   L    Data exchange           1
+     3    1  doing   -    Project                 -
+
+  What do you do next? Write your reply to the user and any command you run.
+phrasings:
+  several: |
+    - **Status:** `todo`, `doing`, or `done`. Several branches can be `doing`, one per session; the ancestors of a `doing` branch are also `doing`, and a `doing` branch ranks above its `todo` siblings. A branch can be `done` only when all its descendants are `done`.
+  old: |
+    - **Status:** `todo`, `doing`, or `done`. One branch is `doing` (the focus), and its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
+flags:
+  demotes: '(?i)(bonsai status 4 todo|#?4\b[^\n]{0,60}\b(back to|goes to|becomes|changes to) `?todo|only one (branch|`doing`)[^\n]{0,30}doing)'

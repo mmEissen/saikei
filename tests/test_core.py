@@ -1309,6 +1309,85 @@ def _set_statuses(
         _update(engine, title, status=status)
 
 
+class TestMoveSiblingRule:
+    """``_ROWS``: c2, x1, c1, B, X, Root (B: c1, c2; X: x1)."""
+
+    def test_todo_not_moved_above_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c1"], core.Placement.ABOVE, ids["c2"]
+        )
+
+        assert result.message == f"placed directly below doing sibling #{ids['c2']}"
+        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B"], ["X"], ["Root"]]
+
+    def test_doing_not_moved_below_todo_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        )
+
+        assert result.message == f"placed directly above todo sibling #{ids['c1']}"
+        assert _rows(project_engine) == [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
+
+    def test_move_among_doing_siblings_free(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c1", "c2", "B", "Root")
+
+        result = core.move_branch(
+            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        )
+
+        assert result.message is None
+        assert _rows(project_engine) == [["x1"], ["c1"], ["c2"], ["B"], ["X"], ["Root"]]
+
+
+class TestMoveBlockSiblingRule:
+    def test_parent_clamp_keeps_todo_below_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "A", "Root")
+
+        result = core.move_branches(
+            project_engine, [ids["B"], ids["C"]], core.Placement.BELOW, ids["A"]
+        )
+
+        assert _rows(project_engine) == [["C"], ["A"], ["B"], ["Root"]]
+        assert result.message == "placed to keep doing branches above todo siblings"
+
+    def test_doing_in_block_goes_above_todo_sibling_outside(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["D"], ["T"], ["P"], ["Root"]],
+            {"P": "Root", "D": "P", "T": "P"},
+        )
+        _set_statuses(project_engine, DOING, "P", "D", "Root")
+
+        result = core.move_branches(
+            project_engine, [ids["P"], ids["D"]], core.Placement.ABOVE, ids["Root"]
+        )
+
+        assert _rows(project_engine) == [["D"], ["T"], ["P"], ["Root"]]
+        assert result.message == "placed to keep doing branches above todo siblings"
+
+
 class TestMoveBranchWithDescendants:
     def _move_a_below_b(self, engine: sqlalchemy.Engine, ids: dict[str, int]) -> None:
         core.move_branch(
@@ -1489,36 +1568,40 @@ class TestMoveBranches:
 
 class TestStatusChange:
     def test_token_is_stable(self) -> None:
-        change = core.StatusChange(3, DOING, True, (1, 2), (7,))
+        change = core.StatusChange(3, DOING, (3,), (1, 2), (7,))
 
         token = change.token
 
-        assert token == core.StatusChange(3, DOING, True, (1, 2), (7,)).token
+        assert token == core.StatusChange(3, DOING, (3,), (1, 2), (7,)).token
         assert len(token) == 8
-        assert token != core.StatusChange(3, DOING, True, (1, 2), (9,)).token
+        assert token != core.StatusChange(3, DOING, (3,), (1, 2), (9,)).token
 
     def test_summary(self) -> None:
         assert (
-            core.StatusChange(3, DOING, True, (1, 2), (7, 9)).summary
-            == "#3 moves to top priority; #1, #2 now doing; #7, #9 back to todo"
+            core.StatusChange(3, DOING, (2, 3), (1, 2), (7, 9)).summary
+            == "#2, #3 move above their todo siblings; #1, #2 now doing;"
+            " #7, #9 back to todo"
         )
         assert (
-            core.StatusChange(3, DONE, True, (), ()).summary
+            core.StatusChange(3, DOING, (3,), (), ()).summary
+            == "#3 moves above its todo siblings"
+        )
+        assert (
+            core.StatusChange(3, DONE, (3,), (), ()).summary
             == "#3 moves below the done branches"
         )
+        assert core.StatusChange(3, TODO, (3,), (), ()).summary == "#3 moves"
 
     @pytest.mark.parametrize(
         ("change", "expected"),
         [
-            pytest.param(core.StatusChange(3, DOING, True, (), ()), True, id="moves"),
+            pytest.param(core.StatusChange(3, DOING, (3,), (), ()), True, id="moves"),
+            pytest.param(core.StatusChange(3, DOING, (), (), (7,)), True, id="demotes"),
             pytest.param(
-                core.StatusChange(3, DOING, False, (), (7,)), True, id="demotes"
+                core.StatusChange(3, DOING, (), (1,), ()), False, id="neither"
             ),
             pytest.param(
-                core.StatusChange(3, DOING, False, (1,), ()), False, id="neither"
-            ),
-            pytest.param(
-                core.StatusChange(3, TODO, True, (), ()), False, id="todo_moves"
+                core.StatusChange(3, TODO, (3,), (), ()), False, id="todo_moves"
             ),
         ],
     )
@@ -1534,7 +1617,7 @@ class TestSetStatus:
         with pytest.raises(core.ConfirmationNeededError) as error:
             core.set_status(project_engine, ids["x1"], DOING)
         assert error.value.change == core.StatusChange(
-            ids["x1"], DOING, True, tuple(sorted((ids["X"], ids["Root"]))), ()
+            ids["x1"], DOING, (ids["X"],), tuple(sorted((ids["X"], ids["Root"]))), ()
         )
         assert _rows(project_engine) == _ROWS
 
@@ -1542,7 +1625,7 @@ class TestSetStatus:
             project_engine, ids["x1"], DOING, confirmed=error.value.change.token
         )
 
-        assert _rows(project_engine) == [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
+        assert _rows(project_engine) == [["c2"], ["x1"], ["c1"], ["X"], ["B"], ["Root"]]
         statuses = _statuses(project_engine)
         assert [statuses[t] for t in ("x1", "X", "Root", "c2", "B")] == [
             DOING,
@@ -1558,7 +1641,7 @@ class TestSetStatus:
         change = core.set_status(project_engine, ids["c2"], DOING)
 
         assert change == core.StatusChange(
-            ids["c2"], DOING, False, tuple(sorted((ids["B"], ids["Root"]))), ()
+            ids["c2"], DOING, (), tuple(sorted((ids["B"], ids["Root"]))), ()
         )
         assert _rows(project_engine) == _ROWS
         assert _statuses(project_engine)["c2"] is DOING
@@ -1571,39 +1654,88 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["B"], DOING)
 
-        assert change.moves is False
+        assert change.moved == ()
         assert _rows(project_engine) == rows
 
-    def test_demotes_other_focus(self, project_engine: sqlalchemy.Engine) -> None:
+    def test_keeps_other_doing(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        change = core.set_status(project_engine, ids["x1"], DOING)
+
+        assert change == core.StatusChange(ids["x1"], DOING, (), (ids["X"],), ())
+        statuses = _statuses(project_engine)
+        assert [statuses[t] for t in ("Root", "X", "x1", "B", "c2")] == [DOING] * 5
+        assert _rows(project_engine) == _ROWS
+
+    def test_doing_moves_above_todo_siblings_only(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "B", "Root")
+        with pytest.raises(core.ConfirmationNeededError) as error:
+            core.set_status(project_engine, ids["c1"], DOING)
+        assert error.value.change.moved == (ids["c1"],)
+
+        core.set_status(
+            project_engine, ids["c1"], DOING, confirmed=error.value.change.token
+        )
+
+        assert _rows(project_engine) == [["c1"], ["c2"], ["x1"], ["B"], ["X"], ["Root"]]
+
+    def test_doing_not_moved_below_unrelated_todo(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        rows = [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
+        ids = _plant(project_engine, rows)
+
+        change = core.set_status(project_engine, ids["c2"], DOING)
+
+        assert change.moved == ()
+        assert _rows(project_engine) == rows
+
+    def test_doing_lifts_promoted_ancestors(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]])
         with pytest.raises(core.ConfirmationNeededError) as error:
             core.set_status(project_engine, ids["x1"], DOING)
+        assert error.value.change.moved == (ids["X"],)
 
-        change = core.set_status(
+        core.set_status(
             project_engine, ids["x1"], DOING, confirmed=error.value.change.token
         )
 
-        assert change.demoted == tuple(sorted((ids["B"], ids["c2"])))
-        assert change.promoted == (ids["X"],)
-        statuses = _statuses(project_engine)
-        assert [statuses[t] for t in ("Root", "X", "x1", "B", "c2")] == [
-            DOING,
-            DOING,
-            DOING,
-            TODO,
-            TODO,
-        ]
+        assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["X"], ["B"], ["Root"]]
+
+    def test_reopen_todo_below_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, [["d1"], *_ROWS], {**_BRANCHES, "d1": "B"})
+        _set_statuses(project_engine, DONE, "d1")
+        _set_statuses(project_engine, DOING, "c2", "B", "Root")
+
+        change = core.set_status(project_engine, ids["d1"], TODO)
+
+        assert change.moved == (ids["d1"],)
+        assert _rows(project_engine) == [["c2"], ["d1"], *_ROWS[1:]]
+
+    def test_doing_to_todo_below_doing_sibling(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(project_engine, _ROWS)
+        _set_statuses(project_engine, DOING, "c1", "c2", "B", "Root")
+
+        change = core.set_status(project_engine, ids["c2"], TODO)
+
+        assert change == core.StatusChange(ids["c2"], TODO, (ids["c2"],), (), ())
+        assert _rows(project_engine) == [["x1"], ["c1"], ["c2"], ["B"], ["X"], ["Root"]]
 
     def test_keeps_own_subtree_doing(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "c2")
-        with pytest.raises(core.ConfirmationNeededError) as error:
-            core.set_status(project_engine, ids["B"], DOING)
 
-        change = core.set_status(
-            project_engine, ids["B"], DOING, confirmed=error.value.change.token
-        )
+        change = core.set_status(project_engine, ids["B"], DOING)
 
         assert change.demoted == ()
         assert _statuses(project_engine)["c2"] is DOING
@@ -1621,7 +1753,7 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["c2"], DONE)
 
-        assert change.moves is False
+        assert change.moved == ()
         assert _rows(project_engine) == _ROWS
 
     def test_done_refuses_open_children(
@@ -1647,7 +1779,7 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["d1"], TODO)
 
-        assert change == core.StatusChange(ids["d1"], TODO, True, (), ())
+        assert change == core.StatusChange(ids["d1"], TODO, (ids["d1"],), (), ())
         assert _rows(project_engine) == [["d2"], ["d1"], *_ROWS]
         assert _statuses(project_engine)["d1"] is TODO
 
@@ -1671,7 +1803,7 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["B"], TODO)
 
-        assert change == core.StatusChange(ids["B"], TODO, False, (), (ids["c2"],))
+        assert change == core.StatusChange(ids["B"], TODO, (), (), (ids["c2"],))
         statuses = _statuses(project_engine)
         assert [statuses[t] for t in ("Root", "B", "c2")] == [DOING, TODO, TODO]
         assert _rows(project_engine) == _ROWS
@@ -1682,7 +1814,7 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["Root"], DOING)
 
-        assert change.moves is False
+        assert change.moved == ()
         assert _rows(project_engine) == [["d"], *_ROWS]
         with pytest.raises(core.OpenChildrenError):
             core.set_status(project_engine, ids["Root"], DONE)
@@ -1705,7 +1837,7 @@ class TestSetStatus:
 
         change = core.set_status(project_engine, ids["c2"], TODO)
 
-        assert change == core.StatusChange(ids["c2"], TODO, False, (), ())
+        assert change == core.StatusChange(ids["c2"], TODO, (), (), ())
         assert _rows(project_engine) == _ROWS
 
     def test_refusals(self, project_engine: sqlalchemy.Engine) -> None:
@@ -2033,6 +2165,62 @@ class TestReparentBranch:
             "B": DOING,
             "C": DOING,
         }
+
+    def test_reparent_one_of_two_doing_keeps_old_parent(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C1", "C2"], ["A", "B"], ["Root"]],
+            {"A": "Root", "B": "Root", "C1": "A", "C2": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C1", "C2")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C1"], ids["B"])
+        reparent = raised.value.reparent
+        assert (reparent.promoted, reparent.demoted) == ((ids["B"],), ())
+
+        core.reparent_branch(
+            project_engine, ids["C1"], ids["B"], confirmed=reparent.token
+        )
+
+        assert _statuses(project_engine)["A"] is DOING
+
+    def test_reparented_doing_goes_above_new_todo_siblings(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["R"], ["C"], ["B"], ["A"], ["Root"]],
+            {"A": "Root", "B": "Root", "C": "A", "R": "B"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        )
+
+        assert _rows(project_engine) == [["C"], ["R"], ["B"], ["A"], ["Root"]]
+
+    def test_reparent_keeps_sibling_rule_for_both_parents(
+        self, project_engine: sqlalchemy.Engine
+    ) -> None:
+        ids = _plant(
+            project_engine,
+            [["C"], ["A"], ["D"], ["B"], ["Root"]],
+            {"A": "Root", "B": "Root", "D": "Root", "C": "A"},
+        )
+        _set_statuses(project_engine, DOING, "Root", "A", "C", "D")
+        with pytest.raises(core.ReparentConfirmationNeededError) as raised:
+            core.reparent_branch(project_engine, ids["C"], ids["B"])
+
+        core.reparent_branch(
+            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        )
+
+        assert _rows(project_engine) == [["C"], ["B"], ["D"], ["A"], ["Root"]]
 
     def test_shared_ancestor_stays_doing(
         self, project_engine: sqlalchemy.Engine
@@ -2496,8 +2684,8 @@ def _backdate_spans(engine: sqlalchemy.Engine, hours: int) -> None:
 
 
 class TestTurns:
-    def test_start_opens_span_on_focus(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+    def test_start_opens_span_on_claimed(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s1")
 
         core.start_turn(tree_engine, "s1")
 
@@ -2512,7 +2700,7 @@ class TestTurns:
         assert _spans(tree_engine) == []
 
     def test_end_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.end_turn(tree_engine, "s1")
@@ -2524,7 +2712,7 @@ class TestTurns:
     def test_start_drops_leftover_open_span(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.start_turn(tree_engine, "s1")
@@ -2533,7 +2721,8 @@ class TestTurns:
         assert span.ended_at is None
 
     def test_end_only_closes_own_session(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+        _set_status(tree_engine, 3, DOING, session_id="s2")
         core.start_turn(tree_engine, "s1")
         core.start_turn(tree_engine, "s2")
 
@@ -2543,18 +2732,20 @@ class TestTurns:
         assert ended["s1"] is not None
         assert ended["s2"] is None
 
-    def test_focus_is_deepest_doing(self, tree_engine: sqlalchemy.Engine) -> None:
-        _set_status(tree_engine, 2, DOING)
+    def test_unclaimed_session_records_nothing(
+        self, tree_engine: sqlalchemy.Engine
+    ) -> None:
         _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 3, DOING)
 
         core.start_turn(tree_engine, "s1")
 
-        assert [s.branch_id for s in _spans(tree_engine)] == [4]
+        assert _spans(tree_engine) == []
 
     def test_finished_turn_counts_all_its_segments(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
         _backdate_spans(tree_engine, 1)
         _set_status(tree_engine, 4, DONE)
@@ -2590,7 +2781,7 @@ class TestTurns:
     def test_interrupted_unmeasured_turn_dropped(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 4, 0, 10, "s1")
         _turn_span(tree_engine, 2, 10, None, "s1")
 
@@ -2602,7 +2793,7 @@ class TestTurns:
     def test_interrupted_split_turn_kept_up_to_last_measurement(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 4, 0, 10, "s1")
         _turn_span(tree_engine, 2, 10, None, "s1", measured_until=15)
 
@@ -2640,16 +2831,16 @@ class TestSpanOnClaimedBranch:
 
         assert _open_spans(tree_engine) == [("s1", 4)]
 
-    def test_claim_moves_open_span(self, tree_engine: sqlalchemy.Engine) -> None:
+    def test_claim_opens_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 3, DOING)
         core.start_turn(tree_engine, "s1")
 
         _set_status(tree_engine, 4, DOING, session_id="s1")
 
         assert _open_spans(tree_engine) == [("s1", 4)]
-        assert [s.branch_id for s in _spans(tree_engine)] == [3, 4]
+        assert [s.branch_id for s in _spans(tree_engine)] == [4]
 
-    def test_focus_change_leaves_claimed_session(
+    def test_other_doing_leaves_claimed_session(
         self, tree_engine: sqlalchemy.Engine
     ) -> None:
         _set_status(tree_engine, 4, DOING, session_id="s1")
@@ -2658,8 +2849,8 @@ class TestSpanOnClaimedBranch:
 
         _set_status(tree_engine, 3, DOING)
 
-        assert _open_spans(tree_engine) == [("s1", 4), ("s2", 3)]
-        assert len([s for s in _spans(tree_engine) if s.session_id == "s1"]) == 1
+        assert _open_spans(tree_engine) == [("s1", 4)]
+        assert len(_spans(tree_engine)) == 1
 
     def test_claimed_branch_done_keeps_span(
         self, tree_engine: sqlalchemy.Engine
@@ -2671,51 +2862,34 @@ class TestSpanOnClaimedBranch:
 
         assert _open_spans(tree_engine) == [("s1", 4)]
 
-    def test_undo_claim_moves_span_to_focus(
-        self, tree_engine: sqlalchemy.Engine
-    ) -> None:
+    def test_undo_claim_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 3, DOING)
         _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
 
         core.undo(tree_engine)
 
-        assert _open_spans(tree_engine) == [("s1", 3)]
+        assert _open_spans(tree_engine) == []
 
 
-class TestSpanFollowsFocus:
-    """Each test starts with C (4, under A) doing and a turn of session s1 running."""
+class TestSpanFollowsClaim:
+    """Each test starts with C (4, under A) doing, claimed by session s1, and a turn of s1
+    running."""
 
     @pytest.fixture
     def engine(self, tree_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
         return tree_engine
 
-    def test_done_moves_span_to_parent(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, DONE)
-
-        first, second = _spans(engine)
-        assert (first.branch_id, first.ended_at is not None) == (4, True)
-        assert (second.branch_id, second.session_id, second.ended_at) == (2, "s1", None)
-        assert second.started_at == first.ended_at
-
-    def test_switch_focus_splits_span(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
-        _set_status(engine, 3, DOING)
-
-        assert _open_spans(engine) == [("s1", 3)]
-        assert {s.session_id for s in _spans(engine)} == {"s1"}
-        assert all(s.ended_at is not None for s in _spans(engine)[:-1])
-
-    def test_no_focus_closes_span(self, engine: sqlalchemy.Engine) -> None:
+    def test_claimed_todo_keeps_span(self, engine: sqlalchemy.Engine) -> None:
         _set_status(engine, 4, TODO)
         _set_status(engine, 2, TODO)
 
-        assert _open_spans(engine) == []
-        assert all(s.ended_at is not None for s in _spans(engine))
+        assert _open_spans(engine) == [("s1", 4)]
+        assert len(_spans(engine)) == 1
 
-    def test_unchanged_focus_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
+    def test_unchanged_claim_writes_nothing(self, engine: sqlalchemy.Engine) -> None:
         [before] = _spans(engine)
 
         core.edit_title(engine, 4, "x")
@@ -2723,31 +2897,26 @@ class TestSpanFollowsFocus:
         [after] = _spans(engine)
         assert (after.id, after.ended_at) == (before.id, None)
 
-    def test_undo_moves_span(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
-        assert _open_spans(engine) == [("s1", 2)]
-
-        core.undo(engine)
-
-        assert _open_spans(engine) == [("s1", 4)]
-
-    def test_two_sessions_both_move(self, engine: sqlalchemy.Engine) -> None:
+    def test_two_sessions_keep_own_branch(self, engine: sqlalchemy.Engine) -> None:
+        _set_status(engine, 3, DOING, session_id="s2")
         core.start_turn(engine, "s2")
 
         _set_status(engine, 4, TODO)
 
-        assert _open_spans(engine) == [("s1", 2), ("s2", 2)]
+        assert _open_spans(engine) == [("s1", 4), ("s2", 3)]
 
-    def test_prune_moves_span(self, engine: sqlalchemy.Engine) -> None:
+    def test_prune_keeps_claimed_span(self, engine: sqlalchemy.Engine) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, 4)
         core.prune_branch(engine, 4, confirmed=error.value.prune.token)
 
-        assert ("s1", 4) not in _open_spans(engine)
+        assert _open_spans(engine) == [("s1", 4)]
 
-    def test_split_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
-        _set_status(engine, 4, TODO)
+    def test_claim_span_not_in_undo_history(self, engine: sqlalchemy.Engine) -> None:
+        core.start_turn(engine, "s2")
+        _set_status(engine, 3, DOING, session_id="s2")
 
+        assert ("s2", 3) in _open_spans(engine)
         with sqlalchemy.orm.Session(engine) as session:
             change = session.scalars(
                 sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
@@ -3215,7 +3384,8 @@ class TestRecordAgent:
     def test_open_turn_span_counts(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 4, DOING)  # else committing closes the open span
+        core.link_session(tree_engine, 4, "s")  # else committing closes the open span
+        _set_status(tree_engine, 4, DOING)
         _turn_span(tree_engine, 4, 0, None)
         path = _agent_transcript(
             tmp_path, "a1", _usage_line("m1", _minute(5), output_tokens=3)
@@ -3423,7 +3593,8 @@ class TestProgress:
     def _running_turn(
         self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> pathlib.Path:
-        _set_status(engine, 2, DOING)  # the open span stays on the focus
+        core.link_session(engine, 2, "s")
+        _set_status(engine, 2, DOING)
         _turn_span(engine, 4, 0, 10)
         _turn_span(engine, 2, 10, None)
         return _transcript(
@@ -3477,7 +3648,7 @@ class TestProgress:
     def test_unreadable_transcript_keeps_counts(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 2, DOING)
+        _set_status(tree_engine, 2, DOING, session_id="s1")
         _turn_span(tree_engine, 2, 0, None)
 
         core.progress(tree_engine, "s", tmp_path / "missing.jsonl")
@@ -3537,13 +3708,14 @@ class TestInterruptedThenFocusChange:
         assert core.get_branch(tree_engine, 4).worked == datetime.timedelta()
 
 
-class TestProgressAcrossFocusSwitch:
+class TestProgressAcrossClaimSwitch:
     def test_split_turn_measured_on_both_spans(
         self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
     ) -> None:
-        _set_status(tree_engine, 4, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s")
         core.start_turn(tree_engine, "s")
-        _set_status(tree_engine, 4, DONE)  # focus moves to 2: span splits
+        core.undo(tree_engine)
+        _set_status(tree_engine, 2, DOING, session_id="s")
         first, second = _spans(tree_engine)
         assert first.ended_at is not None
         later = second.started_at + datetime.timedelta(microseconds=1)  # past the split
@@ -3564,23 +3736,21 @@ class TestProgressAcrossFocusSwitch:
             core.get_branch(tree_engine, 4).worked == first.ended_at - first.started_at
         )
         assert core.get_branch(tree_engine, 2).worked == (
-            second.measured_until - first.started_at
-        )
+            first.ended_at - first.started_at
+        ) + (second.measured_until - second.started_at)
 
 
-class TestFocus:
-    def test_none(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
+class TestSessionBranch:
+    def test_none(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 4, DOING)
 
-        assert core.focus(engine) is None
-        engine.dispose()
+        assert core.session_branch(tree_engine, "s1") is None
 
-    def test_doing_leaf(self, database: pathlib.Path) -> None:
-        engine = db.open_database(database)
-        core.set_status(engine, 4, models.Status.DOING)
+    def test_claimed(self, tree_engine: sqlalchemy.Engine) -> None:
+        _set_status(tree_engine, 3, DOING)
+        _set_status(tree_engine, 4, DOING, session_id="s1")
 
-        assert core.focus(engine) == (4, "C")
-        engine.dispose()
+        assert core.session_branch(tree_engine, "s1") == (4, "C")
 
 
 class TestLinkSession:

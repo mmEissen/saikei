@@ -1477,7 +1477,7 @@ class TestReparent:
             headers=HTMX,
         )
         assert confirmed.status_code == 200
-        assert _order(database) == [3, 4, 2, 5, 1]
+        assert _order(database) == [4, 2, 5, 3, 1]
 
     def test_needs_confirm_then_confirms(self, database: pathlib.Path) -> None:
         _set(database, 1, status=models.Status.DOING)
@@ -1623,13 +1623,13 @@ class TestSetStatus:
 
     def test_needs_confirm(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
-        token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
+        token = core.StatusChange(3, models.Status.DOING, (3,), (1,), ()).token
         dialog = client.post(
             "/branches/3/status", data={"status": "doing"}, headers=HTMX
         )
         body = dialog.get_data(as_text=True)
         assert dialog.status_code == 409
-        assert "#3 moves to top priority; #1 now doing" in body
+        assert "#3 moves above its todo siblings; #1 now doing" in body
         assert token in body
         assert _order(database) == [4, 2, 3, 1]
 
@@ -1640,7 +1640,7 @@ class TestSetStatus:
         )
 
         assert response.status_code == 200
-        assert _order(database)[0] == 3
+        assert _order(database) == [4, 3, 2, 1]
         assert _status(database, 3) is models.Status.DOING
 
     @pytest.mark.parametrize(
@@ -2315,8 +2315,9 @@ class TestOpen:
         assert "boom" in response.text
 
 
-def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
+def test_status_change_in_ui_keeps_claimed_span(database: pathlib.Path) -> None:
     engine = core.open_project(database.parent.parent)
+    core.link_session(engine, 4, "s1")
     client = web.create_app(database).test_client()
     client.post("/branches/4/status", data={"status": "doing"}, headers=HTMX)
     core.start_turn(engine, "s1")
@@ -2330,7 +2331,7 @@ def test_status_change_in_ui_moves_open_span(database: pathlib.Path) -> None:
             )
         ).all()
     engine.dispose()
-    assert open_spans == [2]
+    assert open_spans == [4]
 
 
 def _propose_rename(database: pathlib.Path) -> int:
@@ -2712,7 +2713,7 @@ class TestSession:
             session_id,
             (
                 "You work on branch #2. Use no tools now. When the user writes next, "
-                "start with /bonsai:next-task 2. Reply only: Ready for #2."
+                "start with /bonsai:start-branch 2. Reply only: Ready for #2."
             ),
         ]
         assert kwargs["timeout"] == 60

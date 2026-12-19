@@ -16,7 +16,7 @@ teaches agents to use it. Restart Claude Code afterwards.
 Upgrade to the latest release with `bonsai upgrade`.
 
 In a bonsai project, every session then starts with the `bonsai:using-bonsai` skill loaded.
-Start work with `/bonsai:next-task`.
+Start work with `/bonsai:start-branch`.
 
 ## Development
 

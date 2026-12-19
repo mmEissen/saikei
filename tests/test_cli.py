@@ -1023,7 +1023,7 @@ class TestStatus:
 
         assert result.exit_code == 0
         assert result.stderr == HINT + "\n"
-        assert _order(move_project)[0] == (0, 3)
+        assert _order(move_project) == [(0, 4), (1, 3), (2, 2), (3, 1)]
         assert _status(move_project, 3) is models.Status.DOING
 
     def test_no_confirm_option(self, move_project: pathlib.Path) -> None:
@@ -1275,6 +1275,7 @@ def _span_rows(folder: pathlib.Path) -> list[tuple[str, bool]]:
 def _doing(folder: pathlib.Path, branch_id: int) -> None:
     engine = core.open_project(folder)
     try:
+        core.link_session(engine, branch_id, "s1")
         core.set_status(engine, branch_id, models.Status.DOING)
     except core.ConfirmationNeededError as error:
         core.set_status(
