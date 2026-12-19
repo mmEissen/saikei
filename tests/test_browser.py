@@ -986,6 +986,26 @@ def test_proposal_accept(
     assert waiting.answer().status is models.ProposalStatus.ACCEPTED
 
 
+def test_preview_new_branch_opens_panel(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    waiting = _Waiting(
+        database, ("create_branch", {"parent_id": 2, "title": "Newcomer"})
+    )
+    newcomer = page.locator(".branch-tree.preview .branch", has_text="Newcomer")
+
+    newcomer.click()
+
+    panel = page.locator(".branch-panel")
+    expect(panel.get_by_role("textbox", name="Title")).to_have_value("Newcomer")
+    expect(panel).to_contain_text("Proposed: how this branch looks after you accept.")
+    page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}").get_by_role(
+        "button", name="Accept"
+    ).click()
+    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
+
+
 def test_proposal_reject_with_reason(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
