@@ -9,6 +9,7 @@
       <span class="id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
+    <p class="session"><button type="button" class="session-button" hx-post="/branches/2/session" hx-swap="none" hx-sync="this:drop"><span class="idle">Open session</span><span class="busy">Starting session…</span></button></p>
     <div id="status-menu" class="panel-menu" popover role="menu" aria-label="Status">
       <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/status" hx-vals='{"status": "todo"}' hx-target="#panel"><span class="square n-todo"></span>todo</button>
       <button type="button" role="menuitemradio" aria-checked="true" hx-post="/branches/2/status" hx-vals='{"status": "doing"}' hx-target="#panel"><span class="square n-doing"></span>doing</button>

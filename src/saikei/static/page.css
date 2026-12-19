@@ -139,6 +139,9 @@ body {
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
 .branch-panel header .id { font-size: .85em; }
+.branch-panel .session { margin: 4px 0 8px; }
+.branch-panel .session-button .busy, .branch-panel .session-button.htmx-request .idle { display: none; }
+.branch-panel .session-button.htmx-request .busy { display: inline; }
 .branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85em; color: var(--muted); }
 .branch-panel .worked > span { display: inline-flex; align-items: center; gap: 4px; }
 .branch-panel .worked svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }

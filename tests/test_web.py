@@ -2,6 +2,7 @@ import collections.abc
 import datetime
 import html
 import html.parser
+import json
 import os
 import pathlib
 import re
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import typing
 import urllib.request
 
 import flask
@@ -17,6 +19,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.orm
 import syrupy.assertion
+import werkzeug.test
 from conftest import make_project, wait_for
 
 import saikei
@@ -2631,3 +2634,187 @@ def test_panel_lists_every_change(database: pathlib.Path) -> None:
 
 def test_every_operation_has_a_glyph() -> None:
     assert set(web.CHANGE_GLYPHS) == set(proposals.OPERATIONS)
+
+
+class _FakeClaude:
+    """Stands in for ``shutil.which`` and ``subprocess.run`` of ``claude`` in ``web``."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        path: str | None = "/bin/claude",
+        returncode: int = 0,
+        stderr: str = "",
+        timeout: bool = False,
+        during: collections.abc.Callable[[], object] | None = None,
+    ) -> None:
+        self.calls: list[tuple[list[str], dict[str, object]]] = []
+        self._path = path
+        self._returncode = returncode
+        self._stderr = stderr
+        self._timeout = timeout
+        self._during = during
+        monkeypatch.setattr(web.shutil, "which", self._which)
+        monkeypatch.setattr(web.subprocess, "run", self._run)
+
+    def _which(self, name: str) -> str | None:
+        return self._path if name == "claude" else None
+
+    def _run(
+        self, args: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append((args, kwargs))
+        if self._during is not None:
+            self._during()
+        if self._timeout:
+            raise subprocess.TimeoutExpired(args, 60)
+        return subprocess.CompletedProcess(args, self._returncode, "", self._stderr)
+
+    @property
+    def session_id(self) -> str:
+        args = self.calls[0][0]
+        return args[args.index("--session-id") + 1]
+
+
+def _opened(response: werkzeug.test.TestResponse) -> str:
+    return json.loads(response.headers["HX-Trigger"])["open-session"]
+
+
+def _start_session(database: pathlib.Path) -> werkzeug.test.TestResponse:
+    client = web.create_app(database).test_client()
+    return client.post("/branches/2/session", headers=HTMX)
+
+
+class TestSession:
+    def test_happy_path(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        claude = _FakeClaude(monkeypatch)
+
+        response = _start_session(database)
+
+        args, kwargs = claude.calls[0]
+        session_id = claude.session_id
+        assert response.status_code == 204
+        assert _opened(response) == (
+            f"vscode://anthropic.claude-code/open?session={session_id}&prompt=go"
+        )
+        assert args == [
+            "/bin/claude",
+            "-p",
+            "--session-id",
+            session_id,
+            (
+                "You work on branch #2. Use no tools now. When the user writes next, "
+                "start with /bonsai:next-task 2. Reply only: Ready for #2."
+            ),
+        ]
+        assert kwargs["timeout"] == 60
+        assert kwargs["cwd"] == database.parent.parent.resolve()
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).session_id == session_id
+
+    def test_reopens_without_run(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        claude = _FakeClaude(monkeypatch)
+        core.link_session(core.open_project(database.parent.parent), 2, "s1")
+
+        response = _start_session(database)
+
+        assert response.status_code == 204
+        assert _opened(response) == ("vscode://anthropic.claude-code/open?session=s1")
+        assert claude.calls == []
+
+    def test_second_start_opens_existing(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = core.open_project(database.parent.parent)
+        _FakeClaude(monkeypatch, during=lambda: core.link_session(engine, 2, "s9"))
+
+        response = _start_session(database)
+
+        assert _opened(response) == ("vscode://anthropic.claude-code/open?session=s9")
+        assert core.get_branch(engine, 2).session_id == "s9"
+
+    @pytest.mark.parametrize(
+        ("fake", "message"),
+        [
+            pytest.param(
+                {"path": None}, "Claude Code `claude` command not found", id="missing"
+            ),
+            pytest.param(
+                {"returncode": 1, "stderr": "not signed in\n"},
+                "not signed in",
+                id="fails",
+            ),
+            pytest.param({"returncode": 2}, "`claude` failed (2)", id="fails_silently"),
+            pytest.param(
+                {"timeout": True}, "`claude` did not answer in 60 s", id="timeout"
+            ),
+        ],
+    )
+    def test_error_links_nothing(
+        self,
+        database: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        fake: dict[str, typing.Any],
+        message: str,
+    ) -> None:
+        _FakeClaude(monkeypatch, **fake)
+
+        response = _start_session(database)
+
+        assert response.status_code == 422
+        assert html.escape(message, quote=False) in response.text
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).session_id is None
+
+    def test_pruned_branch_not_found(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        claude = _FakeClaude(monkeypatch)
+        _set(database, 2, pruned_at=datetime.datetime.now(datetime.UTC))
+
+        response = _start_session(database)
+
+        assert response.status_code == 404
+        assert claude.calls == []
+
+
+class TestSessionButton:
+    BUTTON = 'hx-post="/branches/2/session"'
+
+    def _panel(self, database: pathlib.Path) -> str:
+        client = web.create_app(database).test_client()
+        return client.get("/branches/2").get_data(as_text=True)
+
+    def test_happy_path(self, database: pathlib.Path) -> None:
+        assert self.BUTTON in self._panel(database)
+
+    def test_hidden_on_done_without_session(self, database: pathlib.Path) -> None:
+        _set(database, 2, status=models.Status.DONE)
+
+        assert self.BUTTON not in self._panel(database)
+
+    def test_shown_on_done_with_session(self, database: pathlib.Path) -> None:
+        _set(database, 2, status=models.Status.DONE, session_id="s1")
+
+        assert self.BUTTON in self._panel(database)
+
+    def test_hidden_in_proposed_view(self, database: pathlib.Path) -> None:
+        _propose_rename(database)
+
+        assert self.BUTTON not in self._panel(database)
+
+    def test_hidden_on_other_branch_while_proposal_waits(
+        self, database: pathlib.Path
+    ) -> None:
+        _set(database, 3, session_id="s1")
+        _propose_rename(database)
+
+        client = web.create_app(database).test_client()
+        panel = client.get("/branches/3").get_data(as_text=True)
+
+        assert 'hx-post="/branches/3/session"' not in panel

@@ -4,6 +4,7 @@ import collections.abc
 import dataclasses
 import errno
 import ipaddress
+import json
 import pathlib
 import re
 import shutil
@@ -12,6 +13,7 @@ import sqlite3
 import subprocess
 import time
 import urllib.parse
+import uuid
 
 import flask
 import markupsafe
@@ -24,6 +26,8 @@ POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
 HEARTBEAT_SECONDS = 15.0
 """How often /events sends a comment line when nothing changed, to keep the stream alive."""
+SESSION_START_SECONDS = 60
+"""How long the headless first turn of a new Claude Code session may take."""
 
 
 def create_app(database: pathlib.Path) -> flask.Flask:
@@ -229,6 +233,56 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             error = result.stderr.strip() or f"`code` failed ({result.returncode})"
             return flask.render_template("save_status.html", error=error), 422
         return "", 204
+
+    @app.post("/branches/<int:branch_id>/session")
+    def open_session(branch_id: int) -> flask.Response:
+        """Open the branch's Claude Code session in VS Code; start one if it has none.
+
+        A new session gets its first turn headless (no tools), is linked to the branch,
+        and opens with "go" in its input box.
+        """
+        require_shown_branch(branch_id)
+        linked = core.get_branch(engine, branch_id).session_id
+        if linked is None:
+            claude = shutil.which("claude")
+            if claude is None:
+                return status_line_error("Claude Code `claude` command not found")
+            new = str(uuid.uuid4())
+            prompt = (
+                f"You work on branch #{branch_id}. Use no tools now. When the user "
+                f"writes next, start with /bonsai:next-task {branch_id}. "
+                f"Reply only: Ready for #{branch_id}."
+            )
+            try:
+                result = subprocess.run(
+                    [claude, "-p", "--session-id", new, prompt],
+                    cwd=project_root,
+                    capture_output=True,
+                    text=True,
+                    timeout=SESSION_START_SECONDS,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return status_line_error(
+                    f"`claude` did not answer in {SESSION_START_SECONDS} s"
+                )
+            if result.returncode != 0:
+                return status_line_error(
+                    result.stderr.strip() or f"`claude` failed ({result.returncode})"
+                )
+            try:
+                linked = core.link_session(engine, branch_id, new)
+            except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+                return status_line_error(str(error))
+            first_open = linked == new
+        else:
+            first_open = False
+        url = f"vscode://anthropic.claude-code/open?session={linked}"
+        response = flask.make_response("", 204)
+        response.headers["HX-Trigger"] = json.dumps(
+            {"open-session": f"{url}&prompt=go" if first_open else url}
+        )
+        return response
 
     @app.post("/branches/<int:branch_id>/children")
     def create_child(branch_id: int) -> flask.Response:
