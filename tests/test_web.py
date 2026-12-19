@@ -2711,6 +2711,7 @@ class TestSession:
             ),
         ]
         assert kwargs["timeout"] == 60
+        assert kwargs["stdin"] == subprocess.DEVNULL
         assert kwargs["cwd"] == database.parent.parent.resolve()
         engine = core.open_project(database.parent.parent)
         assert core.get_branch(engine, 2).session_id == session_id
@@ -2807,6 +2808,26 @@ class TestSessionButton:
         _propose_rename(database)
 
         assert self.BUTTON not in self._panel(database)
+
+    def _read_only_panel(self, database: pathlib.Path) -> str:
+        _propose(database, ("edit_title", {"branch_id": 4, "title": "X"}))
+        _set(database, 4, pruned_at=datetime.datetime.now(datetime.UTC))
+        client = web.create_app(database).test_client()
+        panel = client.get("/branches/3").get_data(as_text=True)
+        assert "Read-only while a proposal waits" in panel
+        return panel
+
+    def test_start_hidden_on_read_only_panel(self, database: pathlib.Path) -> None:
+        panel = self._read_only_panel(database)
+
+        assert 'hx-post="/branches/3/session"' not in panel
+
+    def test_reopen_shown_on_read_only_panel(self, database: pathlib.Path) -> None:
+        _set(database, 3, session_id="s1")
+
+        panel = self._read_only_panel(database)
+
+        assert 'hx-post="/branches/3/session"' in panel
 
     def test_hidden_on_other_branch_while_proposal_waits(
         self, database: pathlib.Path

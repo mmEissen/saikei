@@ -257,6 +257,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 result = subprocess.run(
                     [claude, "-p", "--session-id", new, prompt],
                     cwd=project_root,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     timeout=SESSION_START_SECONDS,
