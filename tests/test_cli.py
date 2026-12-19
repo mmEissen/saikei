@@ -1023,7 +1023,7 @@ class TestStatus:
 
         assert result.exit_code == 0
         assert result.stderr == HINT + "\n"
-        assert _order(move_project)[0] == (0, 3)
+        assert _order(move_project) == [(0, 4), (1, 3), (2, 2), (3, 1)]
         assert _status(move_project, 3) is models.Status.DOING
 
     def test_no_confirm_option(self, move_project: pathlib.Path) -> None:

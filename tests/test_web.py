@@ -1623,13 +1623,13 @@ class TestSetStatus:
 
     def test_needs_confirm(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
-        token = core.StatusChange(3, models.Status.DOING, True, (1,), ()).token
+        token = core.StatusChange(3, models.Status.DOING, (3,), (1,), ()).token
         dialog = client.post(
             "/branches/3/status", data={"status": "doing"}, headers=HTMX
         )
         body = dialog.get_data(as_text=True)
         assert dialog.status_code == 409
-        assert "#3 moves to top priority; #1 now doing" in body
+        assert "#3 moves above its todo siblings; #1 now doing" in body
         assert token in body
         assert _order(database) == [4, 2, 3, 1]
 
@@ -1640,7 +1640,7 @@ class TestSetStatus:
         )
 
         assert response.status_code == 200
-        assert _order(database)[0] == 3
+        assert _order(database) == [4, 3, 2, 1]
         assert _status(database, 3) is models.Status.DOING
 
     @pytest.mark.parametrize(

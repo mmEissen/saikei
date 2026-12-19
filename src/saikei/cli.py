@@ -295,8 +295,8 @@ def reparent(branch_id: int, parent_id: int, with_children: bool) -> None:
 def status(branch_id: int, status: str) -> None:
     """Set the status of branch ID.
 
-    Doing moves the branch to the top priority and makes it the only focus. Todo, and
-    doing that moves the branch or sets other branches back to todo, go into the draft
+    Doing moves the branch above its todo siblings; other doing branches stay doing. Todo,
+    and doing that moves branches or sets branches back to todo, go into the draft
     proposal (see `bonsai commit`); so does every status while a draft is open.
     """
     session_id = (

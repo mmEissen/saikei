@@ -415,8 +415,8 @@ class StatusChange:
 
     branch_id: int
     status: models.Status
-    moves: bool
-    """The branch's row changes."""
+    moved: tuple[int, ...]
+    """Branches whose row changes, ascending ids."""
     promoted: tuple[int, ...]
     """Ancestors going from to-do to doing, ascending ids."""
     demoted: tuple[int, ...]
@@ -424,7 +424,7 @@ class StatusChange:
 
     @property
     def needs_confirm(self) -> bool:
-        return self.status is models.Status.DOING and (self.moves or bool(self.demoted))
+        return self.status is models.Status.DOING and bool(self.moved or self.demoted)
 
     @property
     def token(self) -> str:
@@ -432,7 +432,7 @@ class StatusChange:
         fields = (
             self.branch_id,
             self.status.value,
-            self.moves,
+            self.moved,
             self.promoted,
             self.demoted,
         )
@@ -440,21 +440,21 @@ class StatusChange:
 
     @property
     def summary(self) -> str:
-        def listed(ids: tuple[int, ...]) -> str:
-            return ", ".join(f"#{branch_id}" for branch_id in ids)
-
         parts: list[str] = []
-        if self.moves:
-            where = (
-                "below the done branches"
-                if self.status is models.Status.DONE
-                else "to top priority"
-            )
-            parts.append(f"#{self.branch_id} moves {where}")
+        if self.moved:
+            several = len(self.moved) > 1
+            verb = "move" if several else "moves"
+            if self.status is models.Status.DONE:
+                where = " below the done branches"
+            elif self.status is models.Status.DOING:
+                where = f" above {'their' if several else 'its'} todo siblings"
+            else:
+                where = ""
+            parts.append(f"{_listed(self.moved)} {verb}{where}")
         if self.promoted:
-            parts.append(f"{listed(self.promoted)} now doing")
+            parts.append(f"{_listed(self.promoted)} now doing")
         if self.demoted:
-            parts.append(f"{listed(self.demoted)} back to todo")
+            parts.append(f"{_listed(self.demoted)} back to todo")
         return "; ".join(parts)
 
 
@@ -476,14 +476,18 @@ def set_status(
 ) -> StatusChange:
     """Set a branch's status, keeping the priority rules true, and return what changed.
 
-    - Doing: the branch moves to the top open row (directly below the done rows) unless every
-      open row above it holds only its descendants; its to-do ancestors become doing; every
-      other doing branch outside its path to the trunk and its subtree becomes to-do.
+    Priority rule: every doing branch ranks above its to-do siblings.
+
+    - Doing: its to-do ancestors become doing; no other branch changes status. The branch
+      and each promoted ancestor ranked below a to-do sibling move directly above the
+      highest one (see ``_place``).
     - Done: needs every visible child done; the branch gets its own row directly below the
       done rows.
     - Reopening (done to to-do/doing): needs the parent open; the branch moves to the top
       open row.
-    - Doing to to-do: its doing descendants become to-do too; nothing moves.
+    - Doing to to-do: its doing descendants become to-do too.
+    - A branch becoming to-do ranked above a doing sibling moves directly below the lowest
+      one.
 
     The trunk never moves. Only visible branches (see ``tree_nodes``) take part. The same
     status as now changes nothing.
@@ -519,7 +523,7 @@ def set_status(
                 branch.session_id = claim
                 notes.start_cursor(session, claim)
                 session.commit()
-            return StatusChange(branch_id, status, False, (), ())
+            return StatusChange(branch_id, status, (), (), ())
         visible = {b.id: b for row in rows for b in row}
         if status is done:
             open_children = sorted(
@@ -547,33 +551,55 @@ def set_status(
 
         above = [b for row in rows[:own_row] for b in row]
         row_mates = [b for b in rows[own_row] if b is not branch]
-        if branch.parent_id is None or (status is todo and branch.status is doing):
-            moves = False
+        reopens = branch.status is done
+        if branch.parent_id is None:
+            to_top = False
         elif status is done:
-            moves = bool(row_mates) or any(b.status is not done for b in above)
-        else:
+            to_top = bool(row_mates) or any(b.status is not done for b in above)
+        elif reopens:
             below = [b for row in rows[own_row + 1 :] for b in row]
-            top = all(
-                b.status is done or b.id in descendants for b in above
-            ) and not any(b.status is done for b in row_mates + below)
-            moves = not top
+            to_top = not (
+                all(b.status is done or b.id in descendants for b in above)
+                and not any(b.status is done for b in row_mates + below)
+            )
+        else:
+            to_top = False
 
         promoted: list[int] = []
         demoted: list[int] = []
+        lifted: list[models.Branch] = []
+        lowered = False
         if status is doing:
             promoted = [a for a in ancestors if visible[a].status is todo]
-            demoted = [
-                b.id
-                for b in visible.values()
-                if b.status is doing
-                and b.id != branch_id
-                and b.id not in ancestors
-                and b.id not in descendants
+            lifted = [
+                b
+                for b in [*(visible[a] for a in reversed(promoted)), branch]
+                if b.parent_id is not None
+                and (b is not branch or not reopens)
+                and _todo_sibling_above(rows, b) is not None
             ]
         elif status is todo:
-            demoted = [d for d in descendants if visible[d].status is doing]
+            if branch.status is doing:
+                demoted = [d for d in descendants if visible[d].status is doing]
+            lowered = branch.parent_id is not None and (
+                _doing_sibling_below(rows, branch) is not None
+                or (
+                    reopens
+                    and any(
+                        b.parent_id == branch.parent_id and b.status is doing
+                        for b in visible.values()
+                    )
+                )
+            )
+        moved = {b.id for b in lifted}
+        if to_top or lowered:
+            moved.add(branch_id)
         change = StatusChange(
-            branch_id, status, moves, tuple(sorted(promoted)), tuple(sorted(demoted))
+            branch_id,
+            status,
+            tuple(sorted(moved)),
+            tuple(sorted(promoted)),
+            tuple(sorted(demoted)),
         )
         if change.needs_confirm and confirmed != change.token:
             raise ConfirmationNeededError(change)
@@ -586,10 +612,8 @@ def set_status(
             visible[promoted_id].status = doing
         for demoted_id in change.demoted:
             visible[demoted_id].status = todo
-        if moves:
-            others = [
-                row for row in ([b for b in r if b is not branch] for r in rows) if row
-            ]
+        if to_top:
+            others = _without(rows, branch)
             lowest_done_row = max(
                 (
                     index
@@ -598,9 +622,71 @@ def set_status(
                 ),
                 default=-1,
             )
-            _place(others, [[branch]], lowest_done_row + 1)
+            rows = _place(others, [[branch]], lowest_done_row + 1)
+        for current in lifted:
+            sibling = _todo_sibling_above(rows, current)
+            if sibling is not None:
+                rows = _put(rows, current, sibling, below=False)
+        if status is todo:
+            sibling = _doing_sibling_below(rows, branch)
+            if sibling is not None:
+                rows = _put(rows, branch, sibling, below=True)
         session.commit()
         return change
+
+
+def _todo_sibling_above(
+    rows: list[list[models.Branch]], branch: models.Branch
+) -> models.Branch | None:
+    """The highest to-do sibling of ``branch`` in its row or above, if any."""
+    for row in rows:
+        for b in row:
+            if (
+                b is not branch
+                and b.parent_id == branch.parent_id
+                and b.status is models.Status.TODO
+            ):
+                return b
+        if branch in row:
+            return None
+    return None
+
+
+def _doing_sibling_below(
+    rows: list[list[models.Branch]], branch: models.Branch
+) -> models.Branch | None:
+    """The lowest doing sibling of ``branch`` in its row or below, if any."""
+    for row in reversed(rows):
+        for b in row:
+            if (
+                b is not branch
+                and b.parent_id == branch.parent_id
+                and b.status is models.Status.DOING
+            ):
+                return b
+        if branch in row:
+            return None
+    return None
+
+
+def _without(
+    rows: list[list[models.Branch]], branch: models.Branch
+) -> list[list[models.Branch]]:
+    return [row for row in ([b for b in r if b is not branch] for r in rows) if row]
+
+
+def _put(
+    rows: list[list[models.Branch]],
+    branch: models.Branch,
+    anchor: models.Branch,
+    *,
+    below: bool,
+) -> list[list[models.Branch]]:
+    """Give ``branch`` its own row directly above (or below) ``anchor``'s row; see
+    ``_place``."""
+    others = _without(rows, branch)
+    index = next(i for i, row in enumerate(others) if anchor in row)
+    return _place(others, [[branch]], index + below)
 
 
 def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> str:
