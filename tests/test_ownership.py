@@ -1,0 +1,213 @@
+import pathlib
+
+import pytest
+import sqlalchemy
+import sqlalchemy.orm
+from conftest import make_project
+
+from saikei import core, db, models, ownership, proposals
+
+S = "session-s"
+
+
+@pytest.fixture
+def engine(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
+    """Root #1; owned #2 (session S) with #4 (and #6 under it) and #5; outside #3.
+
+    Rank order, top first: 6, 4, 5, 2, 3, 1.
+    """
+    path = make_project(
+        tmp_path, (1, "Owned"), (1, "Outside"), (2, "A"), (2, "B"), (4, "C")
+    )
+    engine = db.open_database(path)
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == 2)
+            .values(owned=True, session_id=S)
+        )
+    return engine
+
+
+def _scope(engine: sqlalchemy.Engine, session_id: str) -> frozenset[int]:
+    with sqlalchemy.orm.Session(engine) as session:
+        return ownership.scope(session, session_id)
+
+
+def _branch(engine: sqlalchemy.Engine, branch_id: int) -> models.Branch:
+    with sqlalchemy.orm.Session(engine) as session:
+        branch = session.get(models.Branch, branch_id)
+        assert branch is not None
+        return branch
+
+
+def _draft_size(engine: sqlalchemy.Engine) -> int | None:
+    with sqlalchemy.orm.Session(engine) as session:
+        draft = session.scalars(
+            sqlalchemy.select(models.Proposal).where(
+                models.Proposal.status == models.ProposalStatus.DRAFT
+            )
+        ).one_or_none()
+        return None if draft is None else len(draft.operations)
+
+
+def _owned(
+    engine: sqlalchemy.Engine, operation: str, session_id: str = S, **arguments: object
+) -> proposals.Drafted | proposals.Applied | None:
+    return proposals.draft_if_needed(
+        engine, proposals.Step(operation, arguments), session_id
+    )
+
+
+def test_scope_of_owning_session(engine: sqlalchemy.Engine) -> None:
+    assert _scope(engine, S) == {2, 4, 5, 6}
+    assert _scope(engine, "other") == frozenset()
+
+
+def test_scope_empty_when_not_owned(engine: sqlalchemy.Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == 2)
+            .values(owned=False)
+        )
+
+    assert _scope(engine, S) == frozenset()
+
+
+def test_scope_leaves_out_pruned(engine: sqlalchemy.Engine) -> None:
+    prune = core.PruneConfirmationNeededError
+    try:
+        core.prune_branch(engine, 4)
+    except prune as needed:
+        core.prune_branch(engine, 4, confirmed=needed.prune.token)
+
+    assert _scope(engine, S) == {2, 5}
+
+
+def test_owned_create_applies(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "create_branch", parent_id=4, title="New", goal="")
+
+    assert result == proposals.Applied("7")
+    assert _branch(engine, 7).parent_id == 4
+    assert _draft_size(engine) is None
+    entry = core.undo(engine)
+    assert (entry.label, entry.actor) == ('add "New" under #4', models.Actor.AGENT)
+
+
+def test_owned_prune_takes_token(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "prune_branch", branch_id=4)
+
+    assert isinstance(result, proposals.Applied)
+    assert _branch(engine, 4).pruned_at is not None
+    assert _draft_size(engine) is None
+
+
+def test_owned_prune_of_root_asks(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "prune_branch", branch_id=2)
+
+    assert isinstance(result, proposals.Drafted)
+    assert _branch(engine, 2).pruned_at is None
+
+
+def test_owned_title_of_root_asks(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "edit_title", branch_id=2, title="X")
+
+    assert isinstance(result, proposals.Drafted)
+    assert _branch(engine, 2).title == "Owned"
+
+
+def test_owned_title_of_descendant_applies(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "edit_title", branch_id=6, title="X")
+
+    assert result == proposals.Applied("")
+    assert _branch(engine, 6).title == "X"
+
+
+def test_owned_details_of_root_applies(engine: sqlalchemy.Engine) -> None:
+    result = _owned(engine, "edit_details", branch_id=2, details="new", append=False)
+
+    assert result == proposals.Applied("")
+    assert _branch(engine, 2).details == "new"
+
+
+def test_owned_todo_of_descendant_applies(engine: sqlalchemy.Engine) -> None:
+    core.set_status(engine, 4, models.Status.DOING)
+
+    result = _owned(engine, "set_status", branch_id=4, status="todo")
+
+    assert result == proposals.Applied("")
+    assert _branch(engine, 4).status is models.Status.TODO
+
+
+def test_owned_move_past_outside_asks(engine: sqlalchemy.Engine) -> None:
+    result = _owned(
+        engine,
+        "move_branch",
+        branch_id=5,
+        placement="below",
+        target_id=3,
+        with_descendants=False,
+    )
+
+    assert isinstance(result, proposals.Drafted)
+    assert _branch(engine, 5).rank < _branch(engine, 3).rank
+
+
+def test_owned_sort_inside_applies(engine: sqlalchemy.Engine) -> None:
+    result = _owned(
+        engine,
+        "move_branch",
+        branch_id=5,
+        placement="above",
+        target_id=4,
+        with_descendants=False,
+    )
+
+    assert isinstance(result, proposals.Applied)
+    assert _branch(engine, 5).rank < _branch(engine, 4).rank
+
+
+def test_owned_reparent_out_of_scope_asks(engine: sqlalchemy.Engine) -> None:
+    result = _owned(
+        engine, "reparent_branch", branch_id=5, parent_id=3, with_descendants=False
+    )
+
+    assert isinstance(result, proposals.Drafted)
+    assert _branch(engine, 5).parent_id == 2
+
+
+def test_owned_applies_while_pending(engine: sqlalchemy.Engine) -> None:
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 3, "title": "Y"})
+    )
+    proposal_id = proposals.commit(engine)
+
+    result = _owned(engine, "create_branch", parent_id=4, title="New", goal="")
+
+    assert isinstance(result, proposals.Applied)
+    assert proposals.accept(engine, proposal_id) is models.ProposalStatus.STALE
+
+
+def test_owned_applies_while_draft_open(engine: sqlalchemy.Engine) -> None:
+    proposals.draft_if_needed(
+        engine, proposals.Step("edit_title", {"branch_id": 3, "title": "Y"})
+    )
+
+    result = _owned(engine, "edit_title", branch_id=6, title="X")
+
+    assert result == proposals.Applied("")
+    assert _draft_size(engine) == 1
+
+
+def test_other_session_asks(engine: sqlalchemy.Engine) -> None:
+    result = _owned(
+        engine, "create_branch", session_id="other", parent_id=4, title="N", goal=""
+    )
+
+    assert isinstance(result, proposals.Drafted)
+
+
+def test_owned_invalid_change_raises(engine: sqlalchemy.Engine) -> None:
+    with pytest.raises(core.EmptyTitleError):
+        _owned(engine, "edit_title", branch_id=6, title="")

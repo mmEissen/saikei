@@ -2105,3 +2105,24 @@ class TestSessionClaim:
 
         assert core.get_branch(engine, 4).session_id == "s1"
         engine.dispose()
+
+
+class TestOwnedChanges:
+    def test_create_prints_id_without_draft(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.link_session(engine, 2, "s1")
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
+                .values(owned=True)
+            )
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["branch", "4", "New"])
+
+        assert result.exit_code == 0
+        assert result.output == "5\n"
+        assert _proposal_count(tree) == 0

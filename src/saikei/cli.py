@@ -84,13 +84,17 @@ DRAFT_HINT = (
 def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bool:
     """Add the change to the draft proposal when it asks first or a draft is open, and
     print what a direct run prints (on stdout) and, on stderr, that it is drafted (for
-    the first change, how to send the draft). Returns ``False`` when the caller applies it directly.
+    the first change, how to send the draft). A change inside the session's owned branch
+    applies at once instead and prints what a direct run prints. Returns ``False`` when
+    the caller applies it directly.
 
     Errors of an invalid change come through as the operation raises them.
     """
     try:
         drafted = proposals.draft_if_needed(
-            engine, proposals.Step(operation, arguments)
+            engine,
+            proposals.Step(operation, arguments),
+            os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
         )
     except (proposals.ProposalWaitingError, proposals.DraftBrokenError) as error:
         raise click.ClickException(str(error)) from error
@@ -98,6 +102,8 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
         return False
     if drafted.output:
         click.echo(drafted.output)
+    if isinstance(drafted, proposals.Applied):
+        return True
     if drafted.opened:
         click.echo(DRAFT_HINT, err=True)
     else:
