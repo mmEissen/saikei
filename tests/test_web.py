@@ -622,6 +622,50 @@ class TestDocuments:
         assert "is not waiting for approval" in response.text
         assert response.headers["HX-Retarget"] == "#save-status"
 
+    def test_approve_refused_for_replaced_document(
+        self, database: pathlib.Path
+    ) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+        _attach(database, "design", "b.md")
+
+        response = client.post(
+            "/branches/2/documents/design/approve",
+            data={"path": "a.md"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 422
+        assert "changed since" in response.text
+        assert _document(database, "design") == core.DocumentView(
+            "b.md", models.DocumentState.WAITING, None
+        )
+
+    def test_changes_refused_for_replaced_document(
+        self, database: pathlib.Path
+    ) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+        _attach(database, "design", "b.md")
+
+        response = client.post(
+            "/branches/2/documents/design/changes",
+            data={"path": "a.md", "text": "shorter"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 422
+        assert "changed since" in response.text
+        assert _threads(database, 2) == ()
+
+    def test_panel_sends_shown_path(self, database: pathlib.Path) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert page.count('"path": "a.md"') == 2
+
     def test_unknown_document_404(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 

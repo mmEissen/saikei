@@ -85,14 +85,14 @@
     {%- if document.state.value == 'waiting' and not locked and not proposed %}
     <div class="document-actions">
       {%- if kind == 'plan' %}
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{"build": "inline"}' hx-target="#panel">Build inline</button>
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{"build": "subagents"}' hx-target="#panel">Build with subagents</button>
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "inline", "path": document.path} | tojson }}' hx-target="#panel">Build inline</button>
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "subagents", "path": document.path} | tojson }}' hx-target="#panel">Build with subagents</button>
       {%- else %}
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/design/approve" hx-target="#panel">Approve</button>
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/design/approve" hx-vals='{{ {"path": document.path} | tojson }}' hx-target="#panel">Approve</button>
       {%- endif %}
       <details class="request-changes">
         <summary>Request changes</summary>
-        <textarea class="comment-field" name="text" rows="2" aria-label="What to change in the {{ kind }}" placeholder="What to change…" hx-post="/branches/{{ branch.id }}/documents/{{ kind }}/changes" hx-trigger="send" hx-target="#panel"></textarea>
+        <textarea class="comment-field" name="text" rows="2" aria-label="What to change in the {{ kind }}" placeholder="What to change…" hx-post="/branches/{{ branch.id }}/documents/{{ kind }}/changes" hx-vals='{{ {"path": document.path} | tojson }}' hx-trigger="send" hx-target="#panel"></textarea>
       </details>
     </div>
     {%- endif %}

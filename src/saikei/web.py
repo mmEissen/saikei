@@ -224,9 +224,17 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             flask.abort(400)
         try:
             core.approve_document(
-                engine, branch_id, kind, models.BuildMode(build) if build else None
+                engine,
+                branch_id,
+                kind,
+                models.BuildMode(build) if build else None,
+                path=flask.request.form.get("path"),
             )
-        except (core.DocumentNotWaitingError, core.BuildModeError) as error:
+        except (
+            core.DocumentNotWaitingError,
+            core.DocumentChangedError,
+            core.BuildModeError,
+        ) as error:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
@@ -235,9 +243,17 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         kind = shown_document(branch_id, document)
         try:
             core.request_changes(
-                engine, branch_id, kind, flask.request.form.get("text", "")
+                engine,
+                branch_id,
+                kind,
+                flask.request.form.get("text", ""),
+                path=flask.request.form.get("path"),
             )
-        except (core.DocumentNotWaitingError, core.EmptyCommentError) as error:
+        except (
+            core.DocumentNotWaitingError,
+            core.DocumentChangedError,
+            core.EmptyCommentError,
+        ) as error:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
