@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0023"
+        assert _current_revision(engine) == _head(engine) == "0024"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -202,6 +202,18 @@ class TestOpenDatabase:
             )
             columns = sqlalchemy.inspect(connection).get_columns("thread")
         assert "awaiting_pid" in {column["name"] for column in columns}
+
+    def test_upgrade_from_0023_adds_document_seen(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0023")
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            columns = sqlalchemy.inspect(connection).get_columns("session_cursor")
+        assert {"design_seen", "plan_seen"} <= {column["name"] for column in columns}
 
     def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
