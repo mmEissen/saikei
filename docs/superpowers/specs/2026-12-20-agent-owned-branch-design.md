@@ -11,6 +11,7 @@
 ## Non-goals
 - The agent marking a branch owned itself.
 - Binding ownership to one session: any agent's change inside the scope counts.
+- Spawning sessions for child branches: the coding agent's subagents cover parallel work.
 - Changes to `doing`/`done` status rules (already applied directly).
 
 ## Anti-goals
@@ -33,6 +34,12 @@
 - An owned change that needs a confirmation token (prune, side-effect moves) takes the token of the current tree, like a proposal check does, and applies.
 - Owned changes apply also while a draft is open or a proposal waits. They do not join the draft. A waiting proposal whose tree changed ends with the existing "Not applied: the tree changed". A draft that no longer replays gives the existing `DraftBrokenError` on the next change or commit.
 - Owned changes record as agent changes: the user can undo them in the history.
+
+## Working on descendants
+The session that holds an owned branch works on its descendants as part of its own branch. Whether it does that itself or through subagents stays open.
+- `bonsai status CHILD doing` from that session sets the descendant doing without claiming it: a session still holds one branch, so worked time stays on the owned branch. A descendant that another session holds stays that session's.
+- It attaches design docs and plans to descendants (`bonsai design`/`plan`, already allowed on any branch) and waits for them: `bonsai await-branch CHILD` accepts a descendant of the session's branch when that branch is owned (today: only the session's own branch, `notes.NotSessionBranchError`). The cursor and the waiting marker stay the session's; the events waited for are the descendant's.
+- The user's changes to descendants reach the owning session through the existing change notes (#152), which already report children; deeper descendants count for an owned branch.
 
 ## UI and CLI
 - Branch panel: an "Agent owns this branch" toggle. Tree: a small badge on owned branches.
