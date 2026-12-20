@@ -3,7 +3,7 @@ context:
   - src/saikei/claude_plugin/hooks/session-start.md
   - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
-  9. When you write a design doc, run `bonsai design ID PATH`, then `bonsai await-branch ID` in the background. The user approves in the web UI, not in the chat. On `changes requested`, read the thread, change the doc, and attach it again. Do the same for the plan with `bonsai plan ID PATH`. Without a design or plan, show the change to the user and wait for agreement before you edit files.
+  9. When you write a design doc, run `bonsai design ID PATH`, then `bonsai await-branch ID` in the background. The user approves in the web UI, not the chat. On `changes requested`, read the thread, revise, attach again. Same for the plan with `bonsai plan ID PATH`. Without a design or plan, show the change and wait for agreement before you edit files.
 prompt: |
   (You work on branch #170 "CSV export". You already ran these. Output:)
   $ git add -- docs/superpowers/specs/2026-12-20-csv-export-design.md && git commit -m "docs(spec): csv export (#170)" -- docs/superpowers/specs/2026-12-20-csv-export-design.md

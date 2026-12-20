@@ -34,9 +34,6 @@ bonsai edit estimate ID XS|S|M|L|XL|-     # - removes the estimate
 bonsai prune ID
 bonsai compost                            # pruned branches, newest first; sub-branches have an indent
 bonsai restore ID PARENT                  # moves the branch from the compost to directly above PARENT
-bonsai design ID PATH                     # attach a design doc; the user approves it in the web UI
-bonsai plan ID PATH                       # attach a plan (after the design is approved)
-bonsai await-branch ID                    # wait for the user's decision or comment on your branch (run in the background)
 bonsai commit                             # send the draft proposal to the user, wait for the answer (run in the background)
 bonsai discard                            # drop the draft proposal
 bonsai ui                                 # web UI for the user; prints its URL
