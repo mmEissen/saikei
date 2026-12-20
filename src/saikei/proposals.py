@@ -120,6 +120,10 @@ OPERATIONS: dict[str, Operation] = {
         ),
     ),
     "edit_estimate": Operation(_edit_estimate, _estimate_summary),
+    "attach_document": Operation(
+        core.attach_document,
+        lambda a: f"Attach {a['document']} of #{a['branch_id']}: {a['path']}",
+    ),
 }
 
 _ASK_FIRST = frozenset(
@@ -335,7 +339,7 @@ def _is_pending(proposal: models.Proposal) -> bool:
     return (
         proposal.status is models.ProposalStatus.PENDING
         and proposal.waiting_pid is not None
-        and core.process_alive(proposal.waiting_pid)
+        and db.process_alive(proposal.waiting_pid)
     )
 
 

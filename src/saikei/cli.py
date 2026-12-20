@@ -454,6 +454,13 @@ def _format_table(views: list[core.BranchView]) -> str:
     return "\n".join(line(cells) for cells in [header, *rows])
 
 
+def _format_document(label: str, document: core.DocumentView | None) -> str:
+    if document is None:
+        return ""
+    build = "" if document.build is None else f" · {document.build}"
+    return f"{label}: {document.path} ({document.state}{build})\n"
+
+
 def _format_branch(details: core.BranchDetails) -> str:
     parent = (
         "-"
@@ -466,7 +473,9 @@ def _format_branch(details: core.BranchDetails) -> str:
         "\n"
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Estimate: {_format_estimate(details.estimate)}\n"
-        f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"
+        + _format_document("Design", details.design)
+        + _format_document("Plan", details.plan)
+        + f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"
         + (f"Session: {details.session_id}\n" if details.session_id else "")
         + f"Parent: {parent}\n"
         f"Children: {children}\n"
@@ -562,6 +571,51 @@ def edit_details(branch_id: int, text: str, append: bool) -> None:
         engine.dispose()
 
 
+def _attach(document: models.Document, branch_id: int, path: str) -> None:
+    engine = _open_project()
+    try:
+        root = db.find_database(pathlib.Path.cwd()).parent.parent.resolve()
+        file = (pathlib.Path.cwd() / path).resolve()
+        if not file.is_relative_to(root) or not file.is_file():
+            raise click.ClickException(f"{path} is not a file in the project")
+        relative = file.relative_to(root).as_posix()
+        if not _draft(
+            engine,
+            "attach_document",
+            branch_id=branch_id,
+            document=document.value,
+            path=relative,
+        ):
+            core.attach_document(engine, branch_id, document.value, relative)
+    except (
+        core.BranchNotFoundError,
+        core.BranchPrunedError,
+        core.DesignNotApprovedError,
+    ) as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        engine.dispose()
+
+
+@main.command(name="design")
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("path")
+def design(branch_id: int, path: str) -> None:
+    """Attach the design doc at PATH to branch ID; it waits for the user's approval in
+    the web UI (see `bonsai await-branch`)."""
+    _attach(models.Document.DESIGN, branch_id, path)
+
+
+@main.command(name="plan")
+@click.argument("branch_id", metavar="ID", type=int)
+@click.argument("path")
+def plan(branch_id: int, path: str) -> None:
+    """Attach the plan at PATH to branch ID; it waits for the user's approval and build
+    mode in the web UI (see `bonsai await-branch`). Needs an approved design if the
+    branch has one."""
+    _attach(models.Document.PLAN, branch_id, path)
+
+
 @edit.command(name="estimate")
 @click.argument("branch_id", metavar="ID", type=int)
 @click.argument(
@@ -648,6 +702,29 @@ def await_(thread_id: int) -> None:
     click.echo("\n\n".join(comment.text for comment in replies))
 
 
+@main.command(name="await-branch")
+@click.argument("branch_id", metavar="ID", type=int)
+def await_branch(branch_id: int) -> None:
+    """Wait until the user approves or sends back the design or plan of branch ID, or
+    comments on it, and print what the user changed. ID is this session's branch. Blocks
+    without timeout: run it in the background."""
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session_id:
+        raise click.ClickException(
+            "bonsai await-branch runs inside a Claude Code session"
+        )
+    engine = _open_project()
+    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    try:
+        line = notes.await_note(engine, session_id, branch_id)
+    except notes.NotSessionBranchError as error:
+        raise click.ClickException(str(error)) from error
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        engine.dispose()
+    click.echo(line)
+
+
 def _exit_on_sigterm(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
@@ -717,6 +794,17 @@ def hook_stop() -> None:
     _run_hook(
         lambda engine, session_id, payload: core.end_turn(
             engine, session_id, _path(payload, "transcript_path")
+        )
+    )
+
+
+@hook.command(name="tool-done")
+def hook_tool_done() -> None:
+    """Tell the agent what the user changed on its branch during its turn (synchronous
+    PostToolUse hook)."""
+    _run_hook(
+        lambda engine, session_id, _: _context(
+            "PostToolUse", notes.note(engine, session_id)
         )
     )
 

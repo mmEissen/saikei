@@ -74,6 +74,30 @@
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal"{% if locked %} disabled{% else %} placeholder="What this branch sets out to achieve"{% endif %} hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
   </section>
+  {%- for label, document in (('Design', branch.design), ('Plan', branch.plan)) if document %}
+  {%- set kind = label | lower %}
+  <section class="document" aria-label="{{ label }}">
+    <h3>{{ label }}</h3>
+    <p class="document-row">{{ document.path | file_link }}
+      {%- if document.state.value == 'approved' %} <span class="document-state">approved{% if document.build %} · {{ document.build.value }}{% endif %}</span>
+      {%- else %} <span class="document-state">{{ 'waiting' if document.state.value == 'waiting' else 'changes requested' }}</span>
+      {%- endif %}</p>
+    {%- if document.state.value == 'waiting' and not locked and not proposed %}
+    <div class="document-actions">
+      {%- if kind == 'plan' %}
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "inline", "path": document.path} | tojson }}' hx-target="#panel">Build inline</button>
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "subagents", "path": document.path} | tojson }}' hx-target="#panel">Build with subagents</button>
+      {%- else %}
+      <button type="button" hx-post="/branches/{{ branch.id }}/documents/design/approve" hx-vals='{{ {"path": document.path} | tojson }}' hx-target="#panel">Approve</button>
+      {%- endif %}
+      <details class="request-changes">
+        <summary>Request changes</summary>
+        <textarea class="comment-field" name="text" rows="2" aria-label="What to change in the {{ kind }}" placeholder="What to change…" hx-post="/branches/{{ branch.id }}/documents/{{ kind }}/changes" hx-vals='{{ {"path": document.path} | tojson }}' hx-trigger="send" hx-target="#panel"></textarea>
+      </details>
+    </div>
+    {%- endif %}
+  </section>
+  {%- endfor %}
   <section class="details">
     <h3>Details{% if not locked %} <button type="button" class="edit-details" aria-label="Edit details">✎</button>{% endif %}</h3>
     <div class="details-view markdown">{{ branch.details | markdown }}</div>

@@ -565,6 +565,185 @@ class TestComments:
         assert (threads.status_code, comments.status_code) == (403, 403)
 
 
+def _attach(database: pathlib.Path, document: str, path: str = "d.md") -> None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        core.attach_document(engine, 2, document, path)
+    finally:
+        engine.dispose()
+
+
+def _document(database: pathlib.Path, document: str) -> core.DocumentView | None:
+    engine = core.open_project(database.parent.parent)
+    try:
+        branch = core.get_branch(engine, 2)
+        return branch.design if document == "design" else branch.plan
+    finally:
+        engine.dispose()
+
+
+class TestDocuments:
+    def test_approve_design(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/2/documents/design/approve", headers=HTMX)
+
+        assert response.status_code == 200
+        assert _document(database, "design") == core.DocumentView(
+            "d.md", models.DocumentState.APPROVED, None
+        )
+        assert "approved" in response.text
+
+    def test_approve_plan_with_subagents(self, database: pathlib.Path) -> None:
+        _attach(database, "plan", "p.md")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/documents/plan/approve",
+            data={"build": "subagents"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 200
+        assert _document(database, "plan") == core.DocumentView(
+            "p.md", models.DocumentState.APPROVED, models.BuildMode.SUBAGENTS
+        )
+        assert "approved · subagents" in response.text
+
+    def test_approve_twice_shows_error(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        client = web.create_app(database).test_client()
+        client.post("/branches/2/documents/design/approve", headers=HTMX)
+
+        response = client.post("/branches/2/documents/design/approve", headers=HTMX)
+
+        assert response.status_code == 422
+        assert "is not waiting for approval" in response.text
+        assert response.headers["HX-Retarget"] == "#save-status"
+
+    def test_approve_refused_for_replaced_document(
+        self, database: pathlib.Path
+    ) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+        _attach(database, "design", "b.md")
+
+        response = client.post(
+            "/branches/2/documents/design/approve",
+            data={"path": "a.md"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 422
+        assert "changed since" in response.text
+        assert _document(database, "design") == core.DocumentView(
+            "b.md", models.DocumentState.WAITING, None
+        )
+
+    def test_changes_refused_for_replaced_document(
+        self, database: pathlib.Path
+    ) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+        _attach(database, "design", "b.md")
+
+        response = client.post(
+            "/branches/2/documents/design/changes",
+            data={"path": "a.md", "text": "shorter"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 422
+        assert "changed since" in response.text
+        assert _threads(database, 2) == ()
+
+    def test_panel_sends_shown_path(self, database: pathlib.Path) -> None:
+        _attach(database, "design", "a.md")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert page.count('"path": "a.md"') == 2
+
+    def test_unknown_document_404(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/2/documents/memo/approve", headers=HTMX)
+
+        assert response.status_code == 404
+
+    def test_request_changes(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/documents/design/changes",
+            data={"text": "shorter"},
+            headers=HTMX,
+        )
+
+        assert response.status_code == 200
+        assert _document(database, "design") == core.DocumentView(
+            "d.md", models.DocumentState.CHANGES, None
+        )
+        [thread] = _threads(database, 2)
+        assert [(c.author, c.text) for c in thread.comments] == [
+            (models.Actor.USER, "shorter")
+        ]
+
+    def test_request_changes_needs_reason(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/documents/design/changes", data={"text": " "}, headers=HTMX
+        )
+
+        assert response.status_code == 422
+        assert "comment is empty" in response.text
+        assert _document(database, "design") == core.DocumentView(
+            "d.md", models.DocumentState.WAITING, None
+        )
+
+    def test_panel_rows(self, database: pathlib.Path) -> None:
+        _attach(database, "design", "docs/d.md")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert 'hx-post="/open"' in page
+        assert "docs/d.md" in page
+        assert "Approve" in page
+        assert "Request changes" in page
+
+    def test_plan_row_build_buttons(self, database: pathlib.Path) -> None:
+        _attach(database, "plan", "p.md")
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert "Build inline" in page
+        assert "Build with subagents" in page
+
+    def test_no_rows_without_documents(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert "Request changes" not in page
+
+    def test_locked_panel_has_no_buttons(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/3").get_data(as_text=True)
+        page_a = client.get("/branches/2").get_data(as_text=True)
+
+        assert "Request changes" not in page + page_a
+
+
 class TestRenderedDetails:
     def test_happy_path(self, database: pathlib.Path) -> None:
         _set(database, 2, details="*x*")

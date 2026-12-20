@@ -1,7 +1,10 @@
+import concurrent.futures
+import os
 import pathlib
 
 import pytest
 import sqlalchemy
+from conftest import wait_for
 
 from saikei import core, db, models, notes
 
@@ -148,3 +151,225 @@ class TestStartCursor:
         core.link_session(agent, 2, "s1")
 
         assert notes.note(agent, "s1") is None
+
+
+DESIGN = models.Document.DESIGN
+PLAN = models.Document.PLAN
+
+
+@pytest.fixture
+def designed(linked: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    """Branch A (2) linked to ``s1``, with a design waiting; the session was told."""
+    core.attach_document(linked, 2, "design", "d.md")
+    return linked
+
+
+class TestNoteDocuments:
+    def test_design_approved(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") == _line("design approved")
+
+    def test_plan_approved_with_build(
+        self, linked: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.attach_document(linked, 2, "plan", "p.md")
+
+        core.approve_document(user, 2, PLAN, models.BuildMode.SUBAGENTS)
+
+        assert notes.note(linked, "s1") == _line("plan approved: subagents")
+
+    def test_changes_requested_with_thread(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        thread = core.request_changes(user, 2, DESIGN, "shorter")
+
+        assert notes.note(designed, "s1") == _line(
+            f"design: changes requested; new comment in thread {thread}"
+        )
+
+    def test_after_field_names(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.edit_goal(user, 2, "new goal")
+
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") == _line("goal; design approved")
+
+    def test_agent_attach_not_reported(self, designed: sqlalchemy.Engine) -> None:
+        assert notes.note(designed, "s1") is None
+
+    def test_entry_without_document_keys(
+        self, linked: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.edit_goal(user, 2, "old entry")
+        with linked.begin() as connection:
+            change = connection.execute(
+                sqlalchemy.select(models.Change).order_by(models.Change.id.desc())
+            ).first()
+            assert change is not None
+            rows = [
+                {
+                    **row,
+                    "before": _without_documents(row["before"]),
+                    "after": _without_documents(row["after"]),
+                }
+                for row in change.rows
+            ]
+            connection.execute(
+                sqlalchemy.update(models.Change)
+                .where(models.Change.id == change.id)
+                .values(rows=rows)
+            )
+
+        assert notes.note(linked, "s1") == _line("goal")
+
+
+def _without_documents(image: dict[str, object] | None) -> dict[str, object] | None:
+    if image is None:
+        return None
+    return {k: v for k, v in image.items() if not k.startswith(("design", "plan"))}
+
+
+def _awaiting_pid(engine: sqlalchemy.Engine) -> int | None:
+    with engine.connect() as connection:
+        return connection.scalar(
+            sqlalchemy.select(models.SessionCursor.awaiting_pid).where(
+                models.SessionCursor.session_id == "s1"
+            )
+        )
+
+
+class TestAwaitNote:
+    def test_returns_pending_at_once(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+
+        line = notes.await_note(designed, "s1", 2)
+
+        assert line == _line("design approved")
+        assert notes.note(designed, "s1") is None
+
+    def test_wakes_on_approval(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(
+                notes.await_note, designed, "s1", 2, poll_seconds=0.05
+            )
+            assert wait_for(lambda: _awaiting_pid(designed) == os.getpid())
+
+            core.approve_document(user, 2, DESIGN)
+
+            assert waiting.result(timeout=5) == _line("design approved")
+        assert _awaiting_pid(designed) is None
+
+    def test_wakes_on_user_comment(
+        self, linked: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(notes.await_note, linked, "s1", 2, poll_seconds=0.05)
+            assert wait_for(lambda: _awaiting_pid(linked) == os.getpid())
+
+            thread = core.start_thread(user, 2, "question")
+
+            assert waiting.result(timeout=5) == _line(f"new comment in thread {thread}")
+
+    def test_detail_edit_alone_keeps_waiting(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(
+                notes.await_note, designed, "s1", 2, poll_seconds=0.05
+            )
+            assert wait_for(lambda: _awaiting_pid(designed) == os.getpid())
+            core.edit_details(user, 2, "more")
+            assert not wait_for(waiting.done, seconds=0.3)
+
+            core.approve_document(user, 2, DESIGN)
+
+            assert waiting.result(timeout=5) == _line("details; design approved")
+
+    def test_refuses_other_branch(self, linked: sqlalchemy.Engine) -> None:
+        with pytest.raises(notes.NotSessionBranchError):
+            notes.await_note(linked, "s1", 3)
+
+
+class TestNoteWhileAwaiting:
+    def test_silent_while_wait_runs(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with designed.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.SessionCursor).values(awaiting_pid=os.getpid())
+            )
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") is None
+        assert notes.await_note(designed, "s1", 2) == _line("design approved")
+
+    def test_reports_after_dead_wait(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        with designed.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.SessionCursor).values(awaiting_pid=2**22 + 1)
+            )
+        core.approve_document(user, 2, DESIGN)
+
+        assert notes.note(designed, "s1") == _line("design approved")
+
+
+class TestDecisionUndo:
+    def test_undone_approval_reported(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+
+        core.undo(user)
+
+        assert notes.note(designed, "s1") == _line("design waiting for approval again")
+
+    def test_redo_reports_approval_again(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+        core.undo(user)
+        notes.note(designed, "s1")
+
+        core.redo(user)
+
+        assert notes.note(designed, "s1") == _line("design approved")
+
+    def test_agent_reattach_after_changes_not_reported(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.request_changes(user, 2, DESIGN, "shorter")
+        notes.note(designed, "s1")
+
+        core.attach_document(designed, 2, "design", "d2.md")
+
+        assert notes.note(designed, "s1") is None
+
+    def test_await_wakes_on_undo(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(
+                notes.await_note, designed, "s1", 2, poll_seconds=0.05
+            )
+            assert wait_for(lambda: _awaiting_pid(designed) == os.getpid())
+
+            core.undo(user)
+
+            assert waiting.result(timeout=5) == _line(
+                "design waiting for approval again"
+            )

@@ -6,6 +6,7 @@ links open in a new tab; any other link is shown as its text only.
 """
 
 import json
+import re
 import urllib.parse
 
 import markdown_it
@@ -21,6 +22,13 @@ _WEB_SCHEMES = frozenset({"http", "https", "mailto"})
 def render(text: str) -> markupsafe.Markup:
     """``text`` as HTML (see the module docstring for links)."""
     return markupsafe.Markup(_md.render(text))
+
+
+def file_link(path: str) -> markupsafe.Markup:
+    """A link to the repo file ``path``, labelled with the path, that opens it like a repo
+    link in the details."""
+    text = re.sub(r"([\\`*_\[\]<>&!#~|])", r"\\\1", path)
+    return markupsafe.Markup(_md.renderInline(f"[{text}]({urllib.parse.quote(path)})"))
 
 
 def _rewrite_links(state: markdown_it.rules_core.StateCore) -> None:

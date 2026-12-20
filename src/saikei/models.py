@@ -60,6 +60,26 @@ _SIZE_TIMES = {
 }
 
 
+class Document(enum.StrEnum):
+    """A document the agent attaches to a branch for the user's approval."""
+
+    DESIGN = "design"
+    PLAN = "plan"
+
+
+class DocumentState(enum.StrEnum):
+    WAITING = "waiting"
+    APPROVED = "approved"
+    CHANGES = "changes"
+
+
+class BuildMode(enum.StrEnum):
+    """How the agent builds an approved plan: itself, or with a subagent per task."""
+
+    INLINE = "inline"
+    SUBAGENTS = "subagents"
+
+
 class Actor(enum.StrEnum):
     """Who made a change: the human in the web UI or the agent through the CLI."""
 
@@ -101,6 +121,28 @@ class Branch(Base):
     session_id: sqlalchemy.orm.Mapped[str | None]
     """The Claude Code session that claimed the branch by setting it doing; kept after done.
     A session claims at most one branch."""
+    design_path: sqlalchemy.orm.Mapped[str | None]
+    """Repo path of the attached design doc."""
+    design_state: sqlalchemy.orm.Mapped[DocumentState | None] = (
+        sqlalchemy.orm.mapped_column(
+            sqlalchemy.Enum(
+                DocumentState, native_enum=False, values_callable=_enum_values
+            )
+        )
+    )
+    plan_path: sqlalchemy.orm.Mapped[str | None]
+    """Repo path of the attached plan."""
+    plan_state: sqlalchemy.orm.Mapped[DocumentState | None] = (
+        sqlalchemy.orm.mapped_column(
+            sqlalchemy.Enum(
+                DocumentState, native_enum=False, values_callable=_enum_values
+            )
+        )
+    )
+    plan_build: sqlalchemy.orm.Mapped[BuildMode | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Enum(BuildMode, native_enum=False, values_callable=_enum_values)
+    )
+    """How the user chose to build the approved plan."""
     created_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=utc_now
     )
@@ -236,6 +278,13 @@ class SessionCursor(Base):
     )
     change_id: sqlalchemy.orm.Mapped[int]
     comment_id: sqlalchemy.orm.Mapped[int]
+    awaiting_pid: sqlalchemy.orm.Mapped[int | None]
+    """The ``bonsai await-branch`` process waiting for the user's next decision or comment
+    on the session's branch."""
+    design_seen: sqlalchemy.orm.Mapped[str | None]
+    """The design's state the session last knew (``notes.document_seen``); ``None`` like
+    empty: none attached."""
+    plan_seen: sqlalchemy.orm.Mapped[str | None]
 
 
 class ProposalStatus(enum.StrEnum):

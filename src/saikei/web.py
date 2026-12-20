@@ -34,6 +34,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     """Build the web UI for the project whose database is at ``database``."""
     app = flask.Flask(__name__)
     app.add_template_filter(markdown.render, "markdown")
+    app.add_template_filter(markdown.file_link, "file_link")
     app.add_template_filter(core.local_time, "local_time")
     app.add_template_global(core.format_worked, "format_worked")
     app.add_template_global(core.format_tokens, "format_tokens")
@@ -214,6 +215,55 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         return branch_panel(branch_id)
 
     project_root = database.resolve().parent.parent
+
+    @app.post("/branches/<int:branch_id>/documents/<document>/approve")
+    def approve_document(branch_id: int, document: str) -> str | flask.Response:
+        kind = shown_document(branch_id, document)
+        build = flask.request.form.get("build")
+        if build is not None and build not in set(models.BuildMode):
+            flask.abort(400)
+        try:
+            core.approve_document(
+                engine,
+                branch_id,
+                kind,
+                models.BuildMode(build) if build else None,
+                path=flask.request.form.get("path"),
+            )
+        except (
+            core.DocumentNotWaitingError,
+            core.DocumentChangedError,
+            core.BuildModeError,
+        ) as error:
+            return status_line_error(str(error))
+        return branch_panel(branch_id)
+
+    @app.post("/branches/<int:branch_id>/documents/<document>/changes")
+    def request_changes(branch_id: int, document: str) -> str | flask.Response:
+        kind = shown_document(branch_id, document)
+        try:
+            core.request_changes(
+                engine,
+                branch_id,
+                kind,
+                flask.request.form.get("text", ""),
+                path=flask.request.form.get("path"),
+            )
+        except (
+            core.DocumentNotWaitingError,
+            core.DocumentChangedError,
+            core.EmptyCommentError,
+        ) as error:
+            return status_line_error(str(error))
+        return branch_panel(branch_id)
+
+    def shown_document(branch_id: int, document: str) -> models.Document:
+        """The ``models.Document`` named in the URL; 404 unless it and the branch exist."""
+        require_shown_branch(branch_id)
+        try:
+            return models.Document(document)
+        except ValueError:
+            flask.abort(404)
 
     @app.post("/open")
     def open_in_editor() -> tuple[str, int]:
@@ -590,6 +640,7 @@ CHANGE_GLYPHS: dict[str, ChangeGlyph] = {
     "edit_details": ChangeGlyph("✎", layout.Mark.CHANGED, ("Replace", "Add to")),
     "set_status": ChangeGlyph("■", layout.Mark.CHANGED, ("Set",)),
     "edit_estimate": ChangeGlyph("◔", layout.Mark.CHANGED, ("Set", "Clear")),
+    "attach_document": ChangeGlyph("📎", layout.Mark.CHANGED, ("Attach",)),
 }
 
 

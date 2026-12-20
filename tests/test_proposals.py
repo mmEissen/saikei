@@ -281,6 +281,10 @@ _CASES: dict[str, tuple[_Setup, dict[str, object]]] = {
     "edit_goal": (_nothing, {"branch_id": 2, "goal": "g"}),
     "edit_details": (_nothing, {"branch_id": 2, "details": "d"}),
     "edit_estimate": (_nothing, {"branch_id": 2, "size": "s"}),
+    "attach_document": (
+        _nothing,
+        {"branch_id": 2, "document": "design", "path": "d.md"},
+    ),
 }
 
 

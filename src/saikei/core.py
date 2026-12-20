@@ -133,6 +133,35 @@ class ThreadNotFoundError(Exception):
         super().__init__(f"thread {thread_id} does not exist")
 
 
+class DesignNotApprovedError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(
+            f"the design of #{branch_id} is not approved yet: attach the plan after the"
+            " user approves the design"
+        )
+
+
+class DocumentNotWaitingError(Exception):
+    def __init__(self, branch_id: int, document: models.Document) -> None:
+        super().__init__(f"the {document} of #{branch_id} is not waiting for approval")
+
+
+class DocumentChangedError(Exception):
+    def __init__(self, branch_id: int, document: models.Document) -> None:
+        super().__init__(
+            f"the {document} of #{branch_id} changed since you opened it: look again"
+        )
+
+
+class BuildModeError(ValueError):
+    def __init__(self, document: models.Document) -> None:
+        super().__init__(
+            "approving a plan needs a build mode"
+            if document == models.Document.PLAN
+            else f"a {document} has no build mode"
+        )
+
+
 class EmptyCommentError(ValueError):
     def __init__(self) -> None:
         super().__init__("comment is empty")
@@ -1214,6 +1243,13 @@ class ThreadView:
 
 
 @dataclasses.dataclass(frozen=True)
+class DocumentView:
+    path: str
+    state: models.DocumentState
+    build: models.BuildMode | None
+
+
+@dataclasses.dataclass(frozen=True)
 class BranchDetails:
     id: int
     title: str
@@ -1235,6 +1271,8 @@ class BranchDetails:
     """API-equivalent dollars on the branch and its sub-branches (see ``spans.cost``)."""
     session_id: str | None = None
     """The Claude Code session that claimed the branch."""
+    design: DocumentView | None = None
+    plan: DocumentView | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1403,6 +1441,12 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         tokens=spans.output_tokens(session, branch_id),
         cost=spans.cost(session, branch_id),
         session_id=branch.session_id,
+        design=None
+        if branch.design_path is None or branch.design_state is None
+        else DocumentView(branch.design_path, branch.design_state, None),
+        plan=None
+        if branch.plan_path is None or branch.plan_state is None
+        else DocumentView(branch.plan_path, branch.plan_state, branch.plan_build),
     )
 
 
@@ -1441,18 +1485,7 @@ def _comment_view(comment: models.Comment) -> CommentView:
 
 
 def _awaiting(pid: int | None) -> bool:
-    return pid is not None and process_alive(pid)
-
-
-def process_alive(pid: int) -> bool:
-    """Whether a process with this pid runs on this machine (the CLI and web UI share it)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # It exists, owned by another user.
-    return True
+    return pid is not None and db.process_alive(pid)
 
 
 def tree_nodes(engine: sqlalchemy.Engine) -> list[layout.Node]:
@@ -1479,6 +1512,18 @@ def layout_nodes(
         )
     )
     awaiting = {row.branch_id for row in waiting if _awaiting(row.awaiting_pid)}
+    branch_waits = session.execute(
+        sqlalchemy.select(models.Branch.id, models.SessionCursor.awaiting_pid).join(
+            models.SessionCursor,
+            models.SessionCursor.session_id == models.Branch.session_id,
+        )
+    )
+    awaiting |= {row.id for row in branch_waits if _awaiting(row.awaiting_pid)}
+    awaiting |= {
+        b.id
+        for b in branches.values()
+        if models.DocumentState.WAITING in (b.design_state, b.plan_state)
+    }
     shown = {b.id for b in _visible(branches)} | (include & branches.keys())
     return [
         layout.Node(
@@ -1541,6 +1586,112 @@ def edit_details(
             details = f"{branch.details}\n\n{details}"
         branch.details = details
         session.commit()
+
+
+def attach_document(
+    engine: sqlalchemy.Engine, branch_id: int, document: str, path: str
+) -> None:
+    """Attach a design doc or plan (``document``, a ``models.Document`` value) at the repo
+    ``path`` to a branch, waiting for the user's approval; replaces an attached one.
+
+    Raises
+    ------
+    DesignNotApprovedError
+        For a plan while the branch has a design that is not approved.
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    kind = models.Document(document)
+    with db.write_session(engine, f"{kind} #{branch_id}") as session:
+        branch = _editable_branch(session, branch_id)
+        if kind == models.Document.DESIGN:
+            branch.design_path = path
+            branch.design_state = models.DocumentState.WAITING
+        else:
+            if branch.design_state not in (None, models.DocumentState.APPROVED):
+                raise DesignNotApprovedError(branch_id)
+            branch.plan_path = path
+            branch.plan_state = models.DocumentState.WAITING
+            branch.plan_build = None
+        notes.mark_seen(session, branch, kind)
+        session.commit()
+
+
+def approve_document(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    document: models.Document,
+    build: models.BuildMode | None = None,
+    *,
+    path: str | None = None,
+) -> None:
+    """Approve the branch's waiting design or plan; a plan needs ``build``. With ``path``
+    (the one the user saw), only while the document is still at that path.
+
+    Raises
+    ------
+    BuildModeError, DocumentNotWaitingError, DocumentChangedError, BranchNotFoundError,
+    BranchPrunedError
+        Nothing is changed.
+    """
+    if (build is None) == (document == models.Document.PLAN):
+        raise BuildModeError(document)
+    with db.write_session(engine, f"approve {document} #{branch_id}") as session:
+        branch = _waiting_document(session, branch_id, document, path)
+        if document == models.Document.DESIGN:
+            branch.design_state = models.DocumentState.APPROVED
+        else:
+            branch.plan_state = models.DocumentState.APPROVED
+            branch.plan_build = build
+        session.commit()
+
+
+def request_changes(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    document: models.Document,
+    reason: str,
+    *,
+    path: str | None = None,
+) -> int:
+    """Send the branch's waiting design or plan back for changes; ``reason`` starts a
+    thread on the branch (outside the undo history). Returns the thread's id. With
+    ``path`` (the one the user saw), only while the document is still at that path.
+
+    Raises
+    ------
+    EmptyCommentError, DocumentNotWaitingError, DocumentChangedError,
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    _require_comment(reason)
+    with db.write_session(engine, f"changes {document} #{branch_id}") as session:
+        branch = _waiting_document(session, branch_id, document, path)
+        if document == models.Document.DESIGN:
+            branch.design_state = models.DocumentState.CHANGES
+        else:
+            branch.plan_state = models.DocumentState.CHANGES
+        session.commit()
+    return start_thread(engine, branch_id, reason)
+
+
+def _waiting_document(
+    session: sqlalchemy.orm.Session,
+    branch_id: int,
+    document: models.Document,
+    path: str | None,
+) -> models.Branch:
+    branch = _editable_branch(session, branch_id)
+    state, current = (
+        (branch.design_state, branch.design_path)
+        if document == models.Document.DESIGN
+        else (branch.plan_state, branch.plan_path)
+    )
+    if state != models.DocumentState.WAITING:
+        raise DocumentNotWaitingError(branch_id, document)
+    if path is not None and path != current:
+        raise DocumentChangedError(branch_id, document)
+    return branch
 
 
 def edit_estimate(

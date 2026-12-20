@@ -493,6 +493,45 @@ class TestTreeNodes:
             "B": False,
         }
 
+    def test_awaiting_waiting_document(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.attach_document(project_engine, tree["B"], "design", "d.md")
+        core.approve_document(user_engine, tree["B"], models.Document.DESIGN)
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
+    def test_awaiting_branch_wait(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.link_session(project_engine, tree["A"], "live")
+        core.link_session(project_engine, tree["B"], "dead")
+        with project_engine.begin() as connection:
+            for session_id, pid in (("live", os.getpid()), ("dead", _dead_pid())):
+                connection.execute(
+                    sqlalchemy.update(models.SessionCursor)
+                    .where(models.SessionCursor.session_id == session_id)
+                    .values(awaiting_pid=pid)
+                )
+
+        nodes = core.tree_nodes(project_engine)
+
+        assert {n.title: n.awaiting for n in nodes} == {
+            "Root": False,
+            "A": True,
+            "B": False,
+        }
+
 
 class TestEditTitle:
     def test_happy_path(
@@ -924,6 +963,243 @@ class TestEditDetails:
         with pytest.raises(core.BranchPrunedError):
             core.edit_details(project_engine, tree["A"], "X")
         assert core.get_branch(project_engine, tree["A"]).details == ""
+
+
+WAITING = models.DocumentState.WAITING
+APPROVED = models.DocumentState.APPROVED
+CHANGES = models.DocumentState.CHANGES
+DESIGN = models.Document.DESIGN
+PLAN = models.Document.PLAN
+SUBAGENTS = models.BuildMode.SUBAGENTS
+
+
+class TestAttachDocument:
+    def test_happy_path(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        actual = core.get_branch(project_engine, tree["A"]).design
+
+        assert actual == core.DocumentView("d.md", WAITING, None)
+
+    def test_none_attached(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        branch = core.get_branch(project_engine, tree["A"])
+
+        assert (branch.design, branch.plan) == (None, None)
+
+    def test_again_after_changes_sets_waiting(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.request_changes(user_engine, tree["A"], DESIGN, "shorter")
+
+        core.attach_document(project_engine, tree["A"], "design", "d2.md")
+
+        actual = core.get_branch(project_engine, tree["A"]).design
+        assert actual == core.DocumentView("d2.md", WAITING, None)
+
+    def test_plan_refused_while_design_not_approved(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        with pytest.raises(core.DesignNotApprovedError):
+            core.attach_document(project_engine, tree["A"], "plan", "p.md")
+        assert core.get_branch(project_engine, tree["A"]).plan is None
+
+    def test_plan_allowed_without_design(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "plan", "p.md")
+
+        actual = core.get_branch(project_engine, tree["A"]).plan
+        assert actual == core.DocumentView("p.md", WAITING, None)
+
+    def test_plan_again_clears_build(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "plan", "p.md")
+        core.approve_document(user_engine, tree["A"], PLAN, SUBAGENTS)
+
+        core.attach_document(project_engine, tree["A"], "plan", "p.md")
+
+        actual = core.get_branch(project_engine, tree["A"]).plan
+        assert actual == core.DocumentView("p.md", WAITING, None)
+
+    def test_refuses_pruned(
+        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        with pytest.raises(core.BranchPrunedError):
+            core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+
+class TestApproveDocument:
+    def test_happy_path(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        core.approve_document(user_engine, tree["A"], DESIGN)
+
+        actual = core.get_branch(project_engine, tree["A"]).design
+        assert actual == core.DocumentView("d.md", APPROVED, None)
+
+    def test_plan_with_build(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "plan", "p.md")
+
+        core.approve_document(user_engine, tree["A"], PLAN, SUBAGENTS)
+
+        actual = core.get_branch(project_engine, tree["A"]).plan
+        assert actual == core.DocumentView("p.md", APPROVED, SUBAGENTS)
+
+    def test_plan_needs_build(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "plan", "p.md")
+
+        with pytest.raises(core.BuildModeError):
+            core.approve_document(user_engine, tree["A"], PLAN)
+        assert core.get_branch(project_engine, tree["A"]).plan == core.DocumentView(
+            "p.md", WAITING, None
+        )
+
+    def test_design_with_build_refused(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        with pytest.raises(core.BuildModeError):
+            core.approve_document(user_engine, tree["A"], DESIGN, SUBAGENTS)
+
+    def test_refuses_none_attached(
+        self, user_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        with pytest.raises(core.DocumentNotWaitingError):
+            core.approve_document(user_engine, tree["A"], DESIGN)
+
+    def test_refuses_already_approved(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.approve_document(user_engine, tree["A"], DESIGN)
+
+        with pytest.raises(core.DocumentNotWaitingError):
+            core.approve_document(user_engine, tree["A"], DESIGN)
+
+    def test_undo_restores_waiting(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.approve_document(user_engine, tree["A"], DESIGN)
+
+        core.undo(user_engine)
+
+        actual = core.get_branch(project_engine, tree["A"]).design
+        assert actual == core.DocumentView("d.md", WAITING, None)
+
+
+class TestRequestChanges:
+    def test_happy_path(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        thread_id = core.request_changes(user_engine, tree["A"], DESIGN, "shorter")
+
+        branch = core.get_branch(project_engine, tree["A"])
+        assert branch.design == core.DocumentView("d.md", CHANGES, None)
+        [thread] = branch.threads
+        assert (thread.id, _comments(thread)) == (
+            thread_id,
+            [(models.Actor.USER, "shorter")],
+        )
+
+    def test_undo_keeps_thread(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        core.request_changes(user_engine, tree["A"], DESIGN, "shorter")
+
+        core.undo(user_engine)
+
+        branch = core.get_branch(project_engine, tree["A"])
+        assert branch.design == core.DocumentView("d.md", WAITING, None)
+        assert [_comments(t) for t in branch.threads] == [
+            [(models.Actor.USER, "shorter")]
+        ]
+
+    def test_refuses_empty_reason(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+
+        with pytest.raises(core.EmptyCommentError):
+            core.request_changes(user_engine, tree["A"], DESIGN, "  ")
+        branch = core.get_branch(project_engine, tree["A"])
+        assert (branch.design, branch.threads) == (
+            core.DocumentView("d.md", WAITING, None),
+            (),
+        )
+
+    def test_refuses_not_waiting(
+        self, user_engine: sqlalchemy.Engine, tree: dict[str, int]
+    ) -> None:
+        with pytest.raises(core.DocumentNotWaitingError):
+            core.request_changes(user_engine, tree["A"], PLAN, "why")
+
+    def test_refuses_pruned(
+        self,
+        project_engine: sqlalchemy.Engine,
+        user_engine: sqlalchemy.Engine,
+        tree: dict[str, int],
+    ) -> None:
+        core.attach_document(project_engine, tree["A"], "design", "d.md")
+        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 24))
+
+        with pytest.raises(core.BranchPrunedError):
+            core.request_changes(user_engine, tree["A"], DESIGN, "why")
+        with pytest.raises(core.BranchPrunedError):
+            core.approve_document(user_engine, tree["A"], DESIGN)
 
 
 class TestEditEstimate:

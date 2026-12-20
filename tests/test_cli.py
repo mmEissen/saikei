@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import os
 import pathlib
 import subprocess
 import sys
@@ -775,6 +776,177 @@ class TestEditDetails:
         assert "does not exist" in result.output
 
 
+class TestAttachDocument:
+    def test_happy_path(self, tree: pathlib.Path, in_tmp_path: pathlib.Path) -> None:
+        (in_tmp_path / "docs").mkdir()
+        (in_tmp_path / "docs" / "d.md").write_text("design")
+
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["design", "2", "docs/d.md"]
+        )
+
+        assert result.exit_code == 0
+        actual = core.get_branch(db.open_database(tree), 2).design
+        assert actual == core.DocumentView(
+            "docs/d.md", models.DocumentState.WAITING, None
+        )
+        assert _proposal_count(tree) == 0
+
+    def test_path_stored_relative_to_root(
+        self,
+        tree: pathlib.Path,
+        in_tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (in_tmp_path / "docs").mkdir()
+        (in_tmp_path / "docs" / "p.md").write_text("plan")
+        monkeypatch.chdir(in_tmp_path / "docs")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["plan", "2", "p.md"])
+
+        assert result.exit_code == 0
+        plan = core.get_branch(db.open_database(tree), 2).plan
+        assert plan is not None
+        assert plan.path == "docs/p.md"
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param("nope.md", id="missing"),
+            pytest.param("../outside.md", id="outside"),
+            pytest.param("/etc/hosts", id="absolute_outside"),
+            pytest.param("docs", id="directory"),
+        ],
+    )
+    def test_refuses_non_repo_file(
+        self, tree: pathlib.Path, in_tmp_path: pathlib.Path, path: str
+    ) -> None:
+        (in_tmp_path / "docs").mkdir()
+        (in_tmp_path.parent / "outside.md").write_text("x")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["design", "2", path])
+
+        assert result.exit_code == 1
+        assert "not a file in the project" in result.output
+        assert core.get_branch(db.open_database(tree), 2).design is None
+
+    def test_plan_before_design_approved_refused(
+        self, tree: pathlib.Path, in_tmp_path: pathlib.Path
+    ) -> None:
+        (in_tmp_path / "d.md").write_text("design")
+        (in_tmp_path / "p.md").write_text("plan")
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["design", "2", "d.md"])
+
+        result = runner.invoke(cli.main, ["plan", "2", "p.md"])
+
+        assert result.exit_code == 1
+        assert "is not approved yet" in result.output
+
+    def test_joins_open_draft(
+        self, tree: pathlib.Path, in_tmp_path: pathlib.Path
+    ) -> None:
+        (in_tmp_path / "d.md").write_text("design")
+        engine = db.open_database(tree)
+        proposals.draft_if_needed(
+            engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
+        )
+
+        result = click.testing.CliRunner().invoke(cli.main, ["design", "2", "d.md"])
+
+        assert result.exit_code == 0
+        assert "Added to draft proposal" in result.stderr
+        assert core.get_branch(engine, 2).design is None
+
+    def test_show_lists_documents(
+        self, tree: pathlib.Path, in_tmp_path: pathlib.Path
+    ) -> None:
+        (in_tmp_path / "d.md").write_text("design")
+        (in_tmp_path / "p.md").write_text("plan")
+        runner = click.testing.CliRunner()
+        runner.invoke(cli.main, ["design", "2", "d.md"])
+        user = db.open_database(tree, actor=models.Actor.USER)
+        core.approve_document(user, 2, models.Document.DESIGN)
+        runner.invoke(cli.main, ["plan", "2", "p.md"])
+        core.approve_document(user, 2, models.Document.PLAN, models.BuildMode.SUBAGENTS)
+
+        result = runner.invoke(cli.main, ["show", "2"])
+
+        assert (
+            "Estimate: -\nDesign: d.md (approved)\nPlan: p.md (approved · subagents)\n"
+            in result.output
+        )
+
+    def test_show_without_documents(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["show", "2"])
+
+        assert "Design:" not in result.output
+
+
+class TestAwaitBranch:
+    def test_needs_session(self, tree: pathlib.Path) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "2"])
+
+        assert result.exit_code == 1
+        assert "runs inside a Claude Code session" in result.output
+
+    def test_prints_pending_decision(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.link_session(engine, 2, "s1")
+        core.attach_document(engine, 2, "design", "d.md")
+        user = db.open_database(tree, actor=models.Actor.USER)
+        core.approve_document(user, 2, models.Document.DESIGN)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "2"])
+
+        assert result.exit_code == 0
+        assert result.output == (
+            "Since your last turn the user changed #2: design approved. "
+            "Run bonsai show 2.\n"
+        )
+
+    def test_refuses_other_branch(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        core.link_session(db.open_database(tree), 2, "s1")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+
+        result = click.testing.CliRunner().invoke(cli.main, ["await-branch", "3"])
+
+        assert result.exit_code == 1
+        assert "is not this session's branch" in result.output
+
+    def test_sigterm_clears_pid(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        core.link_session(engine, 2, "s1")
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "from saikei import cli; cli.main()",
+                "await-branch",
+                "2",
+            ],
+            cwd=tree.parent.parent,
+            env={**os.environ, "CLAUDE_CODE_SESSION_ID": "s1"},
+        )
+        try:
+            assert wait_for(lambda: _cursor_pid(engine) == process.pid)
+            process.terminate()
+            assert process.wait(5) != 0
+        finally:
+            process.kill()
+        assert _cursor_pid(engine) is None
+
+
+def _cursor_pid(engine: sqlalchemy.Engine) -> int | None:
+    with engine.connect() as connection:
+        return connection.scalar(sqlalchemy.select(models.SessionCursor.awaiting_pid))
+
+
 class TestDashText:
     """Free text starting with ``-`` is text, not an option (#89)."""
 
@@ -1204,6 +1376,24 @@ _NOTE = "Since your last turn the user changed #2: goal. Run bonsai show 2."
 
 
 class TestHookNote:
+    def test_tool_done_reports_approval(self, tmp_path: pathlib.Path) -> None:
+        user = _linked_project(tmp_path)
+        core.attach_document(core.open_project(tmp_path), 2, "design", "d.md")
+        core.approve_document(user, 2, models.Document.DESIGN)
+
+        first = _hook("tool-done", tmp_path)
+        second = _hook("tool-done", tmp_path)
+
+        assert first.exit_code == 0
+        assert json.loads(first.stdout) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "Since your last turn the user changed #2: "
+                "design approved. Run bonsai show 2.",
+            }
+        }
+        assert (second.exit_code, second.stdout) == (0, "")
+
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         core.edit_goal(_linked_project(tmp_path), 2, "new goal")
 
