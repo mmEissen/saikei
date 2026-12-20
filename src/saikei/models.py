@@ -121,6 +121,11 @@ class Branch(Base):
     session_id: sqlalchemy.orm.Mapped[str | None]
     """The Claude Code session that claimed the branch by setting it doing; kept after done.
     A session claims at most one branch."""
+    owned: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        default=False, server_default=sqlalchemy.false()
+    )
+    """Set by the user in the web UI: the session of the branch changes the branch and its
+    descendants without asking."""
     design_path: sqlalchemy.orm.Mapped[str | None]
     """Repo path of the attached design doc."""
     design_state: sqlalchemy.orm.Mapped[DocumentState | None] = (
