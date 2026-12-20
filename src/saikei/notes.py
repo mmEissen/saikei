@@ -19,6 +19,9 @@ from saikei import db, models
 FIELDS = ("title", "goal", "details", "estimate", "status")
 """The branch's own columns that are reported, in the order they are named."""
 
+DOCUMENTS = ("design", "plan")
+"""The documents whose state is reported, in the order they are named."""
+
 _cursor = typing.cast("sqlalchemy.Table", models.SessionCursor.__table__)
 
 
@@ -171,7 +174,9 @@ def _take(
     if cursor is None:
         return None
     change_after, comment_after = cursor
-    fields, decisions, children = _changes(session, branch_id, change_after)
+    fields, children = _changes(session, branch_id, change_after)
+    current = _documents_now(session, branch_id)
+    decisions = _decisions(_seen_of(session, session_id), current)
     comments = _comments(session, branch_id, comment_after)
     if events_only and not (decisions or comments):
         return None
@@ -181,6 +186,7 @@ def _take(
         .where(_cursor.c.session_id == session_id)
         .values(change_id=change_id, comment_id=comment_id)
     )
+    _set_seen(session, session_id, current)
     parts = fields + decisions + comments + children
     if not parts:
         return None
@@ -200,7 +206,7 @@ def _newest(session: sqlalchemy.orm.Session) -> tuple[int, int]:
 
 def _changes(
     session: sqlalchemy.orm.Session, branch_id: int, after: int
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str]]:
     entries = session.scalars(
         sqlalchemy.select(models.Change)
         .where(
@@ -211,7 +217,6 @@ def _changes(
         .order_by(models.Change.id)
     )
     fields: set[str] = set()
-    decisions: dict[str, str] = {}
     children: dict[int, _Child] = {}
     for entry in entries:
         for row in entry.rows:
@@ -223,7 +228,6 @@ def _changes(
             if key["id"] == branch_id:
                 if before is not None and after_image is not None:
                     fields.update(f for f in FIELDS if before[f] != after_image[f])
-                    decisions.update(_decisions(before, after_image))
                 continue
             images = [image for image in (before, after_image) if image is not None]
             if not any(image["parent_id"] == branch_id for image in images):
@@ -246,28 +250,91 @@ def _changes(
             parts.append(f"child #{child_id} pruned")
         if child.status is not None:
             parts.append(f"child #{child_id} now {child.status}")
-    decision_parts = [decisions[d] for d in ("design", "plan") if d in decisions]
-    return field_parts, decision_parts, parts
+    return field_parts, parts
 
 
-def _decisions(before: dict[str, object], after: dict[str, object]) -> dict[str, str]:
-    """The user's decisions on the design and plan between two images of a branch, by
-    document; images recorded before the documents existed have none."""
-    found: dict[str, str] = {}
-    for document in ("design", "plan"):
-        state = after.get(f"{document}_state")
-        if state == before.get(f"{document}_state"):
+def _decisions(seen: dict[str, str], current: dict[str, str]) -> list[str]:
+    """What happened to the design and plan since the session last knew their states
+    (``document_seen``): the user's decisions, and their undo and redo."""
+    found: list[str] = []
+    for document in DOCUMENTS:
+        now = current[document]
+        if now == seen[document]:
             continue
+        state, _, build = now.partition(":")
         if state == models.DocumentState.APPROVED.value:
-            build = after.get("plan_build") if document == "plan" else None
-            found[document] = (
-                f"{document} approved"
-                if build is None
-                else f"{document} approved: {build}"
+            found.append(
+                f"{document} approved: {build}" if build else f"{document} approved"
             )
         elif state == models.DocumentState.CHANGES.value:
-            found[document] = f"{document}: changes requested"
+            found.append(f"{document}: changes requested")
+        elif state == models.DocumentState.WAITING.value:
+            found.append(f"{document} waiting for approval again")
+        else:
+            found.append(f"{document} removed")
     return found
+
+
+def document_seen(
+    state: models.DocumentState | None, build: models.BuildMode | None
+) -> str:
+    """A document's state as a session's cursor stores it: empty when none is attached."""
+    if state is None:
+        return ""
+    return state.value if build is None else f"{state.value}:{build.value}"
+
+
+def mark_seen(
+    session: sqlalchemy.orm.Session, branch: models.Branch, document: models.Document
+) -> None:
+    """Record that the session holding ``branch`` knows ``document``'s current state (it
+    attached it), so it is not reported back to it."""
+    if branch.session_id is None:
+        return
+    column = _cursor.c[f"{document.value}_seen"]
+    value = (
+        document_seen(branch.design_state, None)
+        if document == models.Document.DESIGN
+        else document_seen(branch.plan_state, branch.plan_build)
+    )
+    session.connection().execute(
+        sqlalchemy.update(_cursor)
+        .where(_cursor.c.session_id == branch.session_id)
+        .values({column: value})
+    )
+
+
+def _documents_now(session: sqlalchemy.orm.Session, branch_id: int) -> dict[str, str]:
+    branch = session.get(models.Branch, branch_id)
+    if branch is None:
+        return dict.fromkeys(DOCUMENTS, "")
+    return {
+        "design": document_seen(branch.design_state, None),
+        "plan": document_seen(branch.plan_state, branch.plan_build),
+    }
+
+
+def _seen_of(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, str]:
+    """The document states the session last knew; empty (none attached) before it was
+    told of any."""
+    row = session.execute(
+        sqlalchemy.select(_cursor.c.design_seen, _cursor.c.plan_seen).where(
+            _cursor.c.session_id == session_id
+        )
+    ).first()
+    if row is None:
+        return dict.fromkeys(DOCUMENTS, "")
+    return {"design": row.design_seen or "", "plan": row.plan_seen or ""}
+
+
+def _set_seen(
+    session: sqlalchemy.orm.Session, session_id: str, current: dict[str, str]
+) -> None:
+    session.connection().execute(
+        sqlalchemy.update(_cursor)
+        .where(_cursor.c.session_id == session_id)
+        .values(design_seen=current["design"], plan_seen=current["plan"])
+    )
 
 
 def _comments(session: sqlalchemy.orm.Session, branch_id: int, after: int) -> list[str]:

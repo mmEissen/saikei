@@ -322,3 +322,54 @@ class TestNoteWhileAwaiting:
         core.approve_document(user, 2, DESIGN)
 
         assert notes.note(designed, "s1") == _line("design approved")
+
+
+class TestDecisionUndo:
+    def test_undone_approval_reported(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+
+        core.undo(user)
+
+        assert notes.note(designed, "s1") == _line("design waiting for approval again")
+
+    def test_redo_reports_approval_again(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+        core.undo(user)
+        notes.note(designed, "s1")
+
+        core.redo(user)
+
+        assert notes.note(designed, "s1") == _line("design approved")
+
+    def test_agent_reattach_after_changes_not_reported(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.request_changes(user, 2, DESIGN, "shorter")
+        notes.note(designed, "s1")
+
+        core.attach_document(designed, 2, "design", "d2.md")
+
+        assert notes.note(designed, "s1") is None
+
+    def test_await_wakes_on_undo(
+        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
+    ) -> None:
+        core.approve_document(user, 2, DESIGN)
+        notes.note(designed, "s1")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(
+                notes.await_note, designed, "s1", 2, poll_seconds=0.05
+            )
+            assert wait_for(lambda: _awaiting_pid(designed) == os.getpid())
+
+            core.undo(user)
+
+            assert waiting.result(timeout=5) == _line(
+                "design waiting for approval again"
+            )

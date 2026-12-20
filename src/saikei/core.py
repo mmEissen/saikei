@@ -1606,6 +1606,7 @@ def attach_document(
             branch.plan_path = path
             branch.plan_state = models.DocumentState.WAITING
             branch.plan_build = None
+        notes.mark_seen(session, branch, kind)
         session.commit()
 
 

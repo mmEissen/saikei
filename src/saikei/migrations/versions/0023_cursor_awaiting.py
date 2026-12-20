@@ -19,8 +19,12 @@ depends_on: str | collections.abc.Sequence[str] | None = None
 def upgrade() -> None:
     with op.batch_alter_table("session_cursor", schema=None) as batch_op:
         batch_op.add_column(sa.Column("awaiting_pid", sa.Integer(), nullable=True))
+        batch_op.add_column(sa.Column("design_seen", sa.String(), nullable=True))
+        batch_op.add_column(sa.Column("plan_seen", sa.String(), nullable=True))
 
 
 def downgrade() -> None:
     with op.batch_alter_table("session_cursor", schema=None) as batch_op:
+        batch_op.drop_column("plan_seen")
+        batch_op.drop_column("design_seen")
         batch_op.drop_column("awaiting_pid")

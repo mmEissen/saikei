@@ -281,6 +281,10 @@ class SessionCursor(Base):
     awaiting_pid: sqlalchemy.orm.Mapped[int | None]
     """The ``bonsai await-branch`` process waiting for the user's next decision or comment
     on the session's branch."""
+    design_seen: sqlalchemy.orm.Mapped[str | None]
+    """The design's state the session last knew (``notes.document_seen``); ``None`` like
+    empty: none attached."""
+    plan_seen: sqlalchemy.orm.Mapped[str | None]
 
 
 class ProposalStatus(enum.StrEnum):
