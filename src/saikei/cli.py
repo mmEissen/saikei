@@ -479,6 +479,8 @@ def _format_branch(details: core.BranchDetails) -> str:
         "\n"
         f"Status: {details.status.value}{' (pruned)' if details.pruned else ''}\n"
         f"Estimate: {_format_estimate(details.estimate)}\n"
+        + ("Owned: yes\n" if details.owned else "")
+        + (f"Owned by #{details.owned_by}\n" if details.owned_by else "")
         + _format_document("Design", details.design)
         + _format_document("Plan", details.plan)
         + f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"

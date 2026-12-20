@@ -2126,3 +2126,21 @@ class TestOwnedChanges:
         assert result.exit_code == 0
         assert result.output == "5\n"
         assert _proposal_count(tree) == 0
+
+    def test_show_owned_lines(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        with engine.begin() as connection:
+            connection.execute(
+                sqlalchemy.update(models.Branch)
+                .where(models.Branch.id == 2)
+                .values(owned=True)
+            )
+        runner = click.testing.CliRunner()
+
+        owned = runner.invoke(cli.main, ["show", "2"]).output
+        below = runner.invoke(cli.main, ["show", "4"]).output
+        other = runner.invoke(cli.main, ["show", "3"]).output
+
+        assert "\nEstimate: -\nOwned: yes\n" in owned
+        assert "\nEstimate: -\nOwned by #2\n" in below
+        assert "Owned" not in other

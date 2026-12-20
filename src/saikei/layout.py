@@ -20,6 +20,8 @@ RADIUS = 4
 CHAR_WIDTH = 5.6
 ESTIMATE_SLOT = 12
 """Fixed width of the estimate pie (or dash) between square and title."""
+OWNED_SLOT = 14
+"""Width of the owned badge after the id."""
 
 # Grid cell markers.
 _SQUARE = "S"
@@ -47,6 +49,7 @@ class Node:
     awaiting: bool = False
     """Whether the agent waits for the user's reply on one of the branch's threads."""
     estimate: models.Size | None = None
+    owned: bool = False
     mark: Mark | None = None
 
 
@@ -66,6 +69,7 @@ class PlacedBranch:
     is_root: bool
     awaiting: bool = False
     estimate: models.Size | None = None
+    owned: bool = False
     mark: Mark | None = None
 
 
@@ -86,9 +90,14 @@ class Tree:
     crossings: int
 
 
-def label_columns(label: str) -> int:
+def _label_width(label: str, *, owned: bool) -> float:
+    """Pixels from the estimate slot's start to the label's end."""
+    return ESTIMATE_SLOT + len(label) * CHAR_WIDTH + (OWNED_SLOT if owned else 0)
+
+
+def label_columns(label: str, *, owned: bool = False) -> int:
     """Grid columns a branch's label occupies to the right of its square."""
-    return math.ceil((14 + ESTIMATE_SLOT + len(label) * CHAR_WIDTH) / COL)
+    return math.ceil((14 + _label_width(label, owned=owned)) / COL)
 
 
 def _label(node: Node) -> str:
@@ -162,7 +171,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
         row = row_of[node.id]
         children = kids[node.id]
         top = min((row_of[k.id] for k in children), default=row)
-        width = label_columns(_label(node))
+        width = label_columns(_label(node), owned=node.owned)
         enters_below = from_below(node)
 
         def own_free(c: int) -> bool:
@@ -186,7 +195,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
                     from_below(k)
                     or all(
                         grid.at(row_of[k.id], c + 1 + i) is None
-                        for i in range(label_columns(_label(k)) + 1)
+                        for i in range(label_columns(_label(k), owned=k.owned) + 1)
                     )
                 )
                 for k in children
@@ -246,6 +255,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
             is_root=node.parent_id is None,
             awaiting=node.awaiting,
             estimate=node.estimate,
+            owned=node.owned,
             mark=node.mark,
         )
         for node in nodes
@@ -258,7 +268,7 @@ def layout_tree(nodes: collections.abc.Sequence[Node]) -> Tree:
 
     def label_end(branch: PlacedBranch) -> float:
         size = ROOT_NODE if branch.is_root else NODE
-        return branch.x + size / 2 + 5 + ESTIMATE_SLOT + len(branch.label) * CHAR_WIDTH
+        return branch.x + size / 2 + 5 + _label_width(branch.label, owned=branch.owned)
 
     width_px = max(label_end(branch) for branch in branches) + PAD
     height_px = PAD * 2 + len(rows) * ROW

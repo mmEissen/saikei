@@ -13,7 +13,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, history, layout, models, notes, spans
+from saikei import db, history, layout, models, notes, ownership, spans
 
 
 def version() -> str:
@@ -1223,6 +1223,7 @@ class BranchRef:
     title: str
     status: models.Status
     estimate: models.Size | None = None
+    owned: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1271,6 +1272,9 @@ class BranchDetails:
     """API-equivalent dollars on the branch and its sub-branches (see ``spans.cost``)."""
     session_id: str | None = None
     """The Claude Code session that claimed the branch."""
+    owned: bool = False
+    owned_by: int | None = None
+    """The nearest owned ancestor: its session changes this branch without asking."""
     design: DocumentView | None = None
     plan: DocumentView | None = None
 
@@ -1343,7 +1347,11 @@ def compost_layout_nodes(entry: CompostNode) -> list[layout.Node]:
 
 def _ref(branch: models.Branch) -> BranchRef:
     return BranchRef(
-        id=branch.id, title=branch.title, status=branch.status, estimate=branch.estimate
+        id=branch.id,
+        title=branch.title,
+        status=branch.status,
+        estimate=branch.estimate,
+        owned=branch.owned,
     )
 
 
@@ -1441,6 +1449,8 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         tokens=spans.output_tokens(session, branch_id),
         cost=spans.cost(session, branch_id),
         session_id=branch.session_id,
+        owned=branch.owned,
+        owned_by=ownership.owned_ancestor(session, branch.id),
         design=None
         if branch.design_path is None or branch.design_state is None
         else DocumentView(branch.design_path, branch.design_state, None),
@@ -1534,6 +1544,7 @@ def layout_nodes(
             rank=g.rank,
             awaiting=g.id in awaiting,
             estimate=g.estimate,
+            owned=g.owned,
         )
         for g in sorted(branches.values(), key=lambda b: (b.rank, b.id))
         if g.id in shown
@@ -1692,6 +1703,28 @@ def _waiting_document(
     if path is not None and path != current:
         raise DocumentChangedError(branch_id, document)
     return branch
+
+
+def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
+    """Mark a branch owned, or not: the session of an owned branch changes the branch and
+    its descendants without asking. Marking it owned unlinks the sessions of its
+    descendants (``notes.note`` tells them).
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    label = f"owned #{branch_id}" if owned else f"not owned #{branch_id}"
+    with db.write_session(engine, label) as session:
+        branch = _editable_branch(session, branch_id)
+        branch.owned = owned
+        if owned:
+            every = list(session.scalars(sqlalchemy.select(models.Branch)))
+            by_id = {b.id: b for b in every}
+            for descendant_id in _descendant_ids(branch_id, [every]):
+                by_id[descendant_id].session_id = None
+        session.commit()
 
 
 def edit_estimate(

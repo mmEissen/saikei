@@ -531,6 +531,23 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             )
         )
 
+    @app.post("/branches/<int:branch_id>/owned")
+    def set_owned(branch_id: int) -> flask.Response:
+        value = require_shown_branch_and_field(branch_id, "owned")
+        if value not in ("true", "false"):
+            return status_line_error("invalid owned")
+        try:
+            core.set_owned(engine, branch_id, value == "true")
+        except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+            return status_line_error(str(error))
+        return flask.make_response(
+            flask.render_template(
+                "branch.html",
+                branch=core.get_branch(engine, branch_id),
+                message="Saved",
+            )
+        )
+
     def status_line_error(message: str) -> flask.Response:
         """A 422 shown in the panel's status line, leaving the rest of the panel as is."""
         response = flask.make_response(

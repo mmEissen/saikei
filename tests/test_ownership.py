@@ -5,7 +5,7 @@ import sqlalchemy
 import sqlalchemy.orm
 from conftest import make_project
 
-from saikei import core, db, models, ownership, proposals
+from saikei import core, db, models, notes, ownership, proposals
 
 S = "session-s"
 
@@ -211,3 +211,79 @@ def test_other_session_asks(engine: sqlalchemy.Engine) -> None:
 def test_owned_invalid_change_raises(engine: sqlalchemy.Engine) -> None:
     with pytest.raises(core.EmptyTitleError):
         _owned(engine, "edit_title", branch_id=6, title="")
+
+
+@pytest.fixture
+def user(engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    url = engine.url.database
+    assert url is not None
+    return db.open_database(pathlib.Path(url), actor=models.Actor.USER)
+
+
+def _unown(engine: sqlalchemy.Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == 2)
+            .values(owned=False)
+        )
+
+
+def test_set_owned_replaces_descendant_sessions(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    _unown(engine)
+    core.link_session(engine, 6, "T")
+
+    core.set_owned(user, 2, True)
+
+    assert _branch(engine, 2).owned
+    assert _branch(engine, 2).session_id == S
+    assert _branch(engine, 6).session_id is None
+    step = core.undo(user)
+    assert step.label == "owned #2"
+    assert not _branch(engine, 2).owned
+    assert _branch(engine, 6).session_id == "T"
+
+
+def test_clear_owned_keeps_sessions(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    core.set_owned(user, 2, False)
+
+    assert not _branch(engine, 2).owned
+    assert _branch(engine, 2).session_id == S
+    assert core.undo(user).label == "not owned #2"
+
+
+def test_set_owned_refuses_pruned(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    _owned(engine, "prune_branch", branch_id=4)
+
+    with pytest.raises(core.BranchPrunedError):
+        core.set_owned(user, 4, True)
+
+
+def test_note_tells_replaced_session(
+    engine: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    _unown(engine)
+    core.link_session(engine, 6, "T")
+    assert notes.note(engine, "T") is None
+
+    core.set_owned(user, 2, True)
+
+    assert notes.note(engine, "T") == (
+        "#6 now belongs to the session of #2; stop work on it."
+    )
+    assert notes.note(engine, "T") is None
+
+
+def test_owned_in_details(engine: sqlalchemy.Engine) -> None:
+    assert (core.get_branch(engine, 2).owned, core.get_branch(engine, 2).owned_by) == (
+        True,
+        None,
+    )
+    assert core.get_branch(engine, 6).owned_by == 2
+    assert core.get_branch(engine, 3).owned_by is None

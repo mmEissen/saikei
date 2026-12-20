@@ -14,7 +14,7 @@ import sqlalchemy
 import sqlalchemy.dialects.sqlite
 import sqlalchemy.orm
 
-from saikei import db, models
+from saikei import db, models, ownership
 
 FIELDS = ("title", "goal", "details", "estimate", "status")
 """The branch's own columns that are reported, in the order they are named."""
@@ -53,15 +53,17 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
 
     Reported: the user's (not undone) changes to the branch's ``FIELDS``, the user's
     decisions on its design and plan, the user's new comments in its threads, and its
-    children added, pruned or with a new status. ``None`` when nothing is new or the
-    session holds no branch, or while ``await_note`` waits for it (the wait reports
-    them). A session without a cursor gets one at the newest changes and is told
+    children added, pruned or with a new status. ``None`` when nothing is new, or while
+    ``await_note`` waits for it (the wait reports them). A session that holds no branch
+    is told only that the user gave its branch to the session of an owned ancestor. A session without a cursor gets one at the newest changes and is told
     nothing.
     """
     with db.locked_session(engine) as session:
         branch_id = _session_branch(session, session_id)
         if branch_id is None:
-            return None
+            line = _replaced(session, session_id)
+            session.commit()
+            return line
         if _cursor_of(session, session_id) is None:
             start_cursor(session, session_id)
             session.commit()
@@ -117,6 +119,50 @@ def await_note(
             with db.locked_session(engine) as session:
                 _set_awaiting(session, session_id, None, pid)
                 session.commit()
+
+
+def _replaced(session: sqlalchemy.orm.Session, session_id: str) -> str | None:
+    """The line telling ``session_id`` that the user's changes since its cursor unlinked
+    it from branches now below an owned branch; moves the cursor."""
+    cursor = _cursor_of(session, session_id)
+    if cursor is None:
+        return None
+    entries = session.scalars(
+        sqlalchemy.select(models.Change)
+        .where(
+            models.Change.id > cursor[0],
+            models.Change.actor == models.Actor.USER,
+            models.Change.undone.is_(False),
+        )
+        .order_by(models.Change.id)
+    )
+    unlinked: list[int] = []
+    for entry in entries:
+        for row in entry.rows:
+            before = typing.cast("dict[str, object] | None", row["before"])
+            after = typing.cast("dict[str, object] | None", row["after"])
+            if (
+                row["table"] == "branch"
+                and before is not None
+                and after is not None
+                and before.get("session_id") == session_id
+                and after.get("session_id") is None
+            ):
+                unlinked.append(typing.cast("int", before["id"]))
+    change_id, comment_id = _newest(session)
+    session.connection().execute(
+        sqlalchemy.update(_cursor)
+        .where(_cursor.c.session_id == session_id)
+        .values(change_id=change_id, comment_id=comment_id)
+    )
+    parts: list[str] = []
+    for branch_id in unlinked:
+        owner = ownership.owned_ancestor(session, branch_id)
+        if owner is not None:
+            parts.append(
+                f"#{branch_id} now belongs to the session of #{owner}; stop work on it."
+            )
+    return " ".join(parts) or None
 
 
 def _session_branch(session: sqlalchemy.orm.Session, session_id: str) -> int | None:

@@ -50,6 +50,32 @@ def scope(session: sqlalchemy.orm.Session, session_id: str) -> frozenset[int]:
     return frozenset(found)
 
 
+def owned_ancestor(session: sqlalchemy.orm.Session, branch_id: int) -> int | None:
+    """The nearest owned ancestor of the branch: its session changes the branch without
+    asking."""
+    parent_id = (
+        session.connection()
+        .execute(
+            sqlalchemy.select(_branch.c.parent_id).where(_branch.c.id == branch_id)
+        )
+        .scalar()
+    )
+    while parent_id is not None:
+        row = (
+            session.connection()
+            .execute(
+                sqlalchemy.select(_branch.c.parent_id, _branch.c.owned).where(
+                    _branch.c.id == parent_id
+                )
+            )
+            .one()
+        )
+        if row.owned:
+            return parent_id
+        parent_id = row.parent_id
+    return None
+
+
 def visible(session: sqlalchemy.orm.Session) -> set[int]:
     """Ids of the branches in the tree: not pruned and no pruned ancestor."""
     rows = {
