@@ -118,12 +118,10 @@ def _holder() -> tuple[str | None, str | None]:
     return session_id, agent_id if isinstance(agent_id, str) else None
 
 
-def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bool:
-    """Add the change to the draft proposal when it asks first or a draft is open, and
-    print what a direct run prints (on stdout) and, on stderr, that it is drafted (for
-    the first change, how to send the draft). A change inside the session's owned branch
-    applies at once instead and prints what a direct run prints. Returns ``False`` when
-    the caller applies it directly.
+def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> None:
+    """Run the change through ``proposals.draft_if_needed``: print what a direct run
+    prints (on stdout) and, when drafted, that it is (on stderr; for the first change,
+    how to send the draft).
 
     Errors of an invalid change come through as the operation raises them.
     """
@@ -131,12 +129,10 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
     drafted = proposals.draft_if_needed(
         engine, proposals.Step(operation, arguments), session_id, agent_id
     )
-    if drafted is None:
-        return False
     if drafted.output:
         click.echo(drafted.output)
     if isinstance(drafted, proposals.Applied):
-        return True
+        return
     if drafted.opened:
         click.echo(DRAFT_HINT, err=True)
     else:
@@ -146,7 +142,6 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
             " nothing is applied yet.",
             err=True,
         )
-    return True
 
 
 @main.command(name="commit")
@@ -297,8 +292,7 @@ def status(branch_id: int, status: str) -> None:
     if session_id is not None and agent_id is not None:
         claim["agent_id"] = agent_id
     engine = _open_project()
-    if not _draft(engine, "set_status", branch_id=branch_id, status=status, **claim):
-        core.set_status(engine, branch_id, models.Status(status), **claim)
+    _draft(engine, "set_status", branch_id=branch_id, status=status, **claim)
 
 
 @main.command()
@@ -500,10 +494,7 @@ def edit_details(branch_id: int, text: str, append: bool) -> None:
     once unless a draft is open.
     """
     engine = _open_project()
-    if not _draft(
-        engine, "edit_details", branch_id=branch_id, details=text, append=append
-    ):
-        core.edit_details(engine, branch_id, text, append=True)
+    _draft(engine, "edit_details", branch_id=branch_id, details=text, append=append)
 
 
 def _attach(document: models.Document, branch_id: int, path: str) -> None:
@@ -513,14 +504,13 @@ def _attach(document: models.Document, branch_id: int, path: str) -> None:
     if not file.is_relative_to(root) or not file.is_file():
         raise click.ClickException(f"{path} is not a file in the project")
     relative = file.relative_to(root).as_posix()
-    if not _draft(
+    _draft(
         engine,
         "attach_document",
         branch_id=branch_id,
         document=document.value,
         path=relative,
-    ):
-        core.attach_document(engine, branch_id, document.value, relative)
+    )
 
 
 @main.command(name="design")
@@ -559,13 +549,12 @@ def edit_estimate(branch_id: int, size: str) -> None:
     """
     estimate = None if size == "-" else models.Size(size.lower())
     engine = _open_project()
-    if not _draft(
+    _draft(
         engine,
         "edit_estimate",
         branch_id=branch_id,
         size=None if estimate is None else estimate.value,
-    ):
-        core.edit_estimate(engine, branch_id, estimate)
+    )
 
 
 @main.command(context_settings=_FREE_TEXT)

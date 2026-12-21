@@ -511,7 +511,8 @@ def _check(
 
 @dataclasses.dataclass(frozen=True)
 class Applied:
-    """An owned change, applied at once."""
+    """A change applied at once: inside the holder's owned branch, or one that needs no
+    OK while no draft is open."""
 
     output: str
     """What the command prints for the change, e.g. the id of the new branch."""
@@ -654,7 +655,7 @@ def draft_if_needed(
     step: Step,
     session_id: str | None = None,
     agent_id: str | None = None,
-) -> Drafted | Applied | None:
+) -> Drafted | Applied:
     """Add the change to the draft proposal, opening one if the change asks first or has
     side effects that need a confirmation token.
 
@@ -664,9 +665,9 @@ def draft_if_needed(
     proposal waits. A drafted change keeps no ``agent_id``: the subagent may be gone when
     the user accepts it.
 
-    Returns ``None`` when no draft is open and the change does neither: the caller
-    applies it directly. Before it is added, the whole draft and the change are checked
-    together on the current tree.
+    When no draft is open and the change does neither, it applies at once (``Applied``).
+    Before it is added, the whole draft and the change are checked together on the
+    current tree.
 
     Raises
     ------
@@ -677,11 +678,12 @@ def draft_if_needed(
     Exception
         The new change is invalid (the operation's error). The draft stays as it was.
     """
-    _operation(step.operation)
+    operation = _operation(step.operation)
     if session_id is not None:
         applied = _apply_owned(engine, step, session_id, agent_id)
         if applied is not None:
             return applied
+    direct = step
     step = Step(
         step.operation, {k: v for k, v in step.arguments.items() if k != "agent_id"}
     )
@@ -701,27 +703,31 @@ def draft_if_needed(
             and not asks_first(step)
             and "confirmed" not in replayed[-1].step.arguments
         ):
-            return None
-        values = {
-            "operations": [r.step.as_json() for r in replayed],
-            "summaries": [r.summary for r in replayed],
-            "fingerprint": tree,
-        }
-        if draft is None:
-            result = session.connection().execute(
-                sqlalchemy.insert(_table).values(
-                    **values,
-                    status=models.ProposalStatus.DRAFT,
-                    reason="",
-                    created_at=models.utc_now(),
-                )
-            )
-            (proposal_id,) = result.inserted_primary_key or (None,)
-            assert isinstance(proposal_id, int)
+            session.rollback()
+            proposal_id = None
         else:
-            proposal_id = draft.id
-            _set(session, proposal_id, **values)
-        session.commit()
+            values = {
+                "operations": [r.step.as_json() for r in replayed],
+                "summaries": [r.summary for r in replayed],
+                "fingerprint": tree,
+            }
+            if draft is None:
+                result = session.connection().execute(
+                    sqlalchemy.insert(_table).values(
+                        **values,
+                        status=models.ProposalStatus.DRAFT,
+                        reason="",
+                        created_at=models.utc_now(),
+                    )
+                )
+                (proposal_id,) = result.inserted_primary_key or (None,)
+                assert isinstance(proposal_id, int)
+            else:
+                proposal_id = draft.id
+                _set(session, proposal_id, **values)
+            session.commit()
+    if proposal_id is None:
+        return Applied(operation.output(operation.run(engine, **direct.arguments)))
     return Drafted(proposal_id, draft is None, replayed[-1].output, len(replayed))
 
 

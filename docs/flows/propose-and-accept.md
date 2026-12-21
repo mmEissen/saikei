@@ -21,7 +21,7 @@ sequenceDiagram
         CLI->>DB: insert/update proposal (status DRAFT, fingerprint)
         CLI-->>Agent: "Added to a draft proposal…"
     else no draft, no OK needed
-        CLI->>DB: apply directly via core
+        CLI->>DB: draft_if_needed applies it via OPERATIONS (Applied)
     end
 
     Agent->>CLI: bonsai commit (background)
