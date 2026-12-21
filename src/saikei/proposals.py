@@ -538,7 +538,11 @@ def covers(scope: frozenset[int], root: int, step: Step) -> bool:
         case "edit_title" | "edit_goal":
             return descendant()
         case "set_status":
-            return arguments.get("status") == models.Status.TODO.value and descendant()
+            return (
+                arguments.get("status")
+                in (models.Status.TODO.value, models.Status.DOING.value)
+                and descendant()
+            )
         case "edit_details" | "edit_estimate":
             return inside("branch_id")
         case "move_branch":

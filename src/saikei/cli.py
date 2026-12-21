@@ -12,7 +12,17 @@ import typing
 import click
 import sqlalchemy
 
-from saikei import core, db, models, notes, plugin, proposals, upgrade, web
+from saikei import (
+    core,
+    db,
+    models,
+    notes,
+    ownership,
+    plugin,
+    proposals,
+    upgrade,
+    web,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -324,6 +334,7 @@ def status(branch_id: int, status: str) -> None:
         core.OpenChildrenError,
         core.BranchClaimedError,
         core.SessionBusyError,
+        ownership.PathConflictError,
     ) as error:
         raise click.ClickException(str(error)) from error
     finally:

@@ -287,3 +287,105 @@ def test_owned_in_details(engine: sqlalchemy.Engine) -> None:
     )
     assert core.get_branch(engine, 6).owned_by == 2
     assert core.get_branch(engine, 3).owned_by is None
+
+
+DOING = models.Status.DOING
+DONE = models.Status.DONE
+TODO = models.Status.TODO
+
+
+@pytest.fixture
+def working(engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    """``engine`` with the root #1 and the owned #2 doing."""
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id.in_([1, 2]))
+            .values(status=DOING)
+        )
+    return engine
+
+
+def _current(engine: sqlalchemy.Engine, session_id: str = S) -> int | None:
+    with sqlalchemy.orm.Session(engine) as session:
+        return ownership.current(session, session_id)
+
+
+def test_current_starts_at_owned_branch(working: sqlalchemy.Engine) -> None:
+    assert _current(working) == 2
+    assert _current(working, "T") is None
+
+
+def test_doing_descendant_does_not_claim(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 4, DOING, session_id=S)
+
+    assert _branch(working, 4).status is DOING
+    assert _branch(working, 4).session_id is None
+    assert _branch(working, 2).session_id == S
+    assert _current(working) == 4
+
+
+def test_doing_grandchild_promotes(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 6, DOING, session_id=S)
+
+    assert (_branch(working, 4).status, _branch(working, 6).status) == (DOING, DOING)
+    assert _current(working) == 6
+
+
+def test_second_path_refused(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 4, DOING, session_id=S)
+
+    with pytest.raises(ownership.PathConflictError) as raised:
+        core.set_status(working, 5, DOING, session_id=S, confirmed="x")
+
+    assert str(raised.value) == "one doing path: set #4 done or todo first"
+    assert _branch(working, 5).status is TODO
+    assert _current(working) == 4
+
+
+def test_doing_ancestor_keeps_current(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 6, DOING, session_id=S)
+
+    change = core.set_status(working, 4, DOING, session_id=S)
+
+    assert change.moved == change.promoted == ()
+    assert _current(working) == 6
+
+
+def test_done_moves_current_up(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 6, DOING, session_id=S)
+
+    core.set_status(working, 6, DONE)
+
+    assert _current(working) == 4
+    with pytest.raises(ownership.PathConflictError):
+        core.set_status(working, 5, DOING, session_id=S, confirmed="x")
+
+
+def test_undo_falls_back(working: sqlalchemy.Engine) -> None:
+    core.set_status(working, 4, DOING, session_id=S)
+
+    core.undo(working)
+
+    assert _branch(working, 4).status is TODO
+    assert _current(working) == 2
+
+
+def test_other_session_cannot_claim_descendant(working: sqlalchemy.Engine) -> None:
+    with pytest.raises(core.BranchClaimedError):
+        core.set_status(working, 4, DOING, session_id="T")
+
+    assert _branch(working, 4).status is TODO
+
+
+def test_owned_doing_with_moves_applies(working: sqlalchemy.Engine) -> None:
+    step = proposals.Step(
+        "set_status", {"branch_id": 5, "status": "doing", "session_id": S}
+    )
+
+    result = proposals.draft_if_needed(working, step, S)
+
+    assert isinstance(result, proposals.Applied)
+    assert _draft_size(working) is None
+    assert _branch(working, 5).status is DOING
+    assert _current(working) == 5

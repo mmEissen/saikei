@@ -559,7 +559,9 @@ def set_status(
 
     Doing with ``session_id`` claims the branch for that Claude Code session (not its
     ancestors), also when it is doing already. A branch keeps the session that claimed it;
-    a session claims one branch.
+    a session claims one branch. Inside the session's owned branch it claims nothing: the
+    branch becomes the session's current branch (``ownership.take_path``); an ancestor
+    of the current branch changes nothing.
 
     Raises
     ------
@@ -568,8 +570,11 @@ def set_status(
     BranchNotFoundError, BranchPrunedError, OpenChildrenError, BranchDoneError
         Nothing is changed. Not visible counts as pruned.
     BranchClaimedError, SessionBusyError
-        Nothing is changed: the branch belongs to another session, or ``session_id`` has
-        claimed another branch.
+        Nothing is changed: the branch belongs to another session (also through an owned
+        ancestor), or ``session_id`` has claimed another branch.
+    ownership.PathConflictError
+        Nothing is changed: the branch is in the session's owned branch, off its doing
+        path.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
     with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
@@ -581,6 +586,10 @@ def set_status(
         if own_row is None:
             raise BranchPrunedError(branch_id)
         claim = session_id if status is doing else None
+        if claim is not None and branch_id in ownership.scope(session, claim):
+            if not ownership.take_path(session, claim, branch_id):
+                return StatusChange(branch_id, status, (), (), ())
+            claim = None
         if claim is not None:
             _check_claim(session, branch, claim)
         if branch.status is status:
@@ -826,8 +835,9 @@ def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> 
 def _check_claim(
     session: sqlalchemy.orm.Session, branch: models.Branch, session_id: str
 ) -> None:
-    if branch.session_id is not None and branch.session_id != session_id:
-        raise BranchClaimedError(branch.id, branch.session_id)
+    owner = ownership.owner_session(session, branch.id)
+    if owner is not None and owner != session_id:
+        raise BranchClaimedError(branch.id, owner)
     held = session.scalar(
         sqlalchemy.select(models.Branch.id).where(
             models.Branch.session_id == session_id, models.Branch.id != branch.id

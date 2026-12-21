@@ -117,3 +117,81 @@ def owner_session(session: sqlalchemy.orm.Session, branch_id: int) -> str | None
         .execute(sqlalchemy.select(_branch.c.session_id).where(_branch.c.id == root))
         .scalar()
     )
+
+
+_path = typing.cast("sqlalchemy.Table", models.PathChange.__table__)
+
+
+class PathConflictError(Exception):
+    def __init__(self, current_id: int) -> None:
+        super().__init__(f"one doing path: set #{current_id} done or todo first")
+        self.current_id = current_id
+
+
+def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
+    """The deepest branch on the doing path of ``session_id`` in its owned branch: the
+    branch it last set doing, while that is doing and in the scope, else its nearest doing
+    ancestor, else the owned branch. ``None`` without an owned branch."""
+    root = owned_root(session, session_id)
+    if root is None:
+        return None
+    connection = session.connection()
+    latest = connection.execute(
+        sqlalchemy.select(_path.c.branch_id)
+        .where(_path.c.session_id == session_id, _path.c.agent_id.is_(None))
+        .order_by(_path.c.id.desc())
+        .limit(1)
+    ).scalar()
+    if latest is None or latest not in scope(session, session_id):
+        return root
+    rows = {
+        row.id: (row.parent_id, row.status)
+        for row in connection.execute(
+            sqlalchemy.select(_branch.c.id, _branch.c.parent_id, _branch.c.status)
+        )
+    }
+    branch_id = latest
+    while branch_id != root and rows[branch_id][1] != models.Status.DOING:
+        branch_id = typing.cast("int", rows[branch_id][0])
+    return branch_id
+
+
+def take_path(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> bool:
+    """Make ``branch_id``, in the scope of ``session_id``, its current branch: it must be
+    the current branch or below it. ``False`` for an ancestor of the current branch, which
+    stays current: nothing to do.
+
+    Raises
+    ------
+    PathConflictError
+        The branch is on another path. Nothing is changed.
+    """
+    current_id = current(session, session_id)
+    assert current_id is not None
+    parents: dict[int, int | None] = {
+        row.id: row.parent_id
+        for row in session.connection().execute(
+            sqlalchemy.select(_branch.c.id, _branch.c.parent_id)
+        )
+    }
+    if _below(parents, current_id, branch_id):
+        session.connection().execute(
+            sqlalchemy.insert(_path).values(
+                session_id=session_id, branch_id=branch_id, at=models.utc_now()
+            )
+        )
+        return True
+    if _below(parents, branch_id, current_id):
+        return False
+    raise PathConflictError(current_id)
+
+
+def _below(
+    parents: dict[int, int | None], ancestor: int, branch_id: int | None
+) -> bool:
+    """Whether ``branch_id`` is ``ancestor`` or one of its descendants."""
+    while branch_id is not None:
+        if branch_id == ancestor:
+            return True
+        branch_id = parents[branch_id]
+    return False
