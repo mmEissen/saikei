@@ -30,7 +30,7 @@ def _draft_rename(database: pathlib.Path) -> int:
         drafted = proposals.draft_if_needed(
             engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
         )
-        assert drafted is not None
+        assert isinstance(drafted, proposals.Drafted)
         return drafted.proposal_id
     finally:
         engine.dispose()
