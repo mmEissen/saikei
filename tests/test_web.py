@@ -1984,7 +1984,8 @@ class TestSetOwned:
 
         body = client.get("/").get_data(as_text=True)
 
-        assert body.count('class="owned-badge"') == 1
+        assert body.count('class="agent square-agent"') == 1
+        assert "owned-badge" not in body
 
 
 class TestSetEstimate:

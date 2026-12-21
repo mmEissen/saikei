@@ -195,3 +195,12 @@ def test_layout_keeps_mark() -> None:
         ]
     )
     assert {b.id: b.mark for b in tree.branches} == {1: None, 2: layout.Mark.NEW}
+
+
+def test_owned_label_takes_no_extra_width() -> None:
+    plain = layout.layout_tree([layout.Node(1, None, "Root", models.Status.TODO, 0)])
+    owned = layout.layout_tree(
+        [layout.Node(1, None, "Root", models.Status.TODO, 0, owned=True)]
+    )
+
+    assert owned.width == plain.width

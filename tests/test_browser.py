@@ -1655,5 +1655,7 @@ def test_owned_toggle_shows_badge(
     expect(page.locator(".branch-panel .owned-trigger")).to_have_attribute(
         "aria-pressed", "true"
     )
-    expect(page.locator('a.branch[data-branch-id="2"] .owned-badge')).to_have_count(1)
-    expect(page.locator("a.branch .owned-badge")).to_have_count(1)
+    expect(
+        page.locator('a.branch[data-branch-id="2"] .square .square-agent')
+    ).to_have_count(1)
+    expect(page.locator("a.branch .square-agent")).to_have_count(1)
