@@ -460,3 +460,30 @@ class TestAwaitOwned:
     def test_outside_scope_refused(self, owner: sqlalchemy.Engine) -> None:
         with pytest.raises(notes.NotSessionBranchError):
             notes.await_note(owner, "s1", 3)
+
+
+class TestOwnedEdges:
+    def test_await_ends_when_branch_pruned(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(notes.await_note, owner, "s1", 5, poll_seconds=0.05)
+            assert wait_for(lambda: _awaiting_pid(owner) == os.getpid())
+
+            core.prune_branch(owner_user, 5, confirmed=core.Prune(5, ()).token)
+
+            assert waiting.result(timeout=5) == _line_of(2, "child #5 pruned")
+
+    def test_decision_right_after_handover_reported(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = make_project(tmp_path, (1, "A"), (2, "C"))
+        agent = db.open_database(path)
+        user = db.open_database(path, actor=models.Actor.USER)
+        core.link_session(agent, 2, "s1")
+        core.attach_document(agent, 3, "design", "c.md")
+        core.set_owned(user, 2, True)
+
+        core.approve_document(user, 3, DESIGN)
+
+        assert notes.note(agent, "s1") == _line_of(3, "design approved")

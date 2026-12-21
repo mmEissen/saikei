@@ -41,6 +41,20 @@ def start_cursor(session: sqlalchemy.orm.Session, session_id: str) -> None:
         .values(session_id=session_id, change_id=change_id, comment_id=comment_id)
         .on_conflict_do_nothing()
     )
+    session.flush()
+    baseline(session, session_id)
+
+
+def baseline(session: sqlalchemy.orm.Session, session_id: str) -> None:
+    """Record the current design and plan states of each branch of the owned branch of
+    ``session_id`` that it has no seen states for: from now on their changes are news."""
+    for branch_id in ownership.scope(session, session_id):
+        current = _documents_now(session, branch_id)
+        session.connection().execute(
+            sqlalchemy.dialects.sqlite.insert(_seen)
+            .values(session_id=session_id, branch_id=branch_id, **current)
+            .on_conflict_do_nothing()
+        )
 
 
 class NotSessionBranchError(Exception):
@@ -55,10 +69,10 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
     Reported, for the branch and, if it is owned, each of its descendants: the user's (not
     undone) changes to its ``FIELDS``, the user's decisions on its design and plan, the
     user's new comments in its threads, and its children added, pruned or with a new
-    status. ``None`` when nothing is new, or while
-    ``await_note`` waits for it (the wait reports them). A session that holds no branch
-    is told only that the user gave its branch to the session of an owned ancestor. A session without a cursor gets one at the newest changes and is told
-    nothing.
+    status. ``None`` when nothing is new, or while ``await_note`` waits for it (the wait
+    reports them). A session that holds no branch is told only that the user gave its
+    branch to the session of an owned ancestor. A session without a cursor gets one at
+    the newest changes and is told nothing.
     """
     with db.locked_session(engine) as session:
         branch_id = _session_branch(session, session_id)
@@ -101,7 +115,9 @@ def await_note(
     """Wait until the user decides on the branch's design or plan or comments on it, then
     return ``note``'s line (with everything else new) and move the cursor.
 
-    Returns at once if such an event is already past the cursor. While waiting, the
+    Also returns when the branch leaves the session's reported branches (pruned, or moved
+    out of its owned branch). Returns at once if such an event is already past the
+    cursor. While waiting, the
     session's cursor holds this process's pid, so the UI shows that the agent waits; it
     is cleared on every exit unless another wait has taken it over. No timeout.
 
@@ -247,7 +263,8 @@ def _take(
 ) -> str | None:
     """The note line past the cursor, one sentence per branch of ``branch_ids`` with news,
     moving the cursor; with ``events_only``, ``None`` and the cursor kept unless a decision
-    or user comment is among the changes of ``events_branch`` (default: any branch)."""
+    or user comment is among the changes of ``events_branch`` (default: any branch), or
+    ``events_branch`` is no longer among ``branch_ids``."""
     cursor = _cursor_of(session, session_id)
     if cursor is None:
         return None
@@ -277,6 +294,8 @@ def _take(
         if (decisions or comments) and events_branch in (None, branch_id):
             events = True
         news.append((branch_id, fields + decisions + comments + children))
+    if events_branch is not None and events_branch not in branch_ids:
+        events = True
     if events_only and not events:
         return None
     change_id, comment_id = _newest(session)

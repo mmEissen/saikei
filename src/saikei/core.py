@@ -586,10 +586,12 @@ def set_status(
         if own_row is None:
             raise BranchPrunedError(branch_id)
         claim = session_id if status is doing else None
+        path_taken = False
         if claim is not None and branch_id in ownership.scope(session, claim):
             if not ownership.take_path(session, claim, branch_id):
                 return StatusChange(branch_id, status, (), (), ())
             claim = None
+            path_taken = True
         if claim is not None:
             _check_claim(session, branch, claim)
         if branch.status is status:
@@ -598,6 +600,8 @@ def set_status(
                 notes.start_cursor(session, claim)
                 session.flush()
                 spans.claim(session, claim, branch_id)
+                session.commit()
+            elif path_taken:
                 session.commit()
             return StatusChange(branch_id, status, (), (), ())
         visible = {b.id: b for row in rows for b in row}
@@ -1734,6 +1738,9 @@ def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
             by_id = {b.id: b for b in every}
             for descendant_id in _descendant_ids(branch_id, [every]):
                 by_id[descendant_id].session_id = None
+            if branch.session_id is not None:
+                session.flush()
+                notes.baseline(session, branch.session_id)
         session.commit()
 
 

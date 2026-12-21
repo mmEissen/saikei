@@ -399,3 +399,13 @@ def test_pruned_current_falls_back_to_doing_ancestor(
     _owned(working, "prune_branch", branch_id=6)
 
     assert _current(working) == 4
+
+
+def test_doing_already_doing_descendant_takes_path(
+    working: sqlalchemy.Engine, user: sqlalchemy.Engine
+) -> None:
+    core.set_status(user, 4, DOING)
+
+    core.set_status(working, 4, DOING, session_id=S)
+
+    assert _current(working) == 4
