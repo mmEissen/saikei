@@ -235,7 +235,7 @@ def current(
         else owned_root(session, session_id)
     )
     assert root is not None
-    latest = _latest(session, session_id, agent_id)
+    latest = _latest(session, session_id, agent_id, taken_only=True)
     if latest is None:
         return root
     rows = {
@@ -253,17 +253,23 @@ def current(
 
 
 def _latest(
-    session: sqlalchemy.orm.Session, session_id: str, agent_id: str | None
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    agent_id: str | None,
+    *,
+    taken_only: bool = False,
 ) -> int | None:
-    """The branch of the holder's latest ``path_change``, if any."""
+    """The branch of the holder's latest ``path_change``, if any; with ``taken_only``,
+    of the latest one the holder made by setting a branch doing."""
     holder = (
         _path.c.agent_id.is_(None) if agent_id is None else _path.c.agent_id == agent_id
     )
+    taken = _path.c.taken.is_(True) if taken_only else sqlalchemy.true()
     return (
         session.connection()
         .execute(
             sqlalchemy.select(_path.c.branch_id)
-            .where(_path.c.session_id == session_id, holder)
+            .where(_path.c.session_id == session_id, holder, taken)
             .order_by(_path.c.id.desc())
             .limit(1)
         )
@@ -375,5 +381,6 @@ def sync_paths(session: sqlalchemy.orm.Session) -> None:
                     agent_id=agent_id,
                     branch_id=current_id,
                     at=now,
+                    taken=False,
                 )
             )

@@ -758,3 +758,27 @@ def test_sync_writes_nothing_when_unchanged(working: sqlalchemy.Engine) -> None:
     core.edit_estimate(working, 3, models.Size.M)
 
     assert _path_count(working) == before
+
+
+def test_redo_keeps_one_doing_path(working: sqlalchemy.Engine) -> None:
+    _doing(working, 4)
+    core.undo(working)
+    core.redo(working)
+
+    assert _current(working) == 4
+    with pytest.raises(ownership.PathConflictError):
+        _doing(working, 5)
+
+
+def test_main_returns_to_deeper_branch_after_agent_stops(
+    working: sqlalchemy.Engine,
+) -> None:
+    _doing(working, 4)
+    _doing(working, 6)
+    _doing(working, 4, agent_id="a")
+    assert _current(working) == 2
+
+    _end_agent(working, "a")
+    core.edit_estimate(working, 3, models.Size.S)
+
+    assert _current(working) == 6

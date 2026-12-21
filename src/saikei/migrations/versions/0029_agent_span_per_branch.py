@@ -10,6 +10,7 @@ history stays. Downgrading merges each subagent's spans into its first one.
 
 import collections.abc
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0029"
@@ -27,6 +28,10 @@ _TOKENS = (
 
 
 def upgrade() -> None:
+    with op.batch_alter_table("path_change", schema=None) as batch_op:
+        batch_op.add_column(
+            sa.Column("taken", sa.Boolean(), nullable=False, server_default=sa.true())
+        )
     op.drop_index("ix_work_span_agent", table_name="work_span")
     op.create_index(
         "ix_work_span_agent",
@@ -37,6 +42,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("path_change", schema=None) as batch_op:
+        batch_op.drop_column("taken")
     op.drop_index("ix_work_span_agent", table_name="work_span")
     sums = ", ".join(
         f"{column} = (SELECT sum(other.{column}) FROM work_span other"

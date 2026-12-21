@@ -395,6 +395,24 @@ class TestOpenDatabase:
                 "SELECT branch_id, agent_id, output_tokens FROM work_span ORDER BY id"
             ).all() == [(1, "a", 12), (2, "b", 1)]
 
+    def test_upgrade_from_0028_marks_paths_taken(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0028")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO path_change (session_id, agent_id, branch_id, at)"
+                " VALUES ('s', NULL, 1, '2026-01-01')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT session_id, branch_id, taken FROM path_change"
+            ).all() == [("s", 1, 1)]
+
     def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
         engine = db.open_database(path)
