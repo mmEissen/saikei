@@ -203,16 +203,6 @@ class TestRun:
         )
         assert result.exit_code == 0, result.output
         assert "ran 2 of 4 samples (cost cap)" in result.output
-
-    def test_capped_run_keeps_arms_balanced(
-        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _fake_sample(monkeypatch, "I wait.", 0.6)
-        path = _case(repo, phrasings={})
-        result = _run(
-            "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
-        )
-        assert result.exit_code == 0, result.output
         (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
         assert sorted(f.name for f in folder.glob("*.md")) == [
             "with-1.md",

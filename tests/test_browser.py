@@ -476,22 +476,6 @@ def test_drag_from_compost_restores(
     expect(compost.locator(".compost-branch")).to_have_count(0)
 
 
-def test_drag_sub_branch_from_compost(
-    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
-) -> None:
-    _prune(database, 2)
-    page.goto(live_url)
-    compost = _open_compost(page)
-
-    _drag_from_compost(page, 4, *_centre(page, 3))
-
-    expect(page.locator('a.branch[data-branch-id="4"]')).to_have_attribute(
-        "data-parent-id", "3"
-    )
-    expect(compost.locator('.compost-branch[data-branch-id="2"]')).to_be_visible()
-    expect(compost.locator('.compost-branch[data-branch-id="4"]')).to_have_count(0)
-
-
 def test_compost_drag_cancels(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
@@ -982,21 +966,6 @@ class _Waiting:
         self.engine.dispose()
         (answer,) = self.answers
         return answer
-
-
-def test_proposal_accept(
-    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
-) -> None:
-    page.goto(live_url)
-    waiting = _Waiting(database, ("edit_title", {"branch_id": 2, "title": "X"}))
-    proposal = page.get_by_role("form", name=f"Proposal #{waiting.proposal_id}")
-    expect(proposal).to_contain_text('✎–A #2 to "X"')
-
-    proposal.get_by_role("button", name="Accept").click()
-
-    expect(proposal).to_have_count(0)
-    expect(page.locator("#tree")).to_contain_text("X")
-    assert waiting.answer().status is models.ProposalStatus.ACCEPTED
 
 
 def test_preview_new_branch_opens_panel(

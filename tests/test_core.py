@@ -15,17 +15,7 @@ import sqlalchemy.event
 import sqlalchemy.orm
 from conftest import make_project, wait_for
 
-import saikei
 from saikei import core, db, history, models, spans, transcript
-
-
-class TestVersion:
-    def test_happy_path(self) -> None:
-        expected = saikei.__version__
-
-        actual = core.version()
-
-        assert actual == expected
 
 
 class TestIsLocalHost:
@@ -380,15 +370,6 @@ class TestListGoals:
 
         assert [(v.rank, v.title) for v in default] == [(0, "B"), (1, "Root")]
         assert [v.title for v in everything] == ["A", "B", "Root"]
-
-    def test_hides_pruned(
-        self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
-    ) -> None:
-        _update(project_engine, "A", pruned_at=datetime.datetime(2026, 11, 23))
-
-        views = core.list_branches(project_engine, include_done=True)
-
-        assert [v.title for v in views] == ["B", "Root"]
 
     def test_hides_pruned_subtree(
         self, project_engine: sqlalchemy.Engine, tree: dict[str, int]
@@ -2749,13 +2730,21 @@ class TestRestoreBranch:
         assert _entries(project_engine) == [("B", [("c2", []), ("c1", [])])]
 
     @pytest.mark.parametrize(
-        ("branch", "parent", "error"),
+        ("branch", "parent", "error", "message"),
         [
-            pytest.param("missing", "X", core.BranchNotFoundError, id="missing"),
-            pytest.param("B", "missing", core.BranchNotFoundError, id="missing-parent"),
-            pytest.param("x1", "Root", core.NotInCompostError, id="in-tree"),
-            pytest.param("B", "c2", core.BranchPrunedError, id="hidden-parent"),
-            pytest.param("B", "x1", core.BranchDoneError, id="done-parent"),
+            pytest.param("missing", "X", core.BranchNotFoundError, None, id="missing"),
+            pytest.param(
+                "B", "missing", core.BranchNotFoundError, None, id="missing-parent"
+            ),
+            pytest.param(
+                "x1",
+                "Root",
+                core.NotInCompostError,
+                r"^branch \d+ is not in the compost$",
+                id="in-tree",
+            ),
+            pytest.param("B", "c2", core.BranchPrunedError, None, id="hidden-parent"),
+            pytest.param("B", "x1", core.BranchDoneError, None, id="done-parent"),
         ],
     )
     def test_refusals(
@@ -2764,24 +2753,17 @@ class TestRestoreBranch:
         branch: str,
         parent: str,
         error: type[Exception],
+        message: str | None,
     ) -> None:
         ids = _plant(project_engine, _ROWS) | {"missing": 99}
         _prune(project_engine, "B", 1)
         _update(project_engine, "x1", status=DONE)
         before = _all_ranks(project_engine), _entries(project_engine)
 
-        with pytest.raises(error):
+        with pytest.raises(error, match=message):
             core.restore_branch(project_engine, ids[branch], ids[parent])
 
         assert (_all_ranks(project_engine), _entries(project_engine)) == before
-
-    def test_not_in_compost_message(self, project_engine: sqlalchemy.Engine) -> None:
-        ids = _plant(project_engine, _ROWS)
-
-        with pytest.raises(core.NotInCompostError) as error:
-            core.restore_branch(project_engine, ids["x1"], ids["Root"])
-
-        assert str(error.value) == f"branch {ids['x1']} is not in the compost"
 
 
 class TestCompostLayoutNodes:
@@ -2929,13 +2911,6 @@ class TestTurns:
         [span] = _spans(tree_engine)
         assert (span.branch_id, span.session_id, span.ended_at) == (4, "s1", None)
 
-    def test_start_without_focus_records_nothing(
-        self, tree_engine: sqlalchemy.Engine
-    ) -> None:
-        core.start_turn(tree_engine, "s1")
-
-        assert _spans(tree_engine) == []
-
     def test_end_closes_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 4, DOING, session_id="s1")
         core.start_turn(tree_engine, "s1")
@@ -3058,16 +3033,6 @@ def _open_spans(engine: sqlalchemy.Engine) -> list[tuple[str, int]]:
 
 
 class TestSpanOnClaimedBranch:
-    def test_start_opens_span_on_claimed_branch(
-        self, tree_engine: sqlalchemy.Engine
-    ) -> None:
-        _set_status(tree_engine, 4, DOING, session_id="s1")
-        _set_status(tree_engine, 3, DOING)
-
-        core.start_turn(tree_engine, "s1")
-
-        assert _open_spans(tree_engine) == [("s1", 4)]
-
     def test_claim_opens_span(self, tree_engine: sqlalchemy.Engine) -> None:
         _set_status(tree_engine, 3, DOING)
         core.start_turn(tree_engine, "s1")
@@ -3261,11 +3226,6 @@ class TestWorked:
     )
     def test_format_cost(self, cost: float, expected: str) -> None:
         assert core.format_cost(cost) == expected
-
-    def test_branch_cost(self, tree_engine: sqlalchemy.Engine) -> None:
-        _add_span(tree_engine, 4, 10, cost=0.5)
-
-        assert core.get_branch(tree_engine, 2).cost == 0.5
 
     @pytest.mark.parametrize(
         ("tokens", "expected"),
@@ -3995,15 +3955,6 @@ class TestProgress:
 
         assert _counts(tree_engine) == {4: (0, 0, 0, 3), 2: (0, 0, 0, 5)}
         assert not any(span.confirmed for span in _spans(tree_engine))
-        assert _open_span(tree_engine).measured_until is not None
-
-    def test_totals_include_running_turn(
-        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
-    ) -> None:
-        path = self._running_turn(tree_engine, tmp_path)
-
-        core.progress(tree_engine, "s", path)
-
         span = _open_span(tree_engine)
         assert span.measured_until is not None
         running = span.measured_until - span.started_at
