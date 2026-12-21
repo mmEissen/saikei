@@ -70,7 +70,6 @@ class Document(enum.StrEnum):
 class DocumentState(enum.StrEnum):
     WAITING = "waiting"
     APPROVED = "approved"
-    CHANGES = "changes"
 
 
 class BuildMode(enum.StrEnum):

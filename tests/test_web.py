@@ -696,16 +696,6 @@ class TestDocuments:
         )
         assert 'aria-label="Build inline" aria-pressed="false" disabled' in page
 
-    def test_changes_requested_old_row(self, database: pathlib.Path) -> None:
-        _attach(database, "design")
-        _set(database, 2, design_state=models.DocumentState.CHANGES)
-        client = web.create_app(database).test_client()
-
-        page = client.get("/branches/2").get_data(as_text=True)
-
-        assert 'title="d.md · Changes requested"' in page
-        assert 'aria-label="Approve' not in page
-
     def test_no_rows_without_documents(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -722,18 +712,6 @@ class TestDocuments:
         page_a = client.get("/branches/2").get_data(as_text=True)
 
         assert 'aria-label="Approve' not in page + page_a
-
-    def test_request_changes_route_gone(self, database: pathlib.Path) -> None:
-        _attach(database, "design")
-        client = web.create_app(database).test_client()
-
-        response = client.post(
-            "/branches/2/documents/design/changes",
-            data={"text": "shorter"},
-            headers=HTMX,
-        )
-
-        assert response.status_code in (404, 405)
 
 
 class TestRenderedDetails:

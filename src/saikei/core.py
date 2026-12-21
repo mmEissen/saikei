@@ -1698,35 +1698,6 @@ def approve_document(
         session.commit()
 
 
-def request_changes(
-    engine: sqlalchemy.Engine,
-    branch_id: int,
-    document: models.Document,
-    reason: str,
-    *,
-    path: str | None = None,
-) -> int:
-    """Send the branch's waiting design or plan back for changes; ``reason`` starts a
-    thread on the branch (outside the undo history). Returns the thread's id. With
-    ``path`` (the one the user saw), only while the document is still at that path.
-
-    Raises
-    ------
-    EmptyCommentError, DocumentNotWaitingError, DocumentChangedError,
-    BranchNotFoundError, BranchPrunedError
-        Nothing is changed.
-    """
-    _require_comment(reason)
-    with db.write_session(engine, f"changes {document} #{branch_id}") as session:
-        branch = _waiting_document(session, branch_id, document, path)
-        if document == models.Document.DESIGN:
-            branch.design_state = models.DocumentState.CHANGES
-        else:
-            branch.plan_state = models.DocumentState.CHANGES
-        session.commit()
-    return start_thread(engine, branch_id, reason)
-
-
 def _waiting_document(
     session: sqlalchemy.orm.Session,
     branch_id: int,

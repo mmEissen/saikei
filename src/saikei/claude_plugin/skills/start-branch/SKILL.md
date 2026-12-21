@@ -13,6 +13,6 @@ description: Use in a bonsai project when you start work, when the user says "ne
 6. Run `bonsai status ID doing`. If it goes into a draft proposal, run `bonsai commit` (see "Changes to the tree").
 7. Make a plan. Ask about each point that is not clear in a thread on the branch (`bonsai comment`), not only in the chat.
 8. If superpowers is available, give the title, goal, and details of the branch to `superpowers:brainstorming` as the request. The goal tells why.
-9. When you write a design doc, run `bonsai design ID PATH`, then `bonsai await-branch ID` in the background. The user approves in the web UI, not the chat. On `changes requested`, read the thread, revise, attach again. Same for the plan with `bonsai plan ID PATH`. Without a design or plan, show the change and wait for agreement before you edit files.
+9. When you write a design doc, run `bonsai design ID PATH`, then `bonsai await-branch ID` in the background. The user approves in the web UI, not the chat. Same for the plan with `bonsai plan ID PATH`. Without a design or plan, show the change and wait for agreement before you edit files.
 10. Do the work.
 11. When the work is complete (merged, or accepted by the user), run `bonsai status ID done`. This session ends: tell the user to start the next branch in a new session.
