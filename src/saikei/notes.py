@@ -108,16 +108,24 @@ def await_note(
     Raises
     ------
     NotSessionBranchError
-        If ``branch_id`` is not the branch ``session_id`` holds.
+        If ``branch_id`` is neither the branch ``session_id`` holds nor, if that is
+        owned, one of its descendants.
     """
     pid = os.getpid()
     with engine.connect() as watcher:
         version = db.data_version(watcher)
         with db.locked_session(engine) as session:
-            if _session_branch(session, session_id) != branch_id:
+            own = _session_branch(session, session_id)
+            if own is None or branch_id not in _reported(session, session_id, own):
                 raise NotSessionBranchError(branch_id)
             start_cursor(session, session_id)
-            line = _take(session, session_id, [branch_id], events_only=True)
+            line = _take(
+                session,
+                session_id,
+                _reported(session, session_id, own),
+                events_only=True,
+                events_branch=branch_id,
+            )
             if line is None:
                 _set_awaiting(session, session_id, pid, None)
             session.commit()
@@ -127,7 +135,13 @@ def await_note(
             while True:
                 version = db.wait_for_commit(watcher, version, poll_seconds)
                 with db.locked_session(engine) as session:
-                    line = _take(session, session_id, [branch_id], events_only=True)
+                    line = _take(
+                        session,
+                        session_id,
+                        _reported(session, session_id, own),
+                        events_only=True,
+                        events_branch=branch_id,
+                    )
                     session.commit()
                 if line is not None:
                     return line

@@ -725,8 +725,8 @@ def await_(thread_id: int) -> None:
 @click.argument("branch_id", metavar="ID", type=int)
 def await_branch(branch_id: int) -> None:
     """Wait until the user approves or sends back the design or plan of branch ID, or
-    comments on it, and print what the user changed. ID is this session's branch. Blocks
-    without timeout: run it in the background."""
+    comments on it, and print what the user changed. ID is this session's branch, or a
+    branch inside it if it is owned. Blocks without timeout: run it in the background."""
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if not session_id:
         raise click.ClickException(

@@ -438,3 +438,25 @@ class TestNoteOwned:
 
         assert notes.note(owner, "s1") == _line_of(4, "design approved")
         assert notes.note(owner, "s1") is None
+
+
+class TestAwaitOwned:
+    def test_descendant_returns_on_approval(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.attach_document(owner, 4, "design", "c.md")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(notes.await_note, owner, "s1", 4, poll_seconds=0.05)
+            assert wait_for(lambda: _awaiting_pid(owner) == os.getpid())
+            core.edit_title(owner_user, 5, "D2")
+            assert not wait_for(waiting.done, seconds=0.3)
+
+            core.approve_document(owner_user, 4, DESIGN)
+
+            assert waiting.result(timeout=5) == (
+                f"{_line_of(4, 'design approved')} {_line_of(5, 'title')}"
+            )
+
+    def test_outside_scope_refused(self, owner: sqlalchemy.Engine) -> None:
+        with pytest.raises(notes.NotSessionBranchError):
+            notes.await_note(owner, "s1", 3)
