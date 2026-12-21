@@ -439,6 +439,38 @@ class TestNoteOwned:
         assert notes.note(owner, "s1") == _line_of(4, "design approved")
         assert notes.note(owner, "s1") is None
 
+    def test_child_status_told_once(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.set_status(owner_user, 6, DOING)
+
+        line = notes.note(owner, "s1")
+
+        assert line == (
+            f"{_line_of(2, 'status')} {_line_of(4, 'status')} {_line_of(6, 'status')}"
+        )
+
+    def test_parent_silent_when_only_child_status(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.set_status(owner_user, 6, DONE)
+
+        line = notes.note(owner, "s1")
+
+        assert line == _line_of(6, "status")
+
+    def test_child_added_kept(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        child = core.create_branch(owner_user, 4, "F")
+        core.set_status(owner_user, child, DONE)
+
+        line = notes.note(owner, "s1")
+
+        assert line == (
+            f"{_line_of(4, f'child #{child} added')} {_line_of(child, 'status')}"
+        )
+
 
 class TestAwaitOwned:
     def test_descendant_returns_on_approval(
