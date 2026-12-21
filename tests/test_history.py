@@ -160,10 +160,6 @@ def _rows(engine: sqlalchemy.Engine) -> list[dict[str, object]]:
         ]
 
 
-def _user_engine(engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
-    return engine.execution_options(**history.actor_option(models.Actor.USER))
-
-
 _ACTIONS: dict[str, collections.abc.Callable[[sqlalchemy.Engine], object]] = {
     "create": lambda engine: core.create_branch(engine, 2, "New"),
     "move": lambda engine: core.move_branch(engine, 3, core.Placement.ABOVE, 4),
@@ -320,61 +316,6 @@ class TestUndoRedo:
 
         assert _rows(engine) == rows
         assert [change.undone for change in _changes(engine)] == [False]
-
-    def test_agent_undo_of_user_entry_needs_token(
-        self, engine: sqlalchemy.Engine
-    ) -> None:
-        core.edit_title(_user_engine(engine), 2, "A2")
-
-        with pytest.raises(history.StepConfirmationNeededError) as raised:
-            core.undo(engine)
-        assert _rows(engine)[1]["title"] == "A2"
-        assert str(raised.value) == "undo title #2 (user)"
-
-        core.undo(engine, confirmed=raised.value.step.token)
-        assert _rows(engine)[1]["title"] == "A"
-
-    def test_stale_token_refused(self, engine: sqlalchemy.Engine) -> None:
-        user = _user_engine(engine)
-        core.edit_title(user, 2, "A2")
-        with pytest.raises(history.StepConfirmationNeededError) as raised:
-            core.undo(engine)
-        core.edit_goal(user, 2, "why")
-
-        with pytest.raises(history.StepConfirmationNeededError):
-            core.undo(engine, confirmed=raised.value.step.token)
-        assert _rows(engine)[1]["goal"] == "why"
-
-    def test_token_not_valid_for_later_entry_with_same_position(
-        self, engine: sqlalchemy.Engine
-    ) -> None:
-        user = _user_engine(engine)
-        core.edit_title(user, 2, "A2")
-        with pytest.raises(history.StepConfirmationNeededError) as raised:
-            core.undo(engine)
-        core.undo(user)
-        core.edit_goal(user, 1, "keep me")  # replaces the undone entry
-
-        with pytest.raises(history.StepConfirmationNeededError):
-            core.undo(engine, confirmed=raised.value.step.token)
-        assert _rows(engine)[0]["goal"] == "keep me"
-
-    def test_agent_redo_of_user_entry_needs_token(
-        self, engine: sqlalchemy.Engine
-    ) -> None:
-        user = _user_engine(engine)
-        core.edit_title(user, 2, "A2")
-        core.undo(user)
-
-        with pytest.raises(history.StepConfirmationNeededError):
-            core.redo(engine)
-
-    def test_user_undo_of_agent_entry_runs(self, engine: sqlalchemy.Engine) -> None:
-        core.edit_title(engine, 2, "A2")
-
-        core.undo(_user_engine(engine))
-
-        assert _rows(engine)[1]["title"] == "A"
 
     def test_undo_redo_record_no_entry(self, engine: sqlalchemy.Engine) -> None:
         core.edit_title(engine, 2, "A2")

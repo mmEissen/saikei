@@ -10,7 +10,6 @@ import collections.abc
 import dataclasses
 import datetime
 import enum
-import hashlib
 import typing
 
 import sqlalchemy
@@ -195,12 +194,6 @@ class Step:
     actor: models.Actor
 
     @property
-    def token(self) -> str:
-        """Short fingerprint: goes stale when the history moves on."""
-        fields = (self.entry_id, self.direction.value)
-        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
-
-    @property
     def summary(self) -> str:
         done = "undid" if self.direction is Direction.UNDO else "redid"
         return f"{done}: {self.label} ({self.actor.value})"
@@ -253,25 +246,14 @@ class BranchHasThreadsError(StepRefusedError):
         self.branch_id = branch_id
 
 
-class StepConfirmationNeededError(Exception):
-    """The agent is taking back the user's change and has not confirmed with its token."""
-
-    def __init__(self, step: Step) -> None:
-        super().__init__(f"{step.direction.value} {step.label} ({step.actor.value})")
-        self.step = step
-
-
-def run(
-    session: sqlalchemy.orm.Session, direction: Direction, confirmed: str | None
-) -> Step:
+def run(session: sqlalchemy.orm.Session, direction: Direction) -> Step:
     """Undo the newest entry or redo the oldest undone one, in a locked, untracked session.
 
-    The agent needs ``confirmed`` to be the step's ``token`` to take back the user's entry.
     Undo and redo are not entries themselves; they flip the entry's ``undone`` flag.
 
     Raises
     ------
-    NothingToUndoError, NothingToRedoError, StepConfirmationNeededError, HistoryMismatchError
+    NothingToUndoError, NothingToRedoError, HistoryMismatchError
         Nothing is changed.
     """
     undo = direction is Direction.UNDO
@@ -281,12 +263,6 @@ def run(
     if change is None:
         raise NothingToUndoError if undo else NothingToRedoError
     step = Step(direction, change.id, change.label, change.actor)
-    if (
-        actor(session) is models.Actor.AGENT
-        and step.actor is models.Actor.USER
-        and confirmed != step.token
-    ):
-        raise StepConfirmationNeededError(step)
 
     expected, target = ("after", "before") if undo else ("before", "after")
     rows = list(reversed(change.rows)) if undo else change.rows

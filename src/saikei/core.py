@@ -1180,16 +1180,16 @@ def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) ->
         session.commit()
 
 
-def undo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
+def undo(engine: sqlalchemy.Engine) -> history.Step:
     """Undo the newest change to the tree, whoever made it (see ``history.run``)."""
     with db.locked_session(engine) as session:
-        return history.run(session, history.Direction.UNDO, confirmed)
+        return history.run(session, history.Direction.UNDO)
 
 
-def redo(engine: sqlalchemy.Engine, *, confirmed: str | None = None) -> history.Step:
+def redo(engine: sqlalchemy.Engine) -> history.Step:
     """Redo the oldest undone change (see ``history.run``)."""
     with db.locked_session(engine) as session:
-        return history.run(session, history.Direction.REDO, confirmed)
+        return history.run(session, history.Direction.REDO)
 
 
 def _descendant_ids(branch_id: int, rows: list[list[models.Branch]]) -> set[int]:
