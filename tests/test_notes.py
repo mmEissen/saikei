@@ -4,7 +4,7 @@ import pathlib
 
 import pytest
 import sqlalchemy
-from conftest import wait_for
+from conftest import make_project, wait_for
 
 from saikei import core, db, models, notes
 
@@ -373,3 +373,68 @@ class TestDecisionUndo:
             assert waiting.result(timeout=5) == _line(
                 "design waiting for approval again"
             )
+
+
+@pytest.fixture
+def owner(tmp_path: pathlib.Path) -> sqlalchemy.Engine:
+    """Root #1; #2 owned by ``s1`` with #4 (and #6 under it) and #5; outside #3."""
+    path = make_project(tmp_path, (1, "A"), (1, "B"), (2, "C"), (2, "D"), (4, "E"))
+    engine = db.open_database(path)
+    core.link_session(engine, 2, "s1")
+    core.set_owned(engine, 2, True)
+    return engine
+
+
+@pytest.fixture
+def owner_user(owner: sqlalchemy.Engine) -> sqlalchemy.Engine:
+    return db.open_database(
+        pathlib.Path(owner.url.database or ""), actor=models.Actor.USER
+    )
+
+
+def _line_of(branch_id: int, parts: str) -> str:
+    return (
+        f"Since your last turn the user changed #{branch_id}: {parts}. "
+        f"Run bonsai show {branch_id}."
+    )
+
+
+class TestNoteOwned:
+    def test_reports_each_descendant(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.edit_title(owner_user, 6, "E2")
+        core.edit_title(owner_user, 4, "C2")
+
+        line = notes.note(owner, "s1")
+
+        assert line == f"{_line_of(4, 'title')} {_line_of(6, 'title')}"
+
+    def test_own_branch_first(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.edit_title(owner_user, 4, "C2")
+        core.edit_title(owner_user, 2, "A2")
+
+        line = notes.note(owner, "s1")
+
+        assert line == f"{_line_of(2, 'title')} {_line_of(4, 'title')}"
+
+    def test_outside_not_reported(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.edit_title(owner_user, 3, "B2")
+
+        assert notes.note(owner, "s1") is None
+
+    def test_seen_kept_per_branch(
+        self, owner: sqlalchemy.Engine, owner_user: sqlalchemy.Engine
+    ) -> None:
+        core.attach_document(owner, 2, "design", "a.md")
+        core.attach_document(owner, 4, "design", "c.md")
+        assert notes.note(owner, "s1") is None
+
+        core.approve_document(owner_user, 4, DESIGN)
+
+        assert notes.note(owner, "s1") == _line_of(4, "design approved")
+        assert notes.note(owner, "s1") is None

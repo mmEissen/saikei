@@ -95,3 +95,25 @@ def visible(session: sqlalchemy.orm.Session) -> set[int]:
         return known[branch_id]
 
     return {branch_id for branch_id in rows if is_visible(branch_id)}
+
+
+def owner_session(session: sqlalchemy.orm.Session, branch_id: int) -> str | None:
+    """The session that works on the branch: its own, else that of its nearest owned
+    ancestor."""
+    own = (
+        session.connection()
+        .execute(
+            sqlalchemy.select(_branch.c.session_id).where(_branch.c.id == branch_id)
+        )
+        .scalar()
+    )
+    if own is not None:
+        return own
+    root = owned_ancestor(session, branch_id)
+    if root is None:
+        return None
+    return (
+        session.connection()
+        .execute(sqlalchemy.select(_branch.c.session_id).where(_branch.c.id == root))
+        .scalar()
+    )

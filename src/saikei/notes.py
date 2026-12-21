@@ -23,6 +23,7 @@ DOCUMENTS = ("design", "plan")
 """The documents whose state is reported, in the order they are named."""
 
 _cursor = typing.cast("sqlalchemy.Table", models.SessionCursor.__table__)
+_seen = typing.cast("sqlalchemy.Table", models.DocumentSeen.__table__)
 
 
 @dataclasses.dataclass
@@ -51,9 +52,10 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
     """Return the line that tells ``session_id`` what the user changed on its branch since
     it was last told, and move its cursor past those changes.
 
-    Reported: the user's (not undone) changes to the branch's ``FIELDS``, the user's
-    decisions on its design and plan, the user's new comments in its threads, and its
-    children added, pruned or with a new status. ``None`` when nothing is new, or while
+    Reported, for the branch and, if it is owned, each of its descendants: the user's (not
+    undone) changes to its ``FIELDS``, the user's decisions on its design and plan, the
+    user's new comments in its threads, and its children added, pruned or with a new
+    status. ``None`` when nothing is new, or while
     ``await_note`` waits for it (the wait reports them). A session that holds no branch
     is told only that the user gave its branch to the session of an owned ancestor. A session without a cursor gets one at the newest changes and is told
     nothing.
@@ -70,9 +72,23 @@ def note(engine: sqlalchemy.Engine, session_id: str) -> str | None:
             return None
         if _waiting(session, session_id):
             return None
-        line = _take(session, session_id, branch_id, events_only=False)
+        line = _take(
+            session,
+            session_id,
+            _reported(session, session_id, branch_id),
+            events_only=False,
+        )
         session.commit()
     return line
+
+
+def _reported(
+    session: sqlalchemy.orm.Session, session_id: str, branch_id: int
+) -> list[int]:
+    """The branches whose changes ``session_id`` hears of: its branch first, then, if it
+    is owned, its descendants by id."""
+    rest = ownership.scope(session, session_id) - {branch_id}
+    return [branch_id, *sorted(rest)]
 
 
 def await_note(
@@ -101,7 +117,7 @@ def await_note(
             if _session_branch(session, session_id) != branch_id:
                 raise NotSessionBranchError(branch_id)
             start_cursor(session, session_id)
-            line = _take(session, session_id, branch_id, events_only=True)
+            line = _take(session, session_id, [branch_id], events_only=True)
             if line is None:
                 _set_awaiting(session, session_id, pid, None)
             session.commit()
@@ -111,7 +127,7 @@ def await_note(
             while True:
                 version = db.wait_for_commit(watcher, version, poll_seconds)
                 with db.locked_session(engine) as session:
-                    line = _take(session, session_id, branch_id, events_only=True)
+                    line = _take(session, session_id, [branch_id], events_only=True)
                     session.commit()
                 if line is not None:
                     return line
@@ -210,21 +226,44 @@ def _set_awaiting(
 def _take(
     session: sqlalchemy.orm.Session,
     session_id: str,
-    branch_id: int,
+    branch_ids: list[int],
     *,
     events_only: bool,
+    events_branch: int | None = None,
 ) -> str | None:
-    """The note line past the cursor, moving the cursor; with ``events_only``, ``None``
-    and the cursor kept unless a decision or user comment is among the changes."""
+    """The note line past the cursor, one sentence per branch of ``branch_ids`` with news,
+    moving the cursor; with ``events_only``, ``None`` and the cursor kept unless a decision
+    or user comment is among the changes of ``events_branch`` (default: any branch)."""
     cursor = _cursor_of(session, session_id)
     if cursor is None:
         return None
     change_after, comment_after = cursor
-    fields, children = _changes(session, branch_id, change_after)
-    current = _documents_now(session, branch_id)
-    decisions = _decisions(_seen_of(session, session_id), current)
-    comments = _comments(session, branch_id, comment_after)
-    if events_only and not (decisions or comments):
+    entries = list(
+        session.scalars(
+            sqlalchemy.select(models.Change)
+            .where(
+                models.Change.id > change_after,
+                models.Change.actor == models.Actor.USER,
+                models.Change.undone.is_(False),
+            )
+            .order_by(models.Change.id)
+        )
+    )
+    news: list[tuple[int, list[str]]] = []
+    events = False
+    states: dict[int, dict[str, str]] = {}
+    for branch_id in branch_ids:
+        fields, children = _changes(entries, branch_id)
+        current = _documents_now(session, branch_id)
+        states[branch_id] = current
+        decisions = _decisions(
+            _seen_of(session, session_id, branch_id, current), current
+        )
+        comments = _comments(session, branch_id, comment_after)
+        if (decisions or comments) and events_branch in (None, branch_id):
+            events = True
+        news.append((branch_id, fields + decisions + comments + children))
+    if events_only and not events:
         return None
     change_id, comment_id = _newest(session)
     session.connection().execute(
@@ -232,14 +271,15 @@ def _take(
         .where(_cursor.c.session_id == session_id)
         .values(change_id=change_id, comment_id=comment_id)
     )
-    _set_seen(session, session_id, current)
-    parts = fields + decisions + comments + children
-    if not parts:
-        return None
-    return (
+    for branch_id, current in states.items():
+        _set_seen(session, session_id, branch_id, current)
+    sentences = [
         f"Since your last turn the user changed #{branch_id}: {'; '.join(parts)}. "
         f"Run bonsai show {branch_id}."
-    )
+        for branch_id, parts in news
+        if parts
+    ]
+    return " ".join(sentences) or None
 
 
 def _newest(session: sqlalchemy.orm.Session) -> tuple[int, int]:
@@ -251,17 +291,8 @@ def _newest(session: sqlalchemy.orm.Session) -> tuple[int, int]:
 
 
 def _changes(
-    session: sqlalchemy.orm.Session, branch_id: int, after: int
+    entries: list[models.Change], branch_id: int
 ) -> tuple[list[str], list[str]]:
-    entries = session.scalars(
-        sqlalchemy.select(models.Change)
-        .where(
-            models.Change.id > after,
-            models.Change.actor == models.Actor.USER,
-            models.Change.undone.is_(False),
-        )
-        .order_by(models.Change.id)
-    )
     fields: set[str] = set()
     children: dict[int, _Child] = {}
     for entry in entries:
@@ -333,20 +364,22 @@ def document_seen(
 def mark_seen(
     session: sqlalchemy.orm.Session, branch: models.Branch, document: models.Document
 ) -> None:
-    """Record that the session holding ``branch`` knows ``document``'s current state (it
-    attached it), so it is not reported back to it."""
-    if branch.session_id is None:
+    """Record that the session working on ``branch`` (``ownership.owner_session``) knows
+    ``document``'s current state (it attached it), so it is not reported back to it."""
+    session_id = ownership.owner_session(session, branch.id)
+    if session_id is None:
         return
-    column = _cursor.c[f"{document.value}_seen"]
     value = (
         document_seen(branch.design_state, None)
         if document == models.Document.DESIGN
         else document_seen(branch.plan_state, branch.plan_build)
     )
     session.connection().execute(
-        sqlalchemy.update(_cursor)
-        .where(_cursor.c.session_id == branch.session_id)
-        .values({column: value})
+        sqlalchemy.dialects.sqlite.insert(_seen)
+        .values(session_id=session_id, branch_id=branch.id, **{document.value: value})
+        .on_conflict_do_update(
+            index_elements=["session_id", "branch_id"], set_={document.value: value}
+        )
     )
 
 
@@ -360,26 +393,35 @@ def _documents_now(session: sqlalchemy.orm.Session, branch_id: int) -> dict[str,
     }
 
 
-def _seen_of(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, str]:
-    """The document states the session last knew; empty (none attached) before it was
-    told of any."""
+def _seen_of(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    branch_id: int,
+    current: dict[str, str],
+) -> dict[str, str]:
+    """The document states of the branch the session last knew; the ``current`` ones
+    (nothing to report) the first time the session looks at the branch."""
     row = session.execute(
-        sqlalchemy.select(_cursor.c.design_seen, _cursor.c.plan_seen).where(
-            _cursor.c.session_id == session_id
+        sqlalchemy.select(_seen.c.design, _seen.c.plan).where(
+            _seen.c.session_id == session_id, _seen.c.branch_id == branch_id
         )
     ).first()
     if row is None:
-        return dict.fromkeys(DOCUMENTS, "")
-    return {"design": row.design_seen or "", "plan": row.plan_seen or ""}
+        _set_seen(session, session_id, branch_id, current)
+        return current
+    return {"design": row.design, "plan": row.plan}
 
 
 def _set_seen(
-    session: sqlalchemy.orm.Session, session_id: str, current: dict[str, str]
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    branch_id: int,
+    current: dict[str, str],
 ) -> None:
     session.connection().execute(
-        sqlalchemy.update(_cursor)
-        .where(_cursor.c.session_id == session_id)
-        .values(design_seen=current["design"], plan_seen=current["plan"])
+        sqlalchemy.dialects.sqlite.insert(_seen)
+        .values(session_id=session_id, branch_id=branch_id, **current)
+        .on_conflict_do_update(index_elements=["session_id", "branch_id"], set_=current)
     )
 
 
