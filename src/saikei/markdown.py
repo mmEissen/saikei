@@ -2,7 +2,8 @@
 
 Raw HTML in the text is escaped. Links to repo files (relative paths) become htmx posts to
 ``/open``, which opens the file in the editor (errors go to the panel's status line); web
-links open in a new tab; any other link is shown as its text only.
+links open in a new tab; any other link is shown as its text only. A ``mermaid`` code
+fence becomes ``<pre class="mermaid">``, which the page draws as a diagram.
 """
 
 import json
@@ -10,6 +11,7 @@ import re
 import urllib.parse
 
 import markdown_it
+import markdown_it.common.utils
 import markdown_it.renderer
 import markdown_it.rules_core
 import markdown_it.token
@@ -74,7 +76,21 @@ def _link_tag(
     )
 
 
+def _fence(
+    self: markdown_it.renderer.RendererHTML,
+    tokens: list[markdown_it.token.Token],
+    idx: int,
+    options: markdown_it.utils.OptionsDict,
+    env: dict[str, object],
+) -> str:
+    token = tokens[idx]
+    if token.info.strip() == "mermaid":
+        return f'<pre class="mermaid">{markdown_it.common.utils.escapeHtml(token.content)}</pre>\n'
+    return self.fence(tokens, idx, options, env)
+
+
 _md = markdown_it.MarkdownIt("commonmark", {"html": False})
 _md.core.ruler.push("rewrite_links", _rewrite_links)
 _md.add_render_rule("link_open", _link_tag)
 _md.add_render_rule("link_close", _link_tag)
+_md.add_render_rule("fence", _fence)
