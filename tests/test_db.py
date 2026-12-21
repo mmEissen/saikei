@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0028"
+        assert _current_revision(engine) == _head(engine) == "0029"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -343,6 +343,75 @@ class TestOpenDatabase:
                 " AND name IN ('ix_path_change_holder', 'ix_agent_claim_holder')"
                 " ORDER BY name"
             ).all() == [("ix_agent_claim_holder",), ("ix_path_change_holder",)]
+
+    def test_upgrade_from_0028_agent_index(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0028")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (title, goal, details, status, rank,"
+                " created_at, updated_at) VALUES"
+                " ('Root', '', '', 'todo', 0, '2026-01-01', '2026-01-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO work_span (branch_id, session_id, agent_id, started_at,"
+                " ended_at, confirmed, output_tokens) VALUES"
+                " (1, 's', 'a', '2026-01-01', '2026-01-01', 1, 5)"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT name FROM pragma_index_info('ix_work_span_agent') ORDER BY seqno"
+            ).all() == [("session_id",), ("agent_id",), ("branch_id",)]
+            assert connection.exec_driver_sql(
+                "SELECT branch_id, session_id, agent_id, output_tokens FROM work_span"
+            ).all() == [(1, "s", "a", 5)]
+
+    def test_downgrade_to_0028_merges_agent_spans(self, tmp_path: pathlib.Path) -> None:
+        engine = db.open_database(tmp_path / "bonsai.db")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (title, goal, details, status, rank,"
+                " created_at, updated_at) VALUES"
+                " ('Root', '', '', 'todo', 0, '2026-01-01', '2026-01-01'),"
+                " ('A', '', '', 'todo', 1, '2026-01-01', '2026-01-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO work_span (branch_id, session_id, agent_id, started_at,"
+                " ended_at, confirmed, output_tokens) VALUES"
+                " (1, 's', 'a', '2026-01-01', '2026-01-01', 1, 5),"
+                " (2, 's', 'a', '2026-01-01', '2026-01-01', 1, 7),"
+                " (2, 's', 'b', '2026-01-01', '2026-01-01', 1, 1)"
+            )
+
+        alembic.command.downgrade(db.alembic_config(engine), "0028")
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT branch_id, agent_id, output_tokens FROM work_span ORDER BY id"
+            ).all() == [(1, "a", 12), (2, "b", 1)]
+
+    def test_upgrade_from_0028_marks_paths_taken(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0028")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO path_change (session_id, agent_id, branch_id, at)"
+                " VALUES ('s', NULL, 1, '2026-01-01')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT session_id, branch_id, taken FROM path_change"
+            ).all() == [("s", 1, 1)]
 
     def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"

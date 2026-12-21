@@ -901,8 +901,8 @@ _BONSAI_COMMAND = re.compile(
 
 @hook.command(name="subagent-stop")
 def hook_subagent_stop() -> None:
-    """Record a finished subagent's tokens on the branch it was spawned for, and end its
-    hold on a sub-tree of an owned branch (SubagentStop hook)."""
+    """End a finished subagent's hold on a sub-tree of an owned branch and record its
+    tokens on the branches it worked on (SubagentStop hook)."""
 
     def record(
         engine: sqlalchemy.Engine, session_id: str, payload: dict[str, object]

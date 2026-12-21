@@ -3201,6 +3201,28 @@ class TestSpanFollowsClaim:
             assert {row["table"] for row in change.rows} == {"branch"}
 
 
+def _own(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == branch_id)
+            .values(owned=True, session_id=session_id, status=DOING)
+        )
+
+
+class TestSpanFollowsPath:
+    def test_turn_splits_on_path_change(self, tree_engine: sqlalchemy.Engine) -> None:
+        _own(tree_engine, 2, "s1")
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert [(s.branch_id, s.ended_at is None) for s in _spans(tree_engine)] == [
+            (2, False),
+            (4, True),
+        ]
+
+
 def _add_span(
     engine: sqlalchemy.Engine,
     branch_id: int,
@@ -3858,6 +3880,130 @@ class TestRecordAgent:
         with sqlalchemy.orm.Session(tree_engine) as session:
             assert spans.output_tokens(session, 2) == 8
             assert spans.worked(session, 2) == worked_before
+
+
+def _agent_status(
+    engine: sqlalchemy.Engine, branch_id: int, status: models.Status, agent_id: str
+) -> None:
+    try:
+        core.set_status(engine, branch_id, status, session_id="s", agent_id=agent_id)
+    except core.ConfirmationNeededError as error:
+        core.set_status(
+            engine,
+            branch_id,
+            status,
+            session_id="s",
+            agent_id=agent_id,
+            confirmed=error.change.token,
+        )
+
+
+def _path_times(engine: sqlalchemy.Engine, agent_id: str) -> list[datetime.datetime]:
+    with sqlalchemy.orm.Session(engine) as session:
+        return list(
+            session.scalars(
+                sqlalchemy.select(models.PathChange.at)
+                .where(models.PathChange.agent_id == agent_id)
+                .order_by(models.PathChange.id)
+            )
+        )
+
+
+def _agent_tokens(engine: sqlalchemy.Engine) -> dict[int, int | None]:
+    return {span.branch_id: span.output_tokens for span in _agent_spans(engine)}
+
+
+class TestRecordAgentPath:
+    """Session s owns A (2), doing; C (4, under A) gets D (5) under it. A turn of s runs
+    on A."""
+
+    @pytest.fixture
+    def engine(self, tree_engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
+        core.create_branch(tree_engine, 4, "D")
+        _own(tree_engine, 2, "s")
+        core.start_turn(tree_engine, "s")
+        return tree_engine
+
+    def _transcript(
+        self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> pathlib.Path:
+        [turn] = _spans(engine)
+        _agent_status(engine, 4, DOING, "a")
+        _agent_status(engine, 5, DOING, "a")
+        _agent_status(engine, 5, DONE, "a")
+        claimed, deeper, done = _path_times(engine, "a")
+        before = turn.started_at + (claimed - turn.started_at) / 2
+        return _agent_transcript(
+            tmp_path,
+            "a",
+            _usage_line("m1", before, output_tokens=1),
+            _usage_line("m2", claimed, output_tokens=2),
+            _usage_line("m3", deeper, output_tokens=4),
+            _usage_line("m4", done, output_tokens=8),
+        )
+
+    def test_agent_tokens_split_by_path(
+        self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._transcript(engine, tmp_path)
+        core.end_agent(engine, "s", "a")
+
+        core.record_agent(engine, "s", "a", path)
+
+        assert _agent_tokens(engine) == {2: 1, 4: 10, 5: 4}
+
+    def test_rerecord_replaces_agent_spans(
+        self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._transcript(engine, tmp_path)
+        core.record_agent(engine, "s", "a", path)
+
+        core.record_agent(engine, "s", "a", path)
+
+        assert sorted(
+            (span.branch_id, span.output_tokens) for span in _agent_spans(engine)
+        ) == [(2, 1), (4, 10), (5, 4)]
+        with sqlalchemy.orm.Session(engine) as session:
+            assert spans.output_tokens(session, 2) == 15
+
+    def test_agent_without_claim_unchanged(
+        self, tree_engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        _set_status(tree_engine, 4, DOING, session_id="s")
+        core.start_turn(tree_engine, "s")
+        [turn] = _spans(tree_engine)
+        later = turn.started_at + datetime.timedelta(seconds=1)
+        path = _agent_transcript(
+            tmp_path,
+            "a",
+            _usage_line("m1", turn.started_at, output_tokens=1),
+            _usage_line("m2", later, output_tokens=2),
+        )
+
+        core.record_agent(tree_engine, "s", "a", path)
+
+        assert _agent_tokens(tree_engine) == {4: 3}
+
+    def test_path_on_removed_branch_falls_back(
+        self, engine: sqlalchemy.Engine, tmp_path: pathlib.Path
+    ) -> None:
+        [turn] = _spans(engine)
+        new = core.create_branch(engine, 4, "E")
+        _agent_status(engine, new, DOING, "a")
+        [claimed] = _path_times(engine, "a")
+        core.end_agent(engine, "s", "a")
+        core.undo(engine)
+        core.undo(engine)
+        path = _agent_transcript(
+            tmp_path,
+            "a",
+            _usage_line("m1", turn.started_at, output_tokens=1),
+            _usage_line("m2", claimed, output_tokens=2),
+        )
+
+        core.record_agent(engine, "s", "a", path)
+
+        assert _agent_tokens(engine) == {2: 3}
 
 
 def _open_span(engine: sqlalchemy.Engine) -> models.WorkSpan:

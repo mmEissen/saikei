@@ -236,7 +236,9 @@ class WorkSpan(Base):
 
     __tablename__ = "work_span"
     __table_args__ = (
-        sqlalchemy.Index("ix_work_span_agent", "session_id", "agent_id", unique=True),
+        sqlalchemy.Index(
+            "ix_work_span_agent", "session_id", "agent_id", "branch_id", unique=True
+        ),
         {"sqlite_autoincrement": True},
     )
 
@@ -329,6 +331,12 @@ class PathChange(Base):
     at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=utc_now
     )
+    taken: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        default=True, server_default=sqlalchemy.true()
+    )
+    """Whether the holder set ``branch_id`` doing; ``False`` for a row
+    ``ownership.sync_paths`` recorded after done, todo, prune, undo or redo. Only taken
+    rows decide the current branch; all rows date the holder's tokens."""
 
 
 class AgentClaim(Base):

@@ -702,3 +702,83 @@ def test_undo_create_after_claim(engine: sqlalchemy.Engine) -> None:
 
     assert _scope(engine, S) == {2, 4, 5, 6}
     assert _current(engine, S) == 2
+
+
+def _latest_path(engine: sqlalchemy.Engine, agent_id: str | None = None) -> int | None:
+    holder = (
+        models.PathChange.agent_id.is_(None)
+        if agent_id is None
+        else models.PathChange.agent_id == agent_id
+    )
+    with sqlalchemy.orm.Session(engine) as session:
+        return session.scalars(
+            sqlalchemy.select(models.PathChange.branch_id)
+            .where(models.PathChange.session_id == S, holder)
+            .order_by(models.PathChange.id.desc())
+            .limit(1)
+        ).first()
+
+
+def _path_count(engine: sqlalchemy.Engine) -> int:
+    with sqlalchemy.orm.Session(engine) as session:
+        return session.scalars(
+            sqlalchemy.select(sqlalchemy.func.count()).select_from(models.PathChange)
+        ).one()
+
+
+def test_done_records_path_change(working: sqlalchemy.Engine) -> None:
+    _doing(working, 6)
+
+    core.set_status(working, 6, DONE)
+
+    assert _latest_path(working) == 4
+
+
+def test_undo_records_path_change(working: sqlalchemy.Engine) -> None:
+    _doing(working, 4)
+
+    core.undo(working)
+
+    assert _latest_path(working) == 2
+
+
+def test_agent_done_records_path_change(working: sqlalchemy.Engine) -> None:
+    _doing(working, 4, agent_id="a")
+    _doing(working, 6, agent_id="a")
+
+    core.set_status(working, 6, DONE)
+
+    assert _latest_path(working, "a") == 4
+
+
+def test_sync_writes_nothing_when_unchanged(working: sqlalchemy.Engine) -> None:
+    _doing(working, 4)
+    before = _path_count(working)
+
+    core.edit_estimate(working, 3, models.Size.M)
+
+    assert _path_count(working) == before
+
+
+def test_redo_keeps_one_doing_path(working: sqlalchemy.Engine) -> None:
+    _doing(working, 4)
+    core.undo(working)
+    core.redo(working)
+
+    assert _current(working) == 4
+    with pytest.raises(ownership.PathConflictError):
+        _doing(working, 5)
+
+
+def test_main_returns_to_deeper_branch_after_agent_stops(
+    working: sqlalchemy.Engine,
+) -> None:
+    _doing(working, 4)
+    _doing(working, 6)
+    _doing(working, 4, agent_id="a")
+    assert _current(working) == 2
+
+    _end_agent(working, "a")
+    core.edit_estimate(working, 3, models.Size.S)
+
+    assert _current(working) == 6

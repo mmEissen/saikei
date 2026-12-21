@@ -235,21 +235,12 @@ def current(
         else owned_root(session, session_id)
     )
     assert root is not None
-    connection = session.connection()
-    holder = (
-        _path.c.agent_id.is_(None) if agent_id is None else _path.c.agent_id == agent_id
-    )
-    latest = connection.execute(
-        sqlalchemy.select(_path.c.branch_id)
-        .where(_path.c.session_id == session_id, holder)
-        .order_by(_path.c.id.desc())
-        .limit(1)
-    ).scalar()
+    latest = _latest(session, session_id, agent_id, taken_only=True)
     if latest is None:
         return root
     rows = {
         row.id: (row.parent_id, row.status)
-        for row in connection.execute(
+        for row in session.connection().execute(
             sqlalchemy.select(_branch.c.id, _branch.c.parent_id, _branch.c.status)
         )
     }
@@ -259,6 +250,31 @@ def current(
             return branch_id
         branch_id = rows[branch_id][0]
     return root
+
+
+def _latest(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    agent_id: str | None,
+    *,
+    taken_only: bool = False,
+) -> int | None:
+    """The branch of the holder's latest ``path_change``, if any; with ``taken_only``,
+    of the latest one the holder made by setting a branch doing."""
+    holder = (
+        _path.c.agent_id.is_(None) if agent_id is None else _path.c.agent_id == agent_id
+    )
+    taken = _path.c.taken.is_(True) if taken_only else sqlalchemy.true()
+    return (
+        session.connection()
+        .execute(
+            sqlalchemy.select(_path.c.branch_id)
+            .where(_path.c.session_id == session_id, holder, taken)
+            .order_by(_path.c.id.desc())
+            .limit(1)
+        )
+        .scalar()
+    )
 
 
 def take_path(
@@ -336,3 +352,35 @@ def _below(
             return True
         branch_id = parents[branch_id]
     return False
+
+
+def sync_paths(session: sqlalchemy.orm.Session) -> None:
+    """Record the current branch of every holder whose current branch changed since its
+    latest ``path_change`` (done, todo, prune, undo, redo): the main thread of each
+    session with an owned branch and each of its running subagents."""
+    connection = session.connection()
+    owners = connection.execute(
+        sqlalchemy.select(_branch.c.session_id).where(
+            _branch.c.owned.is_(True), _branch.c.session_id.is_not(None)
+        )
+    ).scalars()
+    holders = [
+        (session_id, agent_id)
+        for session_id in owners.all()
+        for agent_id in [None, *_live_claims(session, session_id)]
+    ]
+    now = models.utc_now()
+    for session_id, agent_id in holders:
+        current_id = current(session, session_id, agent_id)
+        if current_id is not None and current_id != _latest(
+            session, session_id, agent_id
+        ):
+            connection.execute(
+                sqlalchemy.insert(_path).values(
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    branch_id=current_id,
+                    at=now,
+                    taken=False,
+                )
+            )
