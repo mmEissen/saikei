@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0026"
+        assert _current_revision(engine) == _head(engine) == "0027"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -277,6 +277,33 @@ class TestOpenDatabase:
             assert connection.exec_driver_sql(
                 "SELECT title FROM branch ORDER BY id"
             ).all() == [("Root",), ("A",)]
+
+    def test_upgrade_from_0026_adds_agent_claim(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0026")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (title, goal, details, status, rank,"
+                " created_at, updated_at) VALUES"
+                " ('Root', '', '', 'todo', 0, '2026-01-01', '2026-01-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, rows, undone, created_at)"
+                " VALUES ('x', 'agent', '[]', 0, '2026-01-01')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT * FROM agent_claim").all() == []
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
+            assert connection.exec_driver_sql("SELECT title FROM branch").all() == [
+                ("Root",)
+            ]
 
     def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
