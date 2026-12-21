@@ -1,14 +1,14 @@
 :root {
   /* Kasumi Blush: cherry blossom in spring haze. Pale pink page, white panels, pastel statuses. */
   --bg: #ffebf8; --fg: #4a3a46; --muted: #82607a; --faint: #b897ad; --line: #f8d6ec; --panel: #ffffff;
-  --hover: #ffebf8; --edge: #e7b4d4; --code: #843a58;
+  --hover: #ffebf8; --edge: #e7b4d4; --code: #843a58; --owned: #f6b5cd; --on-status: #ffffff;
   --done: #86bb82; --todo: #8a9fd8; --doing: #ec86ab; --danger: #b04265; --changed: #e8a33d;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1f171c; --fg: #f3e4ea; --muted: #b398a5; --faint: #6f5a65; --line: #3a2b34; --panel: #281e25;
-    --hover: #3a2b34; --edge: #6a5260; --code: #f4a3c0;
+    --hover: #3a2b34; --edge: #6a5260; --code: #f4a3c0; --owned: #6b3a55; --on-status: #1f171c;
     --done: #a3cf9b; --todo: #a9b8ea; --doing: #f4a3c0; --danger: #f08aa5; --changed: #f2bb66;
   }
 }
@@ -50,14 +50,6 @@ body {
 .branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--hover); outline: none; }
 .branch-panel .estimate-trigger { line-height: 1; color: var(--fg); }
 .branch-panel .estimate-trigger.none { color: var(--muted); }
-/* Owned: pressed when the branch's session changes it without asking. */
-.branch-panel .owned-trigger {
-  border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
-  cursor: pointer; line-height: 0; color: var(--muted);
-}
-.branch-panel .owned-trigger[aria-pressed="true"] { color: var(--fg); }
-.branch-panel .owned-trigger:hover, .branch-panel .owned-trigger:focus-visible { background: var(--hover); outline: none; }
-.branch-panel .owned-trigger .agent { width: 1em; height: 1em; }
 /* Same square-to-title ratio as the tree (9px on 10px): the trigger has the title's font size. */
 .branch-panel .status-trigger .square { width: .9em; height: .9em; margin-right: 0; vertical-align: 0; }
 .panel-menu {
@@ -101,16 +93,15 @@ body {
 }
 .ref:hover, .ref:focus-visible { background: var(--hover); }
 .square {
-  display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
-  vertical-align: -1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px;
 }
 /* Estimate: a fixed slot (layout.ESTIMATE_SLOT), so pies and the dash keep titles aligned. */
 .estimate { display: inline-block; width: 12px; text-align: center; }
 .estimate.none { color: var(--muted); }
-/* Owned badge: a fixed slot after the id (layout.OWNED_SLOT). */
-.owned-badge { display: inline-block; width: 14px; text-align: right; line-height: 0; }
 .agent { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: -1px; }
 .agent circle { fill: currentColor; stroke: none; }
+.square-agent { width: 90%; height: 90%; color: var(--on-status); stroke-width: 2; vertical-align: 0; }
 /* A pie filled clockwise from 12 o'clock to --fill. */
 .pie {
   display: inline-block; box-sizing: border-box; width: .8em; height: .8em; vertical-align: -.05em;
@@ -151,28 +142,47 @@ body {
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
 .branch-panel header .id { font-size: .85em; }
-.branch-panel .session { margin: 4px 0 8px; }
-.branch-panel .session-button {
-  font: inherit; font-size: .8em; padding: 2px 10px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--edge); background: none; color: var(--fg);
+.branch-panel.owned { border-top: 3px solid var(--doing); }
+.branch-panel .agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.branch-panel .owned-switch, .branch-panel .session-button {
+  font: inherit; font-size: .9em; display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 10px 2px 3px; border-radius: 999px; cursor: pointer; color: var(--fg);
 }
+.branch-panel .owned-switch { border: 1px dashed var(--edge); background: var(--panel); color: var(--muted); }
+.branch-panel .owned-switch[aria-checked="true"] { border: 1px solid var(--owned); background: var(--owned); color: var(--fg); }
+.branch-panel .owned-switch:disabled { cursor: default; opacity: .6; }
+.branch-panel .owned-switch:not(:disabled):hover { border-color: var(--doing); }
+.branch-panel .owned-switch .knob {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.4em; height: 1.4em; border-radius: 50%; background: var(--bg); color: var(--fg);
+}
+.branch-panel .owned-switch[aria-checked="true"] .knob { background: var(--panel); }
+.branch-panel .owned-switch .agent { width: .95em; height: .95em; vertical-align: 0; }
+.branch-panel .session-button { padding-left: 8px; border: 1px solid var(--edge); background: none; }
+.branch-panel .session-button .chat { width: 1em; height: 1em; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
 .branch-panel .session-button:hover, .branch-panel .session-button:focus-visible { background: var(--hover); }
 .branch-panel .session-button.htmx-request { cursor: progress; color: var(--muted); }
 .branch-panel .session-button .busy, .branch-panel .session-button.htmx-request .idle { display: none; }
 .branch-panel .session-button.htmx-request .busy { display: inline; }
-.document-row { margin: 0 0 6px; font-size: .9em; overflow-wrap: anywhere; }
-.document-row a { color: var(--todo); }
-.document-state { color: var(--muted); }
-.document-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
-.document-actions > button, .request-changes > summary {
-  font: inherit; font-size: .8em; padding: 2px 10px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--edge); background: none; color: var(--fg); list-style: none;
+.documents { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 0; }
+.doc-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 3px 2px 8px; font-size: .9em;
+  border: 1px solid var(--edge); border-radius: 999px; background: var(--bg);
 }
-.document-actions > button:hover, .document-actions > button:focus-visible,
-.request-changes > summary:hover, .request-changes > summary:focus-visible { background: var(--hover); }
-.request-changes[open] { flex-basis: 100%; }
-.request-changes[open] > summary { display: inline-block; margin-bottom: 4px; }
-.request-changes > summary::-webkit-details-marker { display: none; }
+.doc-pill > a { color: var(--fg); text-decoration: none; font-weight: 500; padding-right: 4px; }
+.doc-pill:has(> a:hover), .doc-pill:has(> a:focus-visible) { border-color: var(--doing); }
+.doc-pill .file { width: 1em; height: 1em; fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linejoin: round; }
+.doc-pill .approve {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 1.6em; height: 1.6em; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1.5px solid var(--done); background: var(--panel); color: var(--done);
+}
+.doc-pill .approve svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.doc-pill .approve svg circle { fill: currentColor; stroke: none; }
+.doc-pill button.approve:not(:disabled):hover { background: var(--hover); }
+.branch-panel .owned-switch:focus-visible, .doc-pill button.approve:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+.doc-pill .approve.chosen { background: var(--done); color: var(--on-status); cursor: default; }
+.doc-pill .approve:disabled:not(.chosen) { border-color: var(--line); color: var(--faint); cursor: default; }
 .branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85em; color: var(--muted); }
 .branch-panel .worked > span { display: inline-flex; align-items: center; gap: 4px; }
 .branch-panel .worked svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }

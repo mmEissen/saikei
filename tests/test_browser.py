@@ -1582,7 +1582,7 @@ def test_open_session_button(
     page.goto(live_url)
     _open_panel(page, 2)
 
-    page.get_by_role("button", name="Open session").click()
+    page.get_by_role("button", name="Start session").click()
 
     assert wait_for(lambda: bool(opened))
     assert opened == ["vscode://anthropic.claude-code/open?session=s1&prompt=go"]
@@ -1606,10 +1606,9 @@ def test_design_row_approve(
     _open_panel(page, 4)
     expect(page.locator('a.branch[data-branch-id="4"] .awaiting-dot')).to_have_count(1)
 
-    page.get_by_role("button", name="Approve").click()
+    page.get_by_role("button", name="Approve design").click()
 
-    row = page.get_by_role("region", name="Design")
-    expect(row).to_contain_text("d.md approved")
+    expect(page.get_by_role("img", name="Design approved")).to_be_visible()
     expect(page.locator('a.branch[data-branch-id="4"] .awaiting-dot')).to_have_count(0)
 
 
@@ -1620,28 +1619,11 @@ def test_plan_row_build_with_subagents(
     page.goto(live_url)
     _open_panel(page, 4)
 
-    page.get_by_role("button", name="Build with subagents").click()
+    page.get_by_role("button", name="Approve, build with subagents").click()
 
-    expect(page.get_by_role("region", name="Plan")).to_contain_text(
-        "p.md approved · subagents"
-    )
-
-
-def test_request_changes_adds_thread(
-    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
-) -> None:
-    _attach(database, 4, "design", "d.md")
-    page.goto(live_url)
-    _open_panel(page, 4)
-
-    page.get_by_text("Request changes").click()
-    page.get_by_label("What to change in the design").fill("shorter")
-    page.get_by_label("What to change in the design").press("Enter")
-
-    expect(page.locator(".branch-panel .thread")).to_contain_text("shorter")
-    expect(page.get_by_role("region", name="Design")).to_contain_text(
-        "d.md changes requested"
-    )
+    expect(
+        page.get_by_role("button", name="Approved, build with subagents")
+    ).to_have_attribute("aria-pressed", "true")
 
 
 def test_owned_toggle_shows_badge(
@@ -1650,10 +1632,33 @@ def test_owned_toggle_shows_badge(
     page.goto(live_url)
     page.locator('a.branch[data-branch-id="2"]').click()
 
-    page.locator(".branch-panel .owned-trigger").click()
-
-    expect(page.locator(".branch-panel .owned-trigger")).to_have_attribute(
-        "aria-pressed", "true"
+    expect(page.get_by_role("switch", name="Owned")).to_have_attribute(
+        "aria-checked", "false"
     )
-    expect(page.locator('a.branch[data-branch-id="2"] .owned-badge')).to_have_count(1)
-    expect(page.locator("a.branch .owned-badge")).to_have_count(1)
+    page.get_by_role("switch", name="Owned").click()
+
+    expect(page.get_by_role("switch", name="Owned")).to_have_attribute(
+        "aria-checked", "true"
+    )
+    expect(
+        page.locator('a.branch[data-branch-id="2"] .square .square-agent')
+    ).to_have_count(1)
+    expect(page.locator("a.branch .square-agent")).to_have_count(1)
+
+
+def test_keyboard_focus_visible_on_new_buttons(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _attach(database, 4, "plan", "p.md")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    for target in (
+        page.get_by_role("switch", name="Owned"),
+        page.get_by_role("button", name="Approve, build inline"),
+    ):
+        target.focus()
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Tab")
+        expect(target).to_be_focused()
+        assert target.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"

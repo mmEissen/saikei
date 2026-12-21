@@ -1,15 +1,14 @@
-{#- A branch label as in the tree and the panel: status square, estimate pie, title, grey id, owned badge. -#}
+{#- A branch label as in the tree and the panel: status square, estimate pie, title, grey id; an owned branch has the agent mark in its square. -#}
 {#- An estimate's pie, drawn by CSS: glyphs like ◔ come from fallback fonts at other sizes. -#}
 {%- macro pie(estimate) -%}
 {%- if estimate %}<span class="pie" style="--fill: {{ estimate.fill }}%"></span>{% else %}–{% endif -%}
 {%- endmacro -%}
 {%- macro label(ref) -%}
-<span class="square n-{{ ref.status.value }}"></span>
+<span class="square n-{{ ref.status.value }}">{% if ref.owned %}<svg class="agent square-agent" viewBox="0 0 16 16" role="img" aria-label="Owned"><title>Owned</title><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg>{% endif %}</span>
 {%- if ref.estimate -%}
 <span class="estimate" role="img" aria-label="Estimate: {{ ref.estimate.label }} {{ ref.estimate.time }}" title="{{ ref.estimate.label }} · {{ ref.estimate.time }}">{{ pie(ref.estimate) }}</span>
 {%- else -%}
 <span class="estimate none" role="img" aria-label="Not estimated" title="Not estimated">–</span>
 {%- endif -%}
 {{ ref.title }} <span class="id">#{{ ref.id }}</span>
-{%- if ref.owned %}<span class="owned-badge" role="img" aria-label="Owned" title="Owned: its session changes it without asking"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></span>{% endif -%}
 {%- endmacro -%}

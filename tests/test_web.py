@@ -609,7 +609,7 @@ class TestDocuments:
         assert _document(database, "plan") == core.DocumentView(
             "p.md", models.DocumentState.APPROVED, models.BuildMode.SUBAGENTS
         )
-        assert "approved · subagents" in response.text
+        assert 'aria-label="Approved, build with subagents"' in response.text
 
     def test_approve_twice_shows_error(self, database: pathlib.Path) -> None:
         _attach(database, "design")
@@ -641,30 +641,13 @@ class TestDocuments:
             "b.md", models.DocumentState.WAITING, None
         )
 
-    def test_changes_refused_for_replaced_document(
-        self, database: pathlib.Path
-    ) -> None:
-        _attach(database, "design", "a.md")
-        client = web.create_app(database).test_client()
-        _attach(database, "design", "b.md")
-
-        response = client.post(
-            "/branches/2/documents/design/changes",
-            data={"path": "a.md", "text": "shorter"},
-            headers=HTMX,
-        )
-
-        assert response.status_code == 422
-        assert "changed since" in response.text
-        assert _threads(database, 2) == ()
-
     def test_panel_sends_shown_path(self, database: pathlib.Path) -> None:
         _attach(database, "design", "a.md")
         client = web.create_app(database).test_client()
 
         page = client.get("/branches/2").get_data(as_text=True)
 
-        assert page.count('"path": "a.md"') == 2
+        assert page.count('"path": "a.md"') == 1
 
     def test_unknown_document_404(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -673,39 +656,6 @@ class TestDocuments:
 
         assert response.status_code == 404
 
-    def test_request_changes(self, database: pathlib.Path) -> None:
-        _attach(database, "design")
-        client = web.create_app(database).test_client()
-
-        response = client.post(
-            "/branches/2/documents/design/changes",
-            data={"text": "shorter"},
-            headers=HTMX,
-        )
-
-        assert response.status_code == 200
-        assert _document(database, "design") == core.DocumentView(
-            "d.md", models.DocumentState.CHANGES, None
-        )
-        [thread] = _threads(database, 2)
-        assert [(c.author, c.text) for c in thread.comments] == [
-            (models.Actor.USER, "shorter")
-        ]
-
-    def test_request_changes_needs_reason(self, database: pathlib.Path) -> None:
-        _attach(database, "design")
-        client = web.create_app(database).test_client()
-
-        response = client.post(
-            "/branches/2/documents/design/changes", data={"text": " "}, headers=HTMX
-        )
-
-        assert response.status_code == 422
-        assert "comment is empty" in response.text
-        assert _document(database, "design") == core.DocumentView(
-            "d.md", models.DocumentState.WAITING, None
-        )
-
     def test_panel_rows(self, database: pathlib.Path) -> None:
         _attach(database, "design", "docs/d.md")
         client = web.create_app(database).test_client()
@@ -713,9 +663,11 @@ class TestDocuments:
         page = client.get("/branches/2").get_data(as_text=True)
 
         assert 'hx-post="/open"' in page
-        assert "docs/d.md" in page
-        assert "Approve" in page
-        assert "Request changes" in page
+        assert ">Design</a>" in page
+        assert 'title="docs/d.md"' in page
+        assert 'aria-label="Approve design"' in page
+        assert "<h3>Design" not in page
+        assert "Request changes" not in page
 
     def test_plan_row_build_buttons(self, database: pathlib.Path) -> None:
         _attach(database, "plan", "p.md")
@@ -723,15 +675,41 @@ class TestDocuments:
 
         page = client.get("/branches/2").get_data(as_text=True)
 
-        assert "Build inline" in page
-        assert "Build with subagents" in page
+        assert 'aria-label="Approve, build inline"' in page
+        assert 'aria-label="Approve, build with subagents"' in page
+
+    def test_plan_approved_shows_mode(self, database: pathlib.Path) -> None:
+        _attach(database, "plan", "p.md")
+        client = web.create_app(database).test_client()
+
+        page = client.post(
+            "/branches/2/documents/plan/approve",
+            data={"build": "subagents"},
+            headers=HTMX,
+        ).text
+
+        assert (
+            'aria-label="Approved, build with subagents" aria-pressed="true" disabled'
+            in page
+        )
+        assert 'aria-label="Build inline" aria-pressed="false" disabled' in page
+
+    def test_changes_requested_old_row(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        _set(database, 2, design_state=models.DocumentState.CHANGES)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").get_data(as_text=True)
+
+        assert 'title="d.md · Changes requested"' in page
+        assert 'aria-label="Approve' not in page
 
     def test_no_rows_without_documents(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
         page = client.get("/branches/2").get_data(as_text=True)
 
-        assert "Request changes" not in page
+        assert "doc-pill" not in page
 
     def test_locked_panel_has_no_buttons(self, database: pathlib.Path) -> None:
         _attach(database, "design")
@@ -741,7 +719,19 @@ class TestDocuments:
         page = client.get("/branches/3").get_data(as_text=True)
         page_a = client.get("/branches/2").get_data(as_text=True)
 
-        assert "Request changes" not in page + page_a
+        assert 'aria-label="Approve' not in page + page_a
+
+    def test_request_changes_route_gone(self, database: pathlib.Path) -> None:
+        _attach(database, "design")
+        client = web.create_app(database).test_client()
+
+        response = client.post(
+            "/branches/2/documents/design/changes",
+            data={"text": "shorter"},
+            headers=HTMX,
+        )
+
+        assert response.status_code in (404, 405)
 
 
 class TestRenderedDetails:
@@ -1958,16 +1948,22 @@ class TestSetOwned:
         marked = client.post("/branches/2/owned", data={"owned": "true"}, headers=HTMX)
 
         assert marked.status_code == 200
-        header = (
-            marked.get_data(as_text=True).split("<header", 1)[1].split("</header>")[0]
+        text = marked.get_data(as_text=True)
+        assert "owned" not in text.split("<header", 1)[1].split("</header>")[0]
+        assert (
+            'class="owned-switch" role="switch" aria-label="Owned" aria-checked="true"'
+            in text
         )
-        assert 'class="owned-trigger" aria-pressed="true"' in header
+        assert 'title="Changes apply without asking"' in text
+        assert ">Owned</span>" in text
         engine = core.open_project(database.parent.parent)
         assert core.get_branch(engine, 2).owned
         cleared = client.post(
             "/branches/2/owned", data={"owned": "false"}, headers=HTMX
-        )
-        assert 'aria-pressed="false"' in cleared.get_data(as_text=True)
+        ).get_data(as_text=True)
+        assert 'role="switch" aria-label="Owned" aria-checked="false"' in cleared
+        assert 'title="Changes ask first"' in cleared
+        assert ">Not owned</span>" in cleared
         assert not core.get_branch(engine, 2).owned
         engine.dispose()
 
@@ -1984,7 +1980,56 @@ class TestSetOwned:
 
         body = client.get("/").get_data(as_text=True)
 
-        assert body.count('class="owned-badge"') == 1
+        assert body.count('class="agent square-agent"') == 1
+        assert "owned-badge" not in body
+
+
+class TestAgentRow:
+    def test_start_without_session(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert "Start session" in page
+        assert "Resume session" not in page
+
+    def test_resume_with_session(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        core.link_session(engine, 2, "s1")
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert "Resume session" in page
+        assert "Start session" not in page
+
+    def test_proposed_panel_disables_switch_and_hides_session(
+        self, database: pathlib.Path
+    ) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert 'aria-label="Owned" aria-checked="false" disabled' in page
+        assert "session-button" not in page
+
+    def test_done_without_session_has_no_button(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/4").text
+
+        assert "session-button" not in page
+
+    def test_owned_panel_strip(self, database: pathlib.Path) -> None:
+        _set(database, 2, owned=True)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert page.startswith('<div class="branch-panel owned"')
 
 
 class TestSetEstimate:
