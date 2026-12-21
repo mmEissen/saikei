@@ -6,6 +6,7 @@ written with Core statements, never as ORM objects: ``history`` records only ORM
 so undo never touches them.
 """
 
+import collections.abc
 import dataclasses
 import os
 import typing
@@ -283,8 +284,9 @@ def _take(
     news: list[tuple[int, list[str]]] = []
     events = False
     states: dict[int, dict[str, str]] = {}
+    reported = frozenset(branch_ids)
     for branch_id in branch_ids:
-        fields, children = _changes(entries, branch_id)
+        fields, children = _changes(entries, branch_id, reported)
         current = _documents_now(session, branch_id)
         states[branch_id] = current
         decisions = _decisions(
@@ -324,7 +326,9 @@ def _newest(session: sqlalchemy.orm.Session) -> tuple[int, int]:
 
 
 def _changes(
-    entries: list[models.Change], branch_id: int
+    entries: list[models.Change],
+    branch_id: int,
+    reported: collections.abc.Set[int],
 ) -> tuple[list[str], list[str]]:
     fields: set[str] = set()
     children: dict[int, _Child] = {}
@@ -358,7 +362,7 @@ def _changes(
             parts.append(f"child #{child_id} added")
         if child.pruned:
             parts.append(f"child #{child_id} pruned")
-        if child.status is not None:
+        if child.status is not None and child_id not in reported:
             parts.append(f"child #{child_id} now {child.status}")
     return field_parts, parts
 
