@@ -17,7 +17,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import core, db, layout, models, ownership
+from saikei import core, db, errors, layout, models, ownership
 
 _logger = logging.getLogger(__name__)
 _table = typing.cast("sqlalchemy.Table", models.Proposal.__table__)
@@ -154,14 +154,14 @@ class UnknownOperationError(ValueError):
         super().__init__(f"{operation!r} cannot be proposed")
 
 
-class NotPendingError(Exception):
+class NotPendingError(errors.RefusedError):
     """The proposal was already answered, or its command stopped waiting."""
 
     def __init__(self, proposal_id: int) -> None:
         super().__init__(f"proposal #{proposal_id} is no longer pending")
 
 
-class ProposalWaitingError(Exception):
+class ProposalWaitingError(errors.RefusedError):
     """Another proposal still waits for the user's answer: one at a time."""
 
     def __init__(self, proposal_id: int) -> None:
@@ -171,12 +171,12 @@ class ProposalWaitingError(Exception):
         )
 
 
-class NoDraftError(Exception):
+class NoDraftError(errors.RefusedError):
     def __init__(self) -> None:
         super().__init__("there is no draft proposal")
 
 
-class DraftBrokenError(Exception):
+class DraftBrokenError(errors.RefusedError):
     """A change already in the draft no longer works on the tree."""
 
     def __init__(self, index: int, error: Exception) -> None:

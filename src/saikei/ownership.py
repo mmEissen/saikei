@@ -6,7 +6,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import models
+from saikei import errors, models
 
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
 
@@ -90,14 +90,14 @@ def _live_claims(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, 
     }
 
 
-class HeldByAgentError(Exception):
+class HeldByAgentError(errors.RefusedError):
     def __init__(self, branch_id: int, agent_id: str) -> None:
         super().__init__(f"#{branch_id} is held by subagent {agent_id} until it stops")
         self.branch_id = branch_id
         self.agent_id = agent_id
 
 
-class OwnedBranchClaimError(Exception):
+class OwnedBranchClaimError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(
             f"#{branch_id} is the owned branch: a subagent takes a branch below it"
@@ -213,7 +213,7 @@ def owner_session(session: sqlalchemy.orm.Session, branch_id: int) -> str | None
 _path = typing.cast("sqlalchemy.Table", models.PathChange.__table__)
 
 
-class PathConflictError(Exception):
+class PathConflictError(errors.RefusedError):
     def __init__(self, current_id: int) -> None:
         super().__init__(f"one doing path: set #{current_id} done or todo first")
         self.current_id = current_id

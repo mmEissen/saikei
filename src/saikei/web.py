@@ -23,7 +23,7 @@ import werkzeug.serving
 import werkzeug.utils
 from werkzeug import _reloader
 
-from saikei import core, db, history, layout, markdown, models, proposals
+from saikei import core, db, errors, history, layout, markdown, models, proposals
 
 POLL_SECONDS = 0.5
 """How often /events checks the database for changes."""
@@ -98,7 +98,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     def accept_proposal(proposal_id: int) -> tuple[str, int]:
         try:
             status = proposals.accept(engine, proposal_id)
-        except proposals.NotPendingError as error:
+        except errors.RefusedError as error:
             return proposal_panel(str(error)), 409
         if status is models.ProposalStatus.STALE:
             return proposal_panel(
@@ -112,7 +112,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             proposals.reject(
                 engine, proposal_id, flask.request.form.get("reason", "").strip()
             )
-        except proposals.NotPendingError as error:
+        except errors.RefusedError as error:
             return proposal_panel(str(error)), 409
         return proposal_panel(), 200
 
@@ -134,12 +134,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             ), 422
         try:
             core.restore_branch(engine, branch_id, parent_id)
-        except (
-            core.BranchNotFoundError,
-            core.NotInCompostError,
-            core.BranchPrunedError,
-            core.BranchDoneError,
-        ) as error:
+        except errors.RefusedError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
         return flask.render_template("save_status.html", message="Restored"), 200
 
@@ -201,7 +196,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         text = require_shown_branch_and_field(branch_id, "text")
         try:
             core.start_thread(engine, branch_id, text)
-        except core.EmptyCommentError as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
@@ -213,7 +208,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         text = require_shown_branch_and_field(branch_id, "text")
         try:
             core.reply(engine, thread_id, text)
-        except core.EmptyCommentError as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
@@ -233,11 +228,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 models.BuildMode(build) if build else None,
                 path=flask.request.form.get("path"),
             )
-        except (
-            core.DocumentNotWaitingError,
-            core.DocumentChangedError,
-            core.BuildModeError,
-        ) as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
@@ -353,7 +344,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 )
             try:
                 linked = core.link_session(engine, branch_id, new)
-            except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+            except errors.RefusedError as error:
                 return status_line_error(str(error))
             first_open = linked == new
         else:
@@ -379,7 +370,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         stay = flask.request.form.get("stay") == "1"
         try:
             child_id = core.create_branch(engine, branch_id, title)
-        except (core.InvalidTitleError, core.BranchDoneError) as error:
+        except (core.InvalidTitleError, errors.RefusedError) as error:
             # Keep the panel (and the typed title).
             return status_line_error(str(error))
         # Enter: continue on the new branch (its goal text); Shift+Enter: stay here and
@@ -446,13 +437,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 ),
                 409,
             )
-        except (
-            core.BranchNotFoundError,
-            core.BranchPrunedError,
-            core.BranchDoneError,
-            core.TrunkMoveError,
-            core.ReparentCycleError,
-        ) as error:
+        except errors.RefusedError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
         return flask.render_template("save_status.html", message=result.summary), 200
 
@@ -475,12 +460,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 ),
                 409,
             )
-        except (
-            core.BranchNotFoundError,
-            core.BranchPrunedError,
-            core.BranchDoneError,
-            core.OpenChildrenError,
-        ) as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return flask.make_response(
             flask.render_template(
@@ -505,12 +485,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 ),
                 409,
             )
-        except (
-            core.BranchNotFoundError,
-            core.BranchPrunedError,
-            core.TrunkPruneError,
-            core.DonePruneError,
-        ) as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         # An empty panel closes it.
         return flask.make_response("")
@@ -545,7 +520,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error("invalid estimate")
         try:
             core.edit_estimate(engine, branch_id, estimate)
-        except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return flask.make_response(
             flask.render_template(
@@ -562,7 +537,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error("invalid owned")
         try:
             core.set_owned(engine, branch_id, value == "true")
-        except (core.BranchNotFoundError, core.BranchPrunedError) as error:
+        except errors.RefusedError as error:
             return status_line_error(str(error))
         return flask.make_response(
             flask.render_template(
@@ -586,13 +561,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
     ) -> tuple[str, int]:
         try:
             result = move()
-        except (
-            core.BranchNotFoundError,
-            core.BranchPrunedError,
-            core.BranchDoneError,
-            core.TrunkMoveError,
-            core.SameBranchMoveError,
-        ) as error:
+        except errors.RefusedError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
         message = result.message or "Moved"
         return flask.render_template("save_status.html", message=message), 200
