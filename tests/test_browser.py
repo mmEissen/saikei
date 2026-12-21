@@ -1582,7 +1582,7 @@ def test_open_session_button(
     page.goto(live_url)
     _open_panel(page, 2)
 
-    page.get_by_role("button", name="Open session").click()
+    page.get_by_role("button", name="Start session").click()
 
     assert wait_for(lambda: bool(opened))
     assert opened == ["vscode://anthropic.claude-code/open?session=s1&prompt=go"]
@@ -1650,10 +1650,10 @@ def test_owned_toggle_shows_badge(
     page.goto(live_url)
     page.locator('a.branch[data-branch-id="2"]').click()
 
-    page.locator(".branch-panel .owned-trigger").click()
+    page.get_by_role("switch", name="Not owned").click()
 
-    expect(page.locator(".branch-panel .owned-trigger")).to_have_attribute(
-        "aria-pressed", "true"
+    expect(page.get_by_role("switch", name="Owned")).to_have_attribute(
+        "aria-checked", "true"
     )
     expect(
         page.locator('a.branch[data-branch-id="2"] .square .square-agent')

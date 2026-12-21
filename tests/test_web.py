@@ -1958,16 +1958,19 @@ class TestSetOwned:
         marked = client.post("/branches/2/owned", data={"owned": "true"}, headers=HTMX)
 
         assert marked.status_code == 200
-        header = (
-            marked.get_data(as_text=True).split("<header", 1)[1].split("</header>")[0]
-        )
-        assert 'class="owned-trigger" aria-pressed="true"' in header
+        text = marked.get_data(as_text=True)
+        assert "owned" not in text.split("<header", 1)[1].split("</header>")[0]
+        assert 'class="owned-switch" role="switch" aria-checked="true"' in text
+        assert 'title="Changes apply without asking"' in text
+        assert ">Owned</span>" in text
         engine = core.open_project(database.parent.parent)
         assert core.get_branch(engine, 2).owned
         cleared = client.post(
             "/branches/2/owned", data={"owned": "false"}, headers=HTMX
-        )
-        assert 'aria-pressed="false"' in cleared.get_data(as_text=True)
+        ).get_data(as_text=True)
+        assert 'role="switch" aria-checked="false"' in cleared
+        assert 'title="Changes ask first"' in cleared
+        assert ">Not owned</span>" in cleared
         assert not core.get_branch(engine, 2).owned
         engine.dispose()
 
@@ -1986,6 +1989,54 @@ class TestSetOwned:
 
         assert body.count('class="agent square-agent"') == 1
         assert "owned-badge" not in body
+
+
+class TestAgentRow:
+    def test_start_without_session(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert "Start session" in page
+        assert "Resume session" not in page
+
+    def test_resume_with_session(self, database: pathlib.Path) -> None:
+        engine = core.open_project(database.parent.parent)
+        core.link_session(engine, 2, "s1")
+        engine.dispose()
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert "Resume session" in page
+        assert "Start session" not in page
+
+    def test_proposed_panel_disables_switch_and_hides_session(
+        self, database: pathlib.Path
+    ) -> None:
+        _propose_rename(database)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert 'role="switch" aria-checked="false" disabled' in page
+        assert "session-button" not in page
+
+    def test_done_without_session_has_no_button(self, database: pathlib.Path) -> None:
+        _set(database, 4, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/4").text
+
+        assert "session-button" not in page
+
+    def test_owned_panel_strip(self, database: pathlib.Path) -> None:
+        _set(database, 2, owned=True)
+        client = web.create_app(database).test_client()
+
+        page = client.get("/branches/2").text
+
+        assert page.startswith('<div class="branch-panel owned"')
 
 
 class TestSetEstimate:

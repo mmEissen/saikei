@@ -5,12 +5,10 @@
     <header>
       <button type="button" class="status-trigger" popovertarget="status-menu" aria-haspopup="menu" aria-label="Status: doing"><span class="square n-doing"></span></button>
       <button type="button" class="estimate-trigger none" popovertarget="estimate-menu" aria-haspopup="menu" aria-label="Estimate: none" title="Not estimated">–</button>
-      <button type="button" class="owned-trigger" aria-pressed="false" aria-label="Owned" title="Not owned: changes ask first" hx-post="/branches/2/owned" hx-vals='{"owned": "true"}' hx-target="#panel"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></button>
       <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:5s, blur changed, keydown[key=='Enter']" hx-target="#save-status">
       <span class="id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>
     </header>
-    <p class="session"><button type="button" class="session-button" hx-post="/branches/2/session" hx-swap="none" hx-sync="this:drop"><span class="idle">Open session</span><span class="busy">Starting session…</span></button></p>
     <div id="status-menu" class="panel-menu" popover role="menu" aria-label="Status">
       <button type="button" role="menuitemradio" aria-checked="false" hx-post="/branches/2/status" hx-vals='{"status": "todo"}' hx-target="#panel"><span class="square n-todo"></span>todo</button>
       <button type="button" role="menuitemradio" aria-checked="true" hx-post="/branches/2/status" hx-vals='{"status": "doing"}' hx-target="#panel"><span class="square n-doing"></span>doing</button>
@@ -35,6 +33,11 @@
           <div class="new-child-line"><span class="square n-todo"></span><input class="new-child-field" name="title" placeholder="New sub-branch title" aria-label="New sub-branch" aria-describedby="new-child-hints" autocomplete="off" hx-post="/branches/2/children" hx-trigger="keydown[key=='Enter']" hx-target="#panel"></div>
           <p class="key-hints" id="new-child-hints"><kbd>↵</kbd> edit goal · <kbd>⇧</kbd><kbd>↵</kbd> add another</p>
         </div>
+      </dd>
+      <dt>Agent</dt>
+      <dd class="agent-row">
+        <button type="button" class="owned-switch" role="switch" aria-checked="false" title="Changes ask first" hx-post="/branches/2/owned" hx-vals='{"owned": "true"}' hx-target="#panel"><span class="knob"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></span><span>Not owned</span></button>
+        <button type="button" class="session-button" hx-post="/branches/2/session" hx-swap="none" hx-sync="this:drop"><svg class="chat" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z"/></svg><span class="idle">Start session</span><span class="busy">Starting session…</span></button>
       </dd>
     </dl>
     <section>
