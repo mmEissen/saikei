@@ -18,6 +18,13 @@ description: Use in a project that has a `.bonsai/` folder, before you run `bons
 - **Pruned:** A pruned branch is in the compost. You can restore it. Before you prune or restore a branch, load `bonsai:prune`.
 - **Threads:** Conversations between you and the user. Before you start or answer a thread, load `bonsai:comment`.
 
+## Owned branches
+
+The user can give a branch to a session. `bonsai show` prints `Owned: yes` on it, `Owned by #P` on its descendants, and `Held by agent X` on a sub-tree that a subagent holds.
+
+- **Applies at once:** Changes inside your owned branch apply at once; skip `bonsai commit`. Its own title and goal, designs and plans still ask the user.
+- **Subagents:** Tell each subagent to run `bonsai status N doing` on its sub-branch first; it holds that sub-tree until it stops.
+
 ## Commands
 
 ```
