@@ -2492,6 +2492,37 @@ class _FakeCode:
         return subprocess.CompletedProcess(args, self.returncode, "", self.stderr)
 
 
+class TestMedia:
+    def test_serves_image(self, database: pathlib.Path) -> None:
+        media = database.parent / "media" / "a"
+        media.mkdir(parents=True)
+        (media / "my plan.png").write_bytes(b"\x89PNG")
+
+        response = web.create_app(database).test_client().get("/media/a/my%20plan.png")
+
+        assert response.status_code == 200
+        assert response.mimetype == "image/png"
+        assert response.data == b"\x89PNG"
+        assert response.headers["Content-Security-Policy"] == "sandbox"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+    @pytest.mark.parametrize(
+        "name", ["../bonsai.db", "missing.png", "notes.txt", "link.png", "folder.png"]
+    )
+    def test_refuses(self, database: pathlib.Path, name: str) -> None:
+        media = database.parent / "media"
+        media.mkdir()
+        (media / "notes.txt").write_text("x")
+        (media / "folder.png").mkdir()
+        outside = database.parent.parent / "outside.png"
+        outside.write_bytes(b"x")
+        (media / "link.png").symlink_to(outside)
+
+        response = web.create_app(database).test_client().get(f"/media/{name}")
+
+        assert response.status_code == 404
+
+
 class TestOpen:
     def test_opens_file(
         self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch

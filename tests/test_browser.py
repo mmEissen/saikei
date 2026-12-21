@@ -1,3 +1,4 @@
+import base64
 import datetime
 import os
 import pathlib
@@ -1694,3 +1695,23 @@ def test_done_children_toggle_stays_open_across_panels(
     expect(
         page.locator(".branch-panel .done-children a[href='#branch-3']")
     ).to_be_visible()
+
+
+_PIXEL_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+
+
+def test_media_image_in_details_loads(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    media = database.parent / "media"
+    media.mkdir()
+    (media / "pixel.png").write_bytes(_PIXEL_PNG)
+    _set_branch(database, 2, details="![pixel](.bonsai/media/pixel.png)")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    image = page.locator(".branch-panel .details-view img")
+    expect(image).to_have_attribute("src", "/media/pixel.png")
+    expect(image).to_have_js_property("naturalWidth", 1)

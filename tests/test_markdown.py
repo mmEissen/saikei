@@ -106,3 +106,38 @@ def test_other_fence_is_code() -> None:
     html = markdown.render("```python\nx = 1\n```")
 
     assert html == '<pre><code class="language-python">x = 1\n</code></pre>\n'
+
+
+def test_media_image_served_from_media_route() -> None:
+    html = markdown.render("![plan](<.bonsai/media/my plan.png>)")
+
+    assert html == '<p><img src="/media/my%20plan.png" alt="plan" /></p>\n'
+
+
+def test_media_image_in_subfolder() -> None:
+    html = markdown.render("![p](.bonsai/media/a/b.png)")
+
+    assert '<img src="/media/a/b.png" alt="p" />' in html
+
+
+def test_web_image_kept() -> None:
+    html = markdown.render("![p](https://example.org/p.png)")
+
+    assert '<img src="https://example.org/p.png" alt="p" />' in html
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "docs/p.png",
+        "/etc/p.png",
+        ".bonsai/bonsai.db",
+        ".bonsai/media/../bonsai.db",
+        ".bonsai/media/",
+        "//example.org/p.png",
+    ],
+)
+def test_other_image_shows_alt_text(src: str) -> None:
+    html = markdown.render(f"![a <b>](<{src}>)")
+
+    assert html == "<p>a &lt;b&gt;</p>\n"

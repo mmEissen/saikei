@@ -203,6 +203,7 @@ body {
 }
 .markdown pre code { color: inherit; background: none; padding: 0; }
 .markdown pre.mermaid { background: none; text-align: center; }
+.markdown img { max-width: 100%; }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }

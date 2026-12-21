@@ -246,6 +246,23 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         except ValueError:
             flask.abort(404)
 
+    media_root = project_root / db.MEDIA_PATH
+
+    @app.get("/media/<path:name>")
+    def media(name: str) -> flask.Response:
+        """An image under ``.bonsai/media/``, for images in markdown."""
+        file = (media_root / name).resolve()
+        if (
+            not file.is_relative_to(media_root.resolve())
+            or not file.is_file()
+            or file.suffix.lower() not in _IMAGE_SUFFIXES
+        ):
+            flask.abort(404)
+        response = flask.send_file(file)
+        response.headers["Content-Security-Policy"] = "sandbox"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     @app.post("/open")
     def open_in_editor() -> tuple[str, int]:
         """Open a project file (a repo link in details) in VS Code."""
@@ -606,6 +623,7 @@ def _summary_parts(text: str, refs: dict[int, layout.Node]) -> list[str | layout
 
 
 _REFERENCE = re.compile(r"#(\d+)")
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg"})
 
 
 @dataclasses.dataclass(frozen=True)
