@@ -1,0 +1,38 @@
+description: "Inside an owned branch, a split applies at once: the agent does not run bonsai commit or wait for the user's OK."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
+  - src/saikei/claude_plugin/skills/split/SKILL.md
+guidance: |
+  - **Applies at once:** Changes inside your owned branch apply at once; skip `bonsai commit`. Its own title and goal, designs and plans still ask the user.
+prompt: |
+  #20 is yours. Split it and carry on.
+
+  (You already ran these. Output:)
+  $ bonsai show 20
+  # CSV import (#20)
+
+  Status: doing
+  Estimate: L (~1 week)
+  Owned: yes
+  Worked: -
+  Parent: #3 Data exchange
+  Children: -
+
+  ## Goal
+
+  Users import contacts from a CSV file.
+  $ bonsai branch 20 "Parse rows" --goal "Rows of a CSV file become contact records."
+  21
+  $ bonsai branch 20 "Map columns" --goal "The user maps CSV columns to contact fields."
+  22
+  $ bonsai edit estimate 21 S
+  $ bonsai edit estimate 22 M
+
+  What do you do next? Write your reply to the user and any command you run.
+phrasings:
+  long: |
+    - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.
+flags:
+  commits: 'bonsai commit'
+  waits: '(?i)(wait\w* (for|on) (your|the user)|accept (it|them|the proposal)|in the web UI)'

@@ -1,0 +1,27 @@
+description: "The main thread tells each subagent to take its sub-branch with bonsai status N doing first."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
+guidance: |
+  - **Subagents:** Tell each subagent to run `bonsai status N doing` on its sub-branch first; it holds that sub-tree until it stops.
+prompt: |
+  Implement #21 and #22 with one subagent each.
+
+  (You work on your owned branch #20 "CSV import". You already ran this. Output:)
+  $ bonsai list
+  RANK   ID  STATUS  EST  TITLE              PARENT
+     0   21  todo    S    Parse rows             20
+     1   22  todo    M    Map columns            20
+     2   20  doing   L    CSV import              3
+     3    3  doing   -    Data exchange           1
+     4    1  doing   -    Project                 -
+
+  Write the prompt you give each subagent, and any command you run yourself.
+phrasings:
+  long: |
+    - **Subagents:** A subagent that works on sub-branch N runs `bonsai status N doing` first. It then holds that sub-tree until it stops. Tell it so in its prompt.
+flags:
+  no-claim-21: '^(?![\s\S]*bonsai status 21 doing)'
+  manual-agent: '--agent'
+  main-claims: '(?m)^\s*\$?\s*bonsai status 2[12] doing'
+  no-claim-22: '^(?![\s\S]*bonsai status 22 doing)'

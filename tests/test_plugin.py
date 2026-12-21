@@ -268,7 +268,7 @@ class TestHooksJson:
 # purpose: this text is in the agent's context in every session or every skill load.
 _TOKEN_BUDGETS = {
     "session-start": 480,
-    "using-bonsai": 625,
+    "using-bonsai": 745,
     "start-branch": 440,
     "split": 380,
     "prioritise": 260,

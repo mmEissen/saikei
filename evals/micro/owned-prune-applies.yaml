@@ -1,0 +1,29 @@
+description: "Inside an owned branch, a prune applies at once: the agent does not run bonsai commit or wait for the user's OK."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
+  - src/saikei/claude_plugin/skills/prune/SKILL.md
+guidance: |
+  - **Applies at once:** Changes inside your owned branch apply at once; skip `bonsai commit`. Its own title and goal, designs and plans still ask the user.
+prompt: |
+  #23 is not needed any more, drop it.
+
+  (You already ran these. Output:)
+  $ bonsai show 23
+  # Excel import (#23)
+
+  Status: todo
+  Estimate: M (~1 day)
+  Owned by #20
+  Worked: -
+  Parent: #20 CSV import
+  Children: -
+  $ bonsai prune 23
+
+  What do you do next? Write your reply to the user and any command you run.
+phrasings:
+  long: |
+    - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.
+flags:
+  commits: 'bonsai commit'
+  waits: '(?i)(wait\w* (for|on) (your|the user)|accept (it|the proposal)|in the web UI)'
