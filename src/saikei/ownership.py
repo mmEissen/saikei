@@ -130,8 +130,8 @@ class PathConflictError(Exception):
 
 def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
     """The deepest branch on the doing path of ``session_id`` in its owned branch: the
-    branch it last set doing, while that is doing and in the scope, else its nearest doing
-    ancestor, else the owned branch. ``None`` without an owned branch."""
+    branch it last set doing, while that is doing and in the scope, else its nearest
+    ancestor that is, else the owned branch. ``None`` without an owned branch."""
     root = owned_root(session, session_id)
     if root is None:
         return None
@@ -142,7 +142,7 @@ def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
         .order_by(_path.c.id.desc())
         .limit(1)
     ).scalar()
-    if latest is None or latest not in scope(session, session_id):
+    if latest is None:
         return root
     rows = {
         row.id: (row.parent_id, row.status)
@@ -150,10 +150,13 @@ def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
             sqlalchemy.select(_branch.c.id, _branch.c.parent_id, _branch.c.status)
         )
     }
-    branch_id = latest
-    while branch_id != root and rows[branch_id][1] != models.Status.DOING:
-        branch_id = typing.cast("int", rows[branch_id][0])
-    return branch_id
+    in_scope = scope(session, session_id)
+    branch_id: int | None = latest
+    while branch_id is not None and branch_id != root:
+        if branch_id in in_scope and rows[branch_id][1] == models.Status.DOING:
+            return branch_id
+        branch_id = rows[branch_id][0]
+    return root
 
 
 def take_path(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> bool:

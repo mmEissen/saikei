@@ -389,3 +389,13 @@ def test_owned_doing_with_moves_applies(working: sqlalchemy.Engine) -> None:
     assert _draft_size(working) is None
     assert _branch(working, 5).status is DOING
     assert _current(working) == 5
+
+
+def test_pruned_current_falls_back_to_doing_ancestor(
+    working: sqlalchemy.Engine,
+) -> None:
+    core.set_status(working, 6, DOING, session_id=S)
+
+    _owned(working, "prune_branch", branch_id=6)
+
+    assert _current(working) == 4
