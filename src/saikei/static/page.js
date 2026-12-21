@@ -83,6 +83,10 @@
   });
 
   let fromBottom = null;
+  let doneChildrenOpen = false;
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches && event.target.matches(".branch-panel .done-children")) doneChildrenOpen = event.target.open;
+  }, true);
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id === "tree") {
       fromBottom = scroller.scrollHeight - scroller.scrollTop;
@@ -108,6 +112,8 @@
       else if (!id) closePanel();
       else history.replaceState(null, "", `#branch-${id}`);
       markSelected();
+      const doneChildren = panel.querySelector(".done-children");
+      if (doneChildren) doneChildren.open = doneChildrenOpen;
       // The server marks where to continue: a field after creating a sub-branch (cursor at
       // the end), or the Confirm button of a status change.
       const next = panel.querySelector("[data-autofocus]");
@@ -847,6 +853,57 @@
   }
   document.body.addEventListener("htmx:afterSwap", (event) => drawDiagrams(event.target));
   drawDiagrams(document);
+
+  const markdownFields = ".branch-panel .details-field, .branch-panel .comment-field";
+  function imageFiles(transfer) {
+    return transfer ? [...transfer.files].filter((file) => file.type.startsWith("image/")) : [];
+  }
+  async function insertImages(field, files) {
+    field.focus();
+    for (const file of files) {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/media", { method: "POST", headers: { "HX-Request": "true" }, body });
+      const answer = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showSaveError(answer.error || `Upload failed (${response.status})`);
+        return;
+      }
+      const alt = file.name.replace(/\.[^.]*$/, "").replace(/[\[\]]/g, "");
+      field.setRangeText(`![${alt}](${answer.path})\n`, field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  document.addEventListener("dragover", (event) => {
+    if (event.target.closest && event.target.closest(markdownFields) && event.dataTransfer.types.includes("Files")) {
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("drop", (event) => {
+    const field = event.target.closest && event.target.closest(markdownFields);
+    const files = imageFiles(event.dataTransfer);
+    if (!field || !files.length) return;
+    event.preventDefault();
+    insertImages(field, files);
+  });
+  document.addEventListener("paste", (event) => {
+    const field = event.target.closest && event.target.closest(markdownFields);
+    const files = imageFiles(event.clipboardData);
+    if (!field || !files.length) return;
+    event.preventDefault();
+    insertImages(field, files);
+  });
+
+  const lightbox = document.querySelector("dialog.lightbox");
+  document.addEventListener("click", (event) => {
+    const item = event.target.closest && event.target.closest(".markdown img, .markdown pre.mermaid svg");
+    if (!item || item.closest("a")) return;
+    const copy = item.cloneNode(true);
+    copy.removeAttribute("style");
+    lightbox.querySelector(".lightbox-content").replaceChildren(copy);
+    lightbox.showModal();
+  });
+  lightbox.addEventListener("click", () => lightbox.close());
 
   const match = /^#branch-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });

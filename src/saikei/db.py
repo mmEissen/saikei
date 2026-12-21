@@ -18,6 +18,7 @@ import sqlalchemy.orm
 from saikei import history, models, spans
 
 DATABASE_PATH = pathlib.PurePath(".bonsai", "bonsai.db")
+MEDIA_PATH = DATABASE_PATH.parent / "media"
 
 
 class ProjectNotFoundError(Exception):

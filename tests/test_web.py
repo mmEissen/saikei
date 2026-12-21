@@ -1,7 +1,9 @@
 import collections.abc
 import datetime
+import hashlib
 import html
 import html.parser
+import io
 import os
 import pathlib
 import re
@@ -1236,6 +1238,27 @@ class TestNewChildField:
         assert "new-child-field" not in body
         assert "–" in _children_entry(body)
 
+    def test_done_children_collapsed_above_open_ones(
+        self, database: pathlib.Path
+    ) -> None:
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        children = _children_entry(client.get("/branches/1").get_data(as_text=True))
+
+        done, rest = children.split("</details>", 1)
+        assert '<details class="done-children"><summary>1 done</summary>' in done
+        assert 'href="#branch-3"' in done
+        assert 'href="#branch-2"' not in done
+        assert 'href="#branch-2"' in rest
+
+    def test_no_done_children_no_toggle(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/1").get_data(as_text=True)
+
+        assert "done-children" not in body
+
 
 class TestAddChildKeepsFocus:
     def test_happy_path(self, database: pathlib.Path) -> None:
@@ -2023,13 +2046,13 @@ class TestAgentRow:
 
         assert "session-button" not in page
 
-    def test_owned_panel_strip(self, database: pathlib.Path) -> None:
+    def test_owned_panel_has_no_top_line(self, database: pathlib.Path) -> None:
         _set(database, 2, owned=True)
         client = web.create_app(database).test_client()
 
         page = client.get("/branches/2").text
 
-        assert page.startswith('<div class="branch-panel owned"')
+        assert page.startswith('<div class="branch-panel" ')
 
 
 class TestSetEstimate:
@@ -2469,6 +2492,105 @@ class _FakeCode:
     ) -> subprocess.CompletedProcess[str]:
         self.calls.append(args)
         return subprocess.CompletedProcess(args, self.returncode, "", self.stderr)
+
+
+class TestMedia:
+    def test_serves_image(self, database: pathlib.Path) -> None:
+        media = database.parent / "media" / "a"
+        media.mkdir(parents=True)
+        (media / "my plan.png").write_bytes(b"\x89PNG")
+
+        response = web.create_app(database).test_client().get("/media/a/my%20plan.png")
+
+        assert response.status_code == 200
+        assert response.mimetype == "image/png"
+        assert response.data == b"\x89PNG"
+        assert response.headers["Content-Security-Policy"] == "sandbox"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+    @pytest.mark.parametrize(
+        "name", ["../bonsai.db", "missing.png", "notes.txt", "link.png", "folder.png"]
+    )
+    def test_refuses(self, database: pathlib.Path, name: str) -> None:
+        media = database.parent / "media"
+        media.mkdir()
+        (media / "notes.txt").write_text("x")
+        (media / "folder.png").mkdir()
+        outside = database.parent.parent / "outside.png"
+        outside.write_bytes(b"x")
+        (media / "link.png").symlink_to(outside)
+
+        response = web.create_app(database).test_client().get(f"/media/{name}")
+
+        assert response.status_code == 404
+
+
+def _upload(
+    database: pathlib.Path, name: str, data: bytes, headers: dict[str, str] = HTMX
+) -> werkzeug.test.TestResponse:
+    return (
+        web.create_app(database)
+        .test_client()
+        .post(
+            "/media",
+            data={"file": (io.BytesIO(data), name)},
+            headers=headers,
+            content_type="multipart/form-data",
+        )
+    )
+
+
+class TestUploadMedia:
+    def test_saves_image(self, database: pathlib.Path) -> None:
+        response = _upload(database, "My Plan.PNG", b"\x89PNG")
+
+        digest = hashlib.sha256(b"\x89PNG").hexdigest()[:8]
+        path = f".bonsai/media/My_Plan-{digest}.png"
+        assert response.status_code == 200
+        assert response.json == {"path": path}
+        assert (database.parent.parent / path).read_bytes() == b"\x89PNG"
+
+    def test_same_image_twice_one_file(self, database: pathlib.Path) -> None:
+        first = _upload(database, "a.png", b"x").json
+        second = _upload(database, "a.png", b"x").json
+
+        assert first == second
+        assert len(list((database.parent / "media").iterdir())) == 1
+
+    def test_different_images_same_name(self, database: pathlib.Path) -> None:
+        first = _upload(database, "a.png", b"x").json
+        second = _upload(database, "a.png", b"y").json
+
+        assert first != second
+
+    @pytest.mark.parametrize("name", ["../../../x.png", ".hidden.png", "<>.png"])
+    def test_cleans_name(self, database: pathlib.Path, name: str) -> None:
+        response = _upload(database, name, b"x").get_data(as_text=True)
+
+        assert re.fullmatch(
+            r'\{"path":"\.bonsai/media/[A-Za-z0-9_.-]+-[0-9a-f]{8}\.png"\}\n', response
+        )
+
+    @pytest.mark.parametrize("name", ["notes.txt", "image", "evil.html"])
+    def test_refuses_non_image(self, database: pathlib.Path, name: str) -> None:
+        response = _upload(database, name, b"x")
+
+        assert response.status_code == 422
+        assert response.json == {
+            "error": "Not an image: png, jpg, gif, webp, avif, svg"
+        }
+        assert not (database.parent / "media").exists()
+
+    def test_refuses_too_large(self, database: pathlib.Path) -> None:
+        response = _upload(database, "big.png", b"x" * (10 * 1024 * 1024 + 1))
+
+        assert response.status_code == 422
+        assert response.json == {"error": "Image larger than 10 MB"}
+
+    def test_needs_htmx_header(self, database: pathlib.Path) -> None:
+        response = _upload(database, "a.png", b"x", headers={})
+
+        assert response.status_code == 403
 
 
 class TestOpen:

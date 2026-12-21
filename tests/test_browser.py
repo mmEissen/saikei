@@ -1,3 +1,4 @@
+import base64
 import datetime
 import os
 import pathlib
@@ -1674,3 +1675,126 @@ def test_keyboard_focus_visible_on_new_buttons(
         page.keyboard.press("Tab")
         expect(target).to_be_focused()
         assert target.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+
+
+def test_done_children_toggle_stays_open_across_panels(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_branch(database, 3, status=models.Status.DONE)
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="1"]').click()
+    done = page.locator(".branch-panel .done-children")
+    expect(done.locator('a[href="#branch-3"]')).to_be_hidden()
+
+    done.locator("summary").click()
+    expect(done.locator('a[href="#branch-3"]')).to_be_visible()
+    page.locator('a.branch[data-branch-id="2"]').click()
+    expect(page.locator(".branch-panel .title-field")).to_have_value("A")
+    page.locator('a.branch[data-branch-id="1"]').click()
+
+    expect(
+        page.locator(".branch-panel .done-children a[href='#branch-3']")
+    ).to_be_visible()
+
+
+_PIXEL_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+
+
+def test_media_image_in_details_loads(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    media = database.parent / "media"
+    media.mkdir()
+    (media / "pixel.png").write_bytes(_PIXEL_PNG)
+    _set_branch(database, 2, details="![pixel](.bonsai/media/pixel.png)")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    image = page.locator(".branch-panel .details-view img")
+    expect(image).to_have_attribute("src", "/media/pixel.png")
+    expect(image).to_have_js_property("naturalWidth", 1)
+
+
+def test_click_image_enlarges_in_dialog(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    media = database.parent / "media"
+    media.mkdir()
+    (media / "pixel.png").write_bytes(_PIXEL_PNG)
+    _set_branch(database, 2, details="![pixel](.bonsai/media/pixel.png)")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    page.locator(".branch-panel .details-view img").click()
+
+    lightbox = page.locator("dialog.lightbox")
+    expect(lightbox).to_be_visible()
+    expect(lightbox.locator('img[src="/media/pixel.png"]')).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(lightbox).to_be_hidden()
+
+
+def test_click_diagram_enlarges_in_dialog(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_branch(database, 2, details="```mermaid\ngraph TD\n  A --> B\n```")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    page.locator(".branch-panel .details-view pre.mermaid svg").click()
+
+    lightbox = page.locator("dialog.lightbox")
+    expect(lightbox.locator("svg .node")).to_have_count(2)
+    lightbox.click()
+    expect(lightbox).to_be_hidden()
+
+
+_DROP_IMAGE = """([field, kind, bytes]) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "pixel.png", { type: "image/png" }));
+    const event = kind === "drop"
+        ? new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true })
+        : new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true });
+    document.querySelector(field).dispatchEvent(event);
+}"""
+
+
+def test_drop_image_on_details_uploads_and_inserts(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+    page.locator(".branch-panel .edit-details").click()
+    field = page.locator(".branch-panel .details-field")
+    expect(field).to_be_visible()
+
+    page.evaluate(
+        _DROP_IMAGE, [".branch-panel .details-field", "drop", list(_PIXEL_PNG)]
+    )
+
+    expect(field).to_have_value(
+        re.compile(r"^!\[pixel\]\(\.bonsai/media/pixel-[0-9a-f]{8}\.png\)\n$")
+    )
+    page.locator(".branch-panel .goal-field").focus()
+    image = page.locator(".branch-panel .details-view img")
+    expect(image).to_have_js_property("naturalWidth", 1)
+
+
+def test_paste_image_in_new_thread_inserts(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+    field = page.get_by_label("New thread")
+    field.fill("look: ")
+
+    page.evaluate(
+        _DROP_IMAGE,
+        ['.branch-panel [aria-label="New thread"]', "paste", list(_PIXEL_PNG)],
+    )
+
+    expect(field).to_have_value(
+        re.compile(r"^look: !\[pixel\]\(\.bonsai/media/pixel-[0-9a-f]{8}\.png\)\n$")
+    )

@@ -142,7 +142,6 @@ body {
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
 .branch-panel header .id { font-size: .85em; }
-.branch-panel.owned { border-top: 3px solid var(--doing); }
 .branch-panel .agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .branch-panel .owned-switch, .branch-panel .session-button {
   font: inherit; font-size: .9em; display: inline-flex; align-items: center; gap: 5px;
@@ -203,6 +202,14 @@ body {
 }
 .markdown pre code { color: inherit; background: none; padding: 0; }
 .markdown pre.mermaid { background: none; text-align: center; }
+.markdown img { max-width: 100%; }
+.markdown img, .markdown pre.mermaid svg { cursor: zoom-in; }
+.lightbox { max-width: 95vw; max-height: 95vh; padding: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: zoom-out; }
+.lightbox::backdrop { background: rgb(0 0 0 / .6); }
+.lightbox-content img { display: block; max-width: calc(95vw - 50px); max-height: calc(95vh - 50px); }
+.lightbox-content svg { display: block; width: calc(95vw - 50px); height: calc(95vh - 50px); }
+.lightbox-close { position: absolute; top: 2px; right: 6px; padding: 0 4px; border: none; background: none; color: var(--muted); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.lightbox-close:hover, .lightbox-close:focus-visible { color: var(--fg); }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }
@@ -230,6 +237,8 @@ body {
   font: inherit; font-size: 10px; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .add-child:hover, .branch-panel .add-child:focus-visible { color: var(--fg); }
+.branch-panel .done-children summary { width: fit-content; font-size: 10px; color: var(--muted); cursor: pointer; }
+.branch-panel .done-children summary:hover, .branch-panel .done-children summary:focus-visible { color: var(--fg); }
 .branch-panel .key-hints { margin: 2px 0 0; font-size: .75em; color: var(--muted); }
 .branch-panel kbd {
   font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;

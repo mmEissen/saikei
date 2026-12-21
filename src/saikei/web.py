@@ -3,6 +3,7 @@
 import collections.abc
 import dataclasses
 import errno
+import hashlib
 import ipaddress
 import os
 import pathlib
@@ -19,6 +20,7 @@ import flask
 import markupsafe
 import sqlalchemy
 import werkzeug.serving
+import werkzeug.utils
 
 from saikei import core, db, history, layout, markdown, models, proposals
 
@@ -245,6 +247,46 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return models.Document(document)
         except ValueError:
             flask.abort(404)
+
+    media_root = project_root / db.MEDIA_PATH
+
+    @app.get("/media/<path:name>")
+    def media(name: str) -> flask.Response:
+        """An image under ``.bonsai/media/``, for images in markdown."""
+        file = (media_root / name).resolve()
+        if (
+            not file.is_relative_to(media_root.resolve())
+            or not file.is_file()
+            or file.suffix.lower() not in _IMAGE_SUFFIXES
+        ):
+            flask.abort(404)
+        response = flask.send_file(file)
+        response.headers["Content-Security-Policy"] = "sandbox"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.post("/media")
+    def upload_media() -> flask.Response | tuple[flask.Response, int]:
+        """Save an uploaded image under ``.bonsai/media/``; answer its repo path."""
+        flask.request.max_content_length = _MAX_IMAGE_BYTES + 64 * 1024
+        upload = flask.request.files.get("file")
+        if upload is None:
+            flask.abort(400)
+        name = pathlib.PurePath(upload.filename or "")
+        suffix = name.suffix.lower()
+        if suffix not in _IMAGE_SUFFIXES:
+            kinds = ", ".join(s.removeprefix(".") for s in _IMAGE_SUFFIXES_SHOWN)
+            return flask.jsonify(error=f"Not an image: {kinds}"), 422
+        data = upload.read(_MAX_IMAGE_BYTES + 1)
+        if len(data) > _MAX_IMAGE_BYTES:
+            return flask.jsonify(error="Image larger than 10 MB"), 422
+        stem = werkzeug.utils.secure_filename(name.stem) or "image"
+        digest = hashlib.sha256(data).hexdigest()[:8]
+        file = media_root / f"{stem}-{digest}{suffix}"
+        media_root.mkdir(parents=True, exist_ok=True)
+        if not file.exists():
+            file.write_bytes(data)
+        return flask.jsonify(path=file.relative_to(project_root).as_posix())
 
     @app.post("/open")
     def open_in_editor() -> tuple[str, int]:
@@ -606,6 +648,9 @@ def _summary_parts(text: str, refs: dict[int, layout.Node]) -> list[str | layout
 
 
 _REFERENCE = re.compile(r"#(\d+)")
+_IMAGE_SUFFIXES_SHOWN = (".png", ".jpg", ".gif", ".webp", ".avif", ".svg")
+_IMAGE_SUFFIXES = frozenset({*_IMAGE_SUFFIXES_SHOWN, ".jpeg"})
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
 @dataclasses.dataclass(frozen=True)
