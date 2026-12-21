@@ -2044,13 +2044,13 @@ class TestAgentRow:
 
         assert "session-button" not in page
 
-    def test_owned_panel_strip(self, database: pathlib.Path) -> None:
+    def test_owned_panel_has_no_top_line(self, database: pathlib.Path) -> None:
         _set(database, 2, owned=True)
         client = web.create_app(database).test_client()
 
         page = client.get("/branches/2").text
 
-        assert page.startswith('<div class="branch-panel owned"')
+        assert page.startswith('<div class="branch-panel" ')
 
 
 class TestSetEstimate:

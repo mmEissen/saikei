@@ -142,7 +142,6 @@ body {
 .title-field:focus, .goal-field:focus, .details-field:focus, .new-child-field:focus { border-color: var(--todo); outline: none; }
 .title-field { flex: 1; min-width: 0; font-size: 1.1em; font-weight: 700; }
 .branch-panel header .id { font-size: .85em; }
-.branch-panel.owned { border-top: 3px solid var(--doing); }
 .branch-panel .agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .branch-panel .owned-switch, .branch-panel .session-button {
   font: inherit; font-size: .9em; display: inline-flex; align-items: center; gap: 5px;
