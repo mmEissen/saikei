@@ -21,6 +21,7 @@ import markupsafe
 import sqlalchemy
 import werkzeug.serving
 import werkzeug.utils
+from werkzeug import _reloader
 
 from saikei import core, db, history, layout, markdown, models, proposals
 
@@ -781,11 +782,19 @@ def bind(
 
     The server never runs in debug mode, whatever ``FLASK_DEBUG`` says: the UI has no auth.
 
+    In the child of ``serve``'s reloader it serves on the socket its parent bound.
+
     Raises
     ------
     PortInUseError
         ``port`` was given and is in use.
     """
+    app = create_app(database)
+    app.debug = False
+    if werkzeug.serving.is_running_from_reloader():
+        return werkzeug.serving.make_server(
+            host, 0, app, threaded=True, fd=int(os.environ["WERKZEUG_SERVER_FD"])
+        )
     try:
         listening = _listen(host, DEFAULT_PORT if port is None else port)
     except OSError as error:
@@ -794,12 +803,27 @@ def bind(
         if port is not None:
             raise PortInUseError(port) from error
         listening = _listen(host, 0)
-    app = create_app(database)
-    app.debug = False
     with listening:
         return werkzeug.serving.make_server(
             host, listening.getsockname()[1], app, threaded=True, fd=listening.fileno()
         )
+
+
+def serve(server: werkzeug.serving.BaseWSGIServer, *, reload: bool) -> None:
+    """Serve ``server`` until stopped. With ``reload``, restart on a change to a loaded
+    module or a template: this process watches and a child process serves on the same
+    socket, so the URL stays the same.
+    """
+    if not reload:
+        server.serve_forever()
+        return
+    server.socket.set_inheritable(True)
+    os.environ["WERKZEUG_SERVER_FD"] = str(server.fileno())
+    templates = pathlib.Path(__file__).parent / "templates"
+    _reloader.run_with_reloader(
+        server.serve_forever,
+        extra_files=[str(path) for path in templates.rglob("*") if path.is_file()],
+    )
 
 
 def _listen(host: str, port: int) -> socket.socket:
