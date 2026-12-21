@@ -3201,6 +3201,28 @@ class TestSpanFollowsClaim:
             assert {row["table"] for row in change.rows} == {"branch"}
 
 
+def _own(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == branch_id)
+            .values(owned=True, session_id=session_id, status=DOING)
+        )
+
+
+class TestSpanFollowsPath:
+    def test_turn_splits_on_path_change(self, tree_engine: sqlalchemy.Engine) -> None:
+        _own(tree_engine, 2, "s1")
+        core.start_turn(tree_engine, "s1")
+
+        _set_status(tree_engine, 4, DOING, session_id="s1")
+
+        assert [(s.branch_id, s.ended_at is None) for s in _spans(tree_engine)] == [
+            (2, False),
+            (4, True),
+        ]
+
+
 def _add_span(
     engine: sqlalchemy.Engine,
     branch_id: int,

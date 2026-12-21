@@ -15,7 +15,7 @@ import sqlalchemy
 import sqlalchemy.dialects.sqlite
 import sqlalchemy.orm
 
-from saikei import models, prices, transcript
+from saikei import models, ownership, prices, transcript
 
 _logger = logging.getLogger(__name__)
 
@@ -24,7 +24,12 @@ _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
 
 
 def _target(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
-    """The branch ``session_id`` claimed, if any."""
+    """The branch the main thread of ``session_id`` works on: the deepest branch on its
+    doing path in its owned branch (``ownership.current``), else the branch it claimed, if
+    any."""
+    current = ownership.current(session, session_id)
+    if current is not None:
+        return current
     return session.connection().scalar(
         sqlalchemy.select(_branch.c.id).where(_branch.c.session_id == session_id)
     )
@@ -278,13 +283,15 @@ def claim(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> N
 
 
 def follow_claims(session: sqlalchemy.orm.Session) -> None:
-    """Move running turns to the branch their session claimed. Close each open span on
-    another branch and, if the session holds a branch, continue the turn there.
+    """Record changed doing paths (``ownership.sync_paths``), then move running turns to
+    the branch their session works on (``_target``). Close each open span on another
+    branch and, if the session holds a branch, continue the turn there.
 
     Registered before each commit of a locked session, so every write that changes statuses
     (CLI, web, undo and redo) credits the rest of the turn to the right branch.
     """
     session.flush()
+    ownership.sync_paths(session)
     connection = session.connection()
     moved = [
         (row.id, row.session_id, target)
