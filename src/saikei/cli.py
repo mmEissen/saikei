@@ -33,8 +33,11 @@ _FREE_TEXT = {"ignore_unknown_options": True}
 
 
 @click.group()
-def main() -> None:
+@click.option("--agent", "agent_id", hidden=True, default=None)
+@click.pass_context
+def main(context: click.Context, agent_id: str | None) -> None:
     """Manage a project tree together with an AI agent."""
+    context.obj = agent_id
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
@@ -91,6 +94,15 @@ DRAFT_HINT = (
 )
 
 
+def _holder() -> tuple[str | None, str | None]:
+    """The Claude Code session calling, and the subagent of it (``--agent``, passed by
+    the plugin's PreToolUse hook); ``None`` for what is not known."""
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    context = click.get_current_context(silent=True)
+    agent_id = None if context is None else context.find_root().obj
+    return session_id, agent_id if isinstance(agent_id, str) else None
+
+
 def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bool:
     """Add the change to the draft proposal when it asks first or a draft is open, and
     print what a direct run prints (on stdout) and, on stderr, that it is drafted (for
@@ -101,10 +113,9 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
     Errors of an invalid change come through as the operation raises them.
     """
     try:
+        session_id, agent_id = _holder()
         drafted = proposals.draft_if_needed(
-            engine,
-            proposals.Step(operation, arguments),
-            os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
+            engine, proposals.Step(operation, arguments), session_id, agent_id
         )
     except (proposals.ProposalWaitingError, proposals.DraftBrokenError) as error:
         raise click.ClickException(str(error)) from error
@@ -315,12 +326,12 @@ def status(branch_id: int, status: str) -> None:
     and doing that moves branches or sets branches back to todo, go into the draft
     proposal (see `bonsai commit`); so does every status while a draft is open.
     """
-    session_id = (
-        os.environ.get("CLAUDE_CODE_SESSION_ID") or None
-        if status == models.Status.DOING.value
-        else None
+    session_id, agent_id = (
+        _holder() if status == models.Status.DOING.value else (None, None)
     )
-    claim = {} if session_id is None else {"session_id": session_id}
+    claim: dict[str, str] = {} if session_id is None else {"session_id": session_id}
+    if session_id is not None and agent_id is not None:
+        claim["agent_id"] = agent_id
     engine = _open_project()
     try:
         if not _draft(
@@ -335,6 +346,8 @@ def status(branch_id: int, status: str) -> None:
         core.BranchClaimedError,
         core.SessionBusyError,
         ownership.PathConflictError,
+        ownership.HeldByAgentError,
+        ownership.OwnedBranchClaimError,
     ) as error:
         raise click.ClickException(str(error)) from error
     finally:
@@ -492,6 +505,7 @@ def _format_branch(details: core.BranchDetails) -> str:
         f"Estimate: {_format_estimate(details.estimate)}\n"
         + ("Owned: yes\n" if details.owned else "")
         + (f"Owned by #{details.owned_by}\n" if details.owned_by else "")
+        + (f"Held by agent {details.held_by}\n" if details.held_by else "")
         + _format_document("Design", details.design)
         + _format_document("Plan", details.plan)
         + f"Worked: {core.format_work(details.worked, details.tokens, details.cost)}\n"

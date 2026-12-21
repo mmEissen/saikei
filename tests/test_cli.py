@@ -2145,6 +2145,30 @@ class TestOwnedChanges:
         assert "\nEstimate: -\nOwned by #2\n" in below
         assert "Owned" not in other
 
+    def test_agent_option_takes_subtree(
+        self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = db.open_database(tree)
+        core.set_status(engine, 2, models.Status.DOING, session_id="s1")
+        core.set_owned(engine, 2, True)
+        engine.dispose()
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(cli.main, ["--agent=a", "status", "4", "doing"])
+
+        assert result.exit_code == 0
+        assert "\nHeld by agent a\n" in runner.invoke(cli.main, ["show", "4"]).output
+        assert "Held by" not in runner.invoke(cli.main, ["show", "2"]).output
+        refused = runner.invoke(cli.main, ["status", "4", "doing"])
+        assert refused.exit_code == 1
+        assert "#4 is held by subagent a until it stops" in refused.output
+
+    def test_agent_option_hidden(self) -> None:
+        result = click.testing.CliRunner().invoke(cli.main, ["--help"])
+
+        assert "--agent" not in result.output
+
     def test_second_doing_path_refused(
         self, tree: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

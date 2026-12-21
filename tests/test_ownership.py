@@ -553,3 +553,45 @@ def test_agent_cannot_take_owned_branch(engine: sqlalchemy.Engine) -> None:
 
     assert _claims(engine) == []
     assert _branch(engine, 2).status is models.Status.TODO
+
+
+def _as_agent(
+    engine: sqlalchemy.Engine, operation: str, agent_id: str | None, **arguments: object
+) -> proposals.Drafted | proposals.Applied | None:
+    return proposals.draft_if_needed(
+        engine, proposals.Step(operation, arguments), S, agent_id
+    )
+
+
+def test_agent_create_inside_claim_applies(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", "a", parent_id=6, title="New")
+
+    assert isinstance(result, proposals.Applied)
+    assert _branch(engine, int(result.output)).parent_id == 6
+    assert _draft_size(engine) is None
+
+
+def test_agent_create_outside_claim_asks(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", "a", parent_id=5, title="New")
+
+    assert isinstance(result, proposals.Drafted)
+
+
+def test_main_thread_inside_claim_asks(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", None, parent_id=6, title="New")
+
+    assert isinstance(result, proposals.Drafted)
+
+
+def test_clear_owned_ends_claims(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    core.set_owned(engine, 2, False)
+
+    assert _claims(engine) == [("a", 4, False)]

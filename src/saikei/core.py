@@ -1301,6 +1301,8 @@ class BranchDetails:
     owned: bool = False
     owned_by: int | None = None
     """The nearest owned ancestor: its session changes this branch without asking."""
+    held_by: str | None = None
+    """The subagent whose running claim covers the branch."""
     design: DocumentView | None = None
     plan: DocumentView | None = None
 
@@ -1477,6 +1479,7 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         session_id=branch.session_id,
         owned=branch.owned,
         owned_by=ownership.owned_ancestor(session, branch.id),
+        held_by=_held_agent(session, branch.id),
         design=None
         if branch.design_path is None or branch.design_state is None
         else DocumentView(branch.design_path, branch.design_state, None),
@@ -1731,10 +1734,16 @@ def _waiting_document(
     return branch
 
 
+def _held_agent(session: sqlalchemy.orm.Session, branch_id: int) -> str | None:
+    held = ownership.held_by(session, branch_id)
+    return None if held is None else held[1]
+
+
 def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
     """Mark a branch owned, or not: the session of an owned branch changes the branch and
     its descendants without asking. Marking it owned unlinks the sessions of its
-    descendants (``notes.note`` tells them).
+    descendants (``notes.note`` tells them); marking it not owned ends the claims of
+    subagents below it.
 
     Raises
     ------
@@ -1745,6 +1754,8 @@ def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
     with db.write_session(engine, label) as session:
         branch = _editable_branch(session, branch_id)
         branch.owned = owned
+        if not owned:
+            ownership.end_claims(session, branch_id)
         if owned:
             every = list(session.scalars(sqlalchemy.select(models.Branch)))
             by_id = {b.id: b for b in every}

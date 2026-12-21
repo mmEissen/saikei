@@ -609,17 +609,18 @@ def _outside_kept(
 
 
 def _apply_owned(
-    engine: sqlalchemy.Engine, step: Step, session_id: str
+    engine: sqlalchemy.Engine, step: Step, session_id: str, agent_id: str | None
 ) -> Applied | None:
-    """Apply ``step`` at once if ``session_id`` owns what it changes and nothing outside
-    the owned branch changes; ``None`` otherwise, with nothing changed."""
+    """Apply ``step`` at once if the holder (``session_id``, and ``agent_id`` for a
+    subagent) owns what it changes and nothing outside its scope changes; ``None``
+    otherwise, with nothing changed."""
     summary = _operation(step.operation).summary(step.arguments)
     label = summary[:1].lower() + summary[1:]
     with db.batch(engine, label) as session:
         root = ownership.owned_root(session, session_id)
         if root is None:
             return None
-        scope = ownership.scope(session, session_id)
+        scope = ownership.scope(session, session_id, agent_id)
         if not covers(scope, root, step):
             return None
         before = _snapshot(session)
@@ -629,7 +630,7 @@ def _apply_owned(
             raise failed.error from None
         after = _snapshot(session)
         if not _outside_kept(
-            before, after, scope | ownership.scope(session, session_id)
+            before, after, scope | ownership.scope(session, session_id, agent_id)
         ):
             session.rollback()
             return None
@@ -638,14 +639,18 @@ def _apply_owned(
 
 
 def draft_if_needed(
-    engine: sqlalchemy.Engine, step: Step, session_id: str | None = None
+    engine: sqlalchemy.Engine,
+    step: Step,
+    session_id: str | None = None,
+    agent_id: str | None = None,
 ) -> Drafted | Applied | None:
     """Add the change to the draft proposal, opening one if the change asks first or has
     side effects that need a confirmation token.
 
-    A change of ``session_id`` inside its owned branch applies at once instead when it
-    changes nothing outside the owned branch (``Applied``), also while a draft is open or
-    a proposal waits.
+    A change of ``session_id`` inside its owned branch (with ``agent_id``: inside the
+    sub-tree that subagent holds, see ``ownership.scope``) applies at once instead when
+    it changes nothing outside that scope (``Applied``), also while a draft is open or a
+    proposal waits.
 
     Returns ``None`` when no draft is open and the change does neither: the caller
     applies it directly. Before it is added, the whole draft and the change are checked
@@ -662,7 +667,7 @@ def draft_if_needed(
     """
     _operation(step.operation)
     if session_id is not None:
-        applied = _apply_owned(engine, step, session_id)
+        applied = _apply_owned(engine, step, session_id, agent_id)
         if applied is not None:
             return applied
     with db.batch(engine, None) as session:

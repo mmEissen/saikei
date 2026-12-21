@@ -109,6 +109,16 @@ def held_by(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[str, str] 
     return None
 
 
+def end_claims(session: sqlalchemy.orm.Session, branch_id: int) -> None:
+    """End every running claim on ``branch_id`` or below it."""
+    below = _subtree(session, branch_id)
+    session.connection().execute(
+        sqlalchemy.update(_claim)
+        .where(_claim.c.ended_at.is_(None), _claim.c.branch_id.in_(below))
+        .values(ended_at=models.utc_now())
+    )
+
+
 def end_agent(session: sqlalchemy.orm.Session, session_id: str, agent_id: str) -> None:
     """The subagent stopped: the sub-tree it held goes back to the main thread."""
     session.connection().execute(
