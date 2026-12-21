@@ -17,9 +17,9 @@ import sqlalchemy
 from saikei import (
     core,
     db,
+    errors,
     models,
     notes,
-    ownership,
     plugin,
     proposals,
     upgrade,
@@ -34,7 +34,17 @@ _logger = logging.getLogger(__name__)
 _FREE_TEXT = {"ignore_unknown_options": True}
 
 
-@click.group()
+class _Group(click.Group):
+    """Prints a refusal from below the CLI as an error (exit 1), in every command."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except errors.RefusedError as error:
+            raise click.ClickException(str(error)) from error
+
+
+@click.group(cls=_Group)
 @click.option("--agent", "agent_id", hidden=True, default=None)
 @click.pass_context
 def main(context: click.Context, agent_id: str | None) -> None:
@@ -64,7 +74,7 @@ def version() -> None:
 )
 def ui(host: str, port: int | None) -> None:
     """Start the web UI and print its URL."""
-    _open_project().dispose()
+    _open_project()
     database = db.find_database(pathlib.Path.cwd())
     try:
         server = web.bind(database, host, port)
@@ -83,10 +93,13 @@ def ui(host: str, port: int | None) -> None:
 
 
 def _open_project() -> sqlalchemy.Engine:
+    """The project's engine, disposed when the command ends."""
     try:
-        return core.open_project(pathlib.Path.cwd())
+        engine = core.open_project(pathlib.Path.cwd())
     except db.ProjectNotFoundError as error:
         raise click.ClickException(f"{error} — run `bonsai init` first") from error
+    click.get_current_context().call_on_close(engine.dispose)
+    return engine
 
 
 DRAFT_HINT = (
@@ -114,13 +127,10 @@ def _draft(engine: sqlalchemy.Engine, operation: str, **arguments: object) -> bo
 
     Errors of an invalid change come through as the operation raises them.
     """
-    try:
-        session_id, agent_id = _holder()
-        drafted = proposals.draft_if_needed(
-            engine, proposals.Step(operation, arguments), session_id, agent_id
-        )
-    except (proposals.ProposalWaitingError, proposals.DraftBrokenError) as error:
-        raise click.ClickException(str(error)) from error
+    session_id, agent_id = _holder()
+    drafted = proposals.draft_if_needed(
+        engine, proposals.Step(operation, arguments), session_id, agent_id
+    )
     if drafted is None:
         return False
     if drafted.output:
@@ -147,24 +157,14 @@ def commit_() -> None:
     (printing the reason) or the tree changed before the user accepted it.
     """
     engine = _open_project()
+    proposal_id = proposals.commit(engine)
+    # Claude Code stops background tasks with SIGTERM; exiting through SystemExit
+    # runs await_proposal's cleanup, which withdraws the proposal.
+    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
     try:
-        try:
-            proposal_id = proposals.commit(engine)
-        except (
-            proposals.NoDraftError,
-            proposals.ProposalWaitingError,
-            proposals.DraftBrokenError,
-        ) as error:
-            raise click.ClickException(str(error)) from error
-        # Claude Code stops background tasks with SIGTERM; exiting through SystemExit
-        # runs await_proposal's cleanup, which withdraws the proposal.
-        previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
-        try:
-            proposal = proposals.await_proposal(engine, proposal_id)
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+        proposal = proposals.await_proposal(engine, proposal_id)
     finally:
-        engine.dispose()
+        signal.signal(signal.SIGTERM, previous)
     if proposal.status is models.ProposalStatus.REJECTED:
         raise click.ClickException(
             f"Rejected: {proposal.reason}" if proposal.reason else "Rejected"
@@ -177,13 +177,7 @@ def commit_() -> None:
 @main.command()
 def discard() -> None:
     """Drop the draft proposal."""
-    engine = _open_project()
-    try:
-        count = proposals.discard(engine)
-    except proposals.NoDraftError as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    count = proposals.discard(_open_project())
     click.echo(f"Discarded the draft ({count} change{'' if count == 1 else 's'}).")
 
 
@@ -198,8 +192,6 @@ def init(title: str, goal: str) -> None:
         database = core.init_project(pathlib.Path.cwd(), title, goal)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
-    except core.ProjectExistsError as error:
-        raise click.ClickException(str(error)) from error
     click.echo(f"Created {database}")
 
 
@@ -218,14 +210,6 @@ def branch(parent_id: int, title: str, goal: str) -> None:
         _draft(engine, "create_branch", parent_id=parent_id, title=title, goal=goal)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TITLE") from error
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.BranchDoneError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
 
 
 @main.command()
@@ -261,25 +245,14 @@ def move(
         raise click.UsageError("give exactly one of --above, --below")
     [(placement, target_id)] = given
     engine = _open_project()
-    try:
-        _draft(
-            engine,
-            "move_branch",
-            branch_id=branch_id,
-            placement=placement.value,
-            target_id=target_id,
-            with_descendants=with_children,
-        )
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.BranchDoneError,
-        core.TrunkMoveError,
-        core.SameBranchMoveError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    _draft(
+        engine,
+        "move_branch",
+        branch_id=branch_id,
+        placement=placement.value,
+        target_id=target_id,
+        with_descendants=with_children,
+    )
 
 
 @main.command()
@@ -298,24 +271,13 @@ def reparent(branch_id: int, parent_id: int, with_children: bool) -> None:
     reparented. Goes into the draft proposal (see `bonsai commit`).
     """
     engine = _open_project()
-    try:
-        _draft(
-            engine,
-            "reparent_branch",
-            branch_id=branch_id,
-            parent_id=parent_id,
-            with_descendants=with_children,
-        )
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.BranchDoneError,
-        core.TrunkMoveError,
-        core.ReparentCycleError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    _draft(
+        engine,
+        "reparent_branch",
+        branch_id=branch_id,
+        parent_id=parent_id,
+        with_descendants=with_children,
+    )
 
 
 @main.command()
@@ -335,25 +297,8 @@ def status(branch_id: int, status: str) -> None:
     if session_id is not None and agent_id is not None:
         claim["agent_id"] = agent_id
     engine = _open_project()
-    try:
-        if not _draft(
-            engine, "set_status", branch_id=branch_id, status=status, **claim
-        ):
-            core.set_status(engine, branch_id, models.Status(status), **claim)
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.BranchDoneError,
-        core.OpenChildrenError,
-        core.BranchClaimedError,
-        core.SessionBusyError,
-        ownership.PathConflictError,
-        ownership.HeldByAgentError,
-        ownership.OwnedBranchClaimError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    if not _draft(engine, "set_status", branch_id=branch_id, status=status, **claim):
+        core.set_status(engine, branch_id, models.Status(status), **claim)
 
 
 @main.command()
@@ -366,27 +311,14 @@ def prune(branch_id: int) -> None:
     `bonsai restore` takes it back.
     """
     engine = _open_project()
-    try:
-        _draft(engine, "prune_branch", branch_id=branch_id)
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.TrunkPruneError,
-        core.DonePruneError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    _draft(engine, "prune_branch", branch_id=branch_id)
 
 
 @main.command()
 def compost() -> None:
     """List the compost: pruned branches, newest prune first, sub-branches indented."""
     engine = _open_project()
-    try:
-        entries = core.compost(engine)
-    finally:
-        engine.dispose()
+    entries = core.compost(engine)
     if not entries:
         click.echo("Compost is empty.")
         return
@@ -416,17 +348,7 @@ def restore(branch_id: int, parent_id: int) -> None:
     Goes into the draft proposal (see `bonsai commit`).
     """
     engine = _open_project()
-    try:
-        _draft(engine, "restore_branch", branch_id=branch_id, parent_id=parent_id)
-    except (
-        core.BranchNotFoundError,
-        core.NotInCompostError,
-        core.BranchPrunedError,
-        core.BranchDoneError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    _draft(engine, "restore_branch", branch_id=branch_id, parent_id=parent_id)
 
 
 @main.command(name="list")
@@ -437,10 +359,7 @@ def list_(include_done: bool) -> None:
     RANK is renumbered over the listed branches: 0 is the highest priority.
     """
     engine = _open_project()
-    try:
-        views = core.list_branches(engine, include_done)
-    finally:
-        engine.dispose()
+    views = core.list_branches(engine, include_done)
     click.echo(_format_table(views) if views else "No branches to show.")
 
 
@@ -449,12 +368,7 @@ def list_(include_done: bool) -> None:
 def show(branch_id: int) -> None:
     """Show branch ID as markdown."""
     engine = _open_project()
-    try:
-        details = core.get_branch(engine, branch_id)
-    except core.BranchNotFoundError as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    details = core.get_branch(engine, branch_id)
     click.echo(_format_branch(details))
 
 
@@ -557,10 +471,6 @@ def edit_title(branch_id: int, text: str) -> None:
         _draft(engine, "edit_title", branch_id=branch_id, title=text)
     except core.InvalidTitleError as error:
         raise click.BadParameter(str(error), param_hint="TEXT") from error
-    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
 
 
 @edit.command(name="goal", context_settings=_FREE_TEXT)
@@ -572,12 +482,7 @@ def edit_goal(branch_id: int, text: str) -> None:
     Goes into the draft proposal (see `bonsai commit`).
     """
     engine = _open_project()
-    try:
-        _draft(engine, "edit_goal", branch_id=branch_id, goal=text)
-    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    _draft(engine, "edit_goal", branch_id=branch_id, goal=text)
 
 
 @edit.command(name="details", context_settings=_FREE_TEXT)
@@ -595,41 +500,27 @@ def edit_details(branch_id: int, text: str, append: bool) -> None:
     once unless a draft is open.
     """
     engine = _open_project()
-    try:
-        if not _draft(
-            engine, "edit_details", branch_id=branch_id, details=text, append=append
-        ):
-            core.edit_details(engine, branch_id, text, append=True)
-    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    if not _draft(
+        engine, "edit_details", branch_id=branch_id, details=text, append=append
+    ):
+        core.edit_details(engine, branch_id, text, append=True)
 
 
 def _attach(document: models.Document, branch_id: int, path: str) -> None:
     engine = _open_project()
-    try:
-        root = db.find_database(pathlib.Path.cwd()).parent.parent.resolve()
-        file = (pathlib.Path.cwd() / path).resolve()
-        if not file.is_relative_to(root) or not file.is_file():
-            raise click.ClickException(f"{path} is not a file in the project")
-        relative = file.relative_to(root).as_posix()
-        if not _draft(
-            engine,
-            "attach_document",
-            branch_id=branch_id,
-            document=document.value,
-            path=relative,
-        ):
-            core.attach_document(engine, branch_id, document.value, relative)
-    except (
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-        core.DesignNotApprovedError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    root = db.find_database(pathlib.Path.cwd()).parent.parent.resolve()
+    file = (pathlib.Path.cwd() / path).resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        raise click.ClickException(f"{path} is not a file in the project")
+    relative = file.relative_to(root).as_posix()
+    if not _draft(
+        engine,
+        "attach_document",
+        branch_id=branch_id,
+        document=document.value,
+        path=relative,
+    ):
+        core.attach_document(engine, branch_id, document.value, relative)
 
 
 @main.command(name="design")
@@ -668,18 +559,13 @@ def edit_estimate(branch_id: int, size: str) -> None:
     """
     estimate = None if size == "-" else models.Size(size.lower())
     engine = _open_project()
-    try:
-        if not _draft(
-            engine,
-            "edit_estimate",
-            branch_id=branch_id,
-            size=None if estimate is None else estimate.value,
-        ):
-            core.edit_estimate(engine, branch_id, estimate)
-    except (core.BranchNotFoundError, core.BranchPrunedError) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    if not _draft(
+        engine,
+        "edit_estimate",
+        branch_id=branch_id,
+        size=None if estimate is None else estimate.value,
+    ):
+        core.edit_estimate(engine, branch_id, estimate)
 
 
 @main.command(context_settings=_FREE_TEXT)
@@ -688,16 +574,7 @@ def edit_estimate(branch_id: int, size: str) -> None:
 def comment(branch_id: int, text: str) -> None:
     """Start a thread on branch ID with comment TEXT (markdown); prints the thread id."""
     engine = _open_project()
-    try:
-        thread_id = core.start_thread(engine, branch_id, text)
-    except (
-        core.EmptyCommentError,
-        core.BranchNotFoundError,
-        core.BranchPrunedError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    thread_id = core.start_thread(engine, branch_id, text)
     click.echo(thread_id)
 
 
@@ -707,16 +584,7 @@ def comment(branch_id: int, text: str) -> None:
 def reply(thread_id: int, text: str) -> None:
     """Add comment TEXT (markdown) to thread THREAD."""
     engine = _open_project()
-    try:
-        core.reply(engine, thread_id, text)
-    except (
-        core.EmptyCommentError,
-        core.ThreadNotFoundError,
-        core.BranchPrunedError,
-    ) as error:
-        raise click.ClickException(str(error)) from error
-    finally:
-        engine.dispose()
+    core.reply(engine, thread_id, text)
 
 
 @main.command(name="await")
@@ -729,11 +597,8 @@ def await_(thread_id: int) -> None:
     previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
     try:
         replies = core.await_reply(engine, thread_id)
-    except (core.ThreadNotFoundError, core.BranchPrunedError) as error:
-        raise click.ClickException(str(error)) from error
     finally:
         signal.signal(signal.SIGTERM, previous)
-        engine.dispose()
     click.echo("\n\n".join(comment.text for comment in replies))
 
 
@@ -752,11 +617,8 @@ def await_branch(branch_id: int) -> None:
     previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
     try:
         line = notes.await_note(engine, session_id, branch_id)
-    except notes.NotSessionBranchError as error:
-        raise click.ClickException(str(error)) from error
     finally:
         signal.signal(signal.SIGTERM, previous)
-        engine.dispose()
     click.echo(line)
 
 

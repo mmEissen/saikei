@@ -15,7 +15,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, history, layout, models, notes, ownership, spans
+from saikei import db, errors, history, layout, models, notes, ownership, spans
 
 
 def version() -> str:
@@ -63,7 +63,7 @@ def _require_title(title: str) -> None:
         )
 
 
-class ProjectExistsError(Exception):
+class ProjectExistsError(errors.RefusedError):
     """The folder already holds a project."""
 
     def __init__(self, folder: pathlib.Path) -> None:
@@ -130,22 +130,22 @@ def open_project(folder: pathlib.Path) -> sqlalchemy.Engine:
     return db.open_database(db.find_database(folder))
 
 
-class BranchNotFoundError(Exception):
+class BranchNotFoundError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(f"branch {branch_id} does not exist")
 
 
-class BranchPrunedError(Exception):
+class BranchPrunedError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(f"branch {branch_id} is pruned")
 
 
-class ThreadNotFoundError(Exception):
+class ThreadNotFoundError(errors.RefusedError):
     def __init__(self, thread_id: int) -> None:
         super().__init__(f"thread {thread_id} does not exist")
 
 
-class DesignNotApprovedError(Exception):
+class DesignNotApprovedError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(
             f"the design of #{branch_id} is not approved yet: attach the plan after the"
@@ -153,19 +153,19 @@ class DesignNotApprovedError(Exception):
         )
 
 
-class DocumentNotWaitingError(Exception):
+class DocumentNotWaitingError(errors.RefusedError):
     def __init__(self, branch_id: int, document: models.Document) -> None:
         super().__init__(f"the {document} of #{branch_id} is not waiting for approval")
 
 
-class DocumentChangedError(Exception):
+class DocumentChangedError(errors.RefusedError):
     def __init__(self, branch_id: int, document: models.Document) -> None:
         super().__init__(
             f"the {document} of #{branch_id} changed since you opened it: look again"
         )
 
 
-class BuildModeError(ValueError):
+class BuildModeError(errors.RefusedError, ValueError):
     def __init__(self, document: models.Document) -> None:
         super().__init__(
             "approving a plan needs a build mode"
@@ -174,12 +174,12 @@ class BuildModeError(ValueError):
         )
 
 
-class EmptyCommentError(ValueError):
+class EmptyCommentError(errors.RefusedError, ValueError):
     def __init__(self) -> None:
         super().__init__("comment is empty")
 
 
-class BranchDoneError(Exception):
+class BranchDoneError(errors.RefusedError):
     def __init__(
         self, branch_id: int, reason: str = "a done branch cannot get new sub-branches"
     ) -> None:
@@ -193,12 +193,12 @@ class DoneBranchMoveError(BranchDoneError):
         super().__init__(branch_id, "done branches keep their place")
 
 
-class TrunkMoveError(Exception):
+class TrunkMoveError(errors.RefusedError):
     def __init__(self) -> None:
         super().__init__("the trunk cannot be moved")
 
 
-class ReparentCycleError(ValueError):
+class ReparentCycleError(errors.RefusedError, ValueError):
     def __init__(self, branch_id: int, parent_id: int) -> None:
         super().__init__(
             f"branch {parent_id} is {branch_id} or under it; "
@@ -206,23 +206,23 @@ class ReparentCycleError(ValueError):
         )
 
 
-class TrunkPruneError(Exception):
+class TrunkPruneError(errors.RefusedError):
     def __init__(self) -> None:
         super().__init__("the trunk cannot be pruned")
 
 
-class DonePruneError(Exception):
+class DonePruneError(errors.RefusedError):
     def __init__(self, done_ids: list[int]) -> None:
         listed = ", ".join(f"#{branch_id}" for branch_id in done_ids)
         super().__init__(f"done branches cannot be pruned ({listed})")
 
 
-class NotInCompostError(Exception):
+class NotInCompostError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(f"branch {branch_id} is not in the compost")
 
 
-class SameBranchMoveError(ValueError):
+class SameBranchMoveError(errors.RefusedError, ValueError):
     def __init__(self) -> None:
         super().__init__("a branch cannot be moved relative to itself")
 
@@ -465,13 +465,13 @@ def _place(
     return placed
 
 
-class OpenChildrenError(Exception):
+class OpenChildrenError(errors.RefusedError):
     def __init__(self, branch_id: int, child_ids: list[int]) -> None:
         listed = ", ".join(f"#{child_id}" for child_id in child_ids)
         super().__init__(f"branch {branch_id} has open sub-branches {listed}")
 
 
-class BranchClaimedError(Exception):
+class BranchClaimedError(errors.RefusedError):
     def __init__(self, branch_id: int, session_id: str) -> None:
         super().__init__(
             f"#{branch_id} belongs to session {session_id}: "
@@ -479,7 +479,7 @@ class BranchClaimedError(Exception):
         )
 
 
-class SessionBusyError(Exception):
+class SessionBusyError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(
             f"this session works on #{branch_id}: start a new session for another branch"

@@ -15,7 +15,7 @@ import sqlalchemy
 import sqlalchemy.dialects.sqlite
 import sqlalchemy.orm
 
-from saikei import db, models, ownership
+from saikei import db, errors, models, ownership
 
 FIELDS = ("title", "goal", "details", "estimate", "status")
 """The branch's own columns that are reported, in the order they are named."""
@@ -58,7 +58,7 @@ def baseline(session: sqlalchemy.orm.Session, session_id: str) -> None:
         )
 
 
-class NotSessionBranchError(Exception):
+class NotSessionBranchError(errors.RefusedError):
     def __init__(self, branch_id: int) -> None:
         super().__init__(f"branch {branch_id} is not this session's branch")
 
