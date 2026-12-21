@@ -538,6 +538,7 @@ def set_status(
     *,
     confirmed: str | None = None,
     session_id: str | None = None,
+    agent_id: str | None = None,
 ) -> StatusChange:
     """Set a branch's status, keeping the priority rules true, and return what changed.
 
@@ -561,7 +562,9 @@ def set_status(
     ancestors), also when it is doing already. A branch keeps the session that claimed it;
     a session claims one branch. Inside the session's owned branch it claims nothing: the
     branch becomes the session's current branch (``ownership.take_path``); an ancestor
-    of the current branch changes nothing.
+    of the current branch changes nothing. With ``agent_id``, a subagent of the session
+    takes the sub-tree of the branch (``ownership.take_path``) and then works inside it
+    the same way.
 
     Raises
     ------
@@ -575,6 +578,8 @@ def set_status(
     ownership.PathConflictError
         Nothing is changed: the branch is in the session's owned branch, off its doing
         path.
+    ownership.HeldByAgentError
+        Nothing is changed: another subagent holds the branch.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
     with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
@@ -587,8 +592,15 @@ def set_status(
             raise BranchPrunedError(branch_id)
         claim = session_id if status is doing else None
         path_taken = False
-        if claim is not None and branch_id in ownership.scope(session, claim):
-            if not ownership.take_path(session, claim, branch_id):
+        if claim is not None:
+            held = ownership.held_by(session, branch_id)
+            if held is not None and held != (claim, agent_id):
+                raise ownership.HeldByAgentError(branch_id, held[1])
+        if claim is not None and (
+            branch_id in ownership.scope(session, claim, agent_id)
+            or (agent_id is not None and branch_id in ownership.scope(session, claim))
+        ):
+            if not ownership.take_path(session, claim, branch_id, agent_id):
                 return StatusChange(branch_id, status, (), (), ())
             claim = None
             path_taken = True
@@ -1289,6 +1301,8 @@ class BranchDetails:
     owned: bool = False
     owned_by: int | None = None
     """The nearest owned ancestor: its session changes this branch without asking."""
+    held_by: str | None = None
+    """The subagent whose running claim covers the branch."""
     design: DocumentView | None = None
     plan: DocumentView | None = None
 
@@ -1465,6 +1479,7 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         session_id=branch.session_id,
         owned=branch.owned,
         owned_by=ownership.owned_ancestor(session, branch.id),
+        held_by=_held_agent(session, branch.id),
         design=None
         if branch.design_path is None or branch.design_state is None
         else DocumentView(branch.design_path, branch.design_state, None),
@@ -1719,10 +1734,16 @@ def _waiting_document(
     return branch
 
 
+def _held_agent(session: sqlalchemy.orm.Session, branch_id: int) -> str | None:
+    held = ownership.held_by(session, branch_id)
+    return None if held is None else held[1]
+
+
 def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
     """Mark a branch owned, or not: the session of an owned branch changes the branch and
     its descendants without asking. Marking it owned unlinks the sessions of its
-    descendants (``notes.note`` tells them).
+    descendants (``notes.note`` tells them); marking it not owned ends the claims of
+    subagents below it.
 
     Raises
     ------
@@ -1733,6 +1754,8 @@ def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
     with db.write_session(engine, label) as session:
         branch = _editable_branch(session, branch_id)
         branch.owned = owned
+        if not owned:
+            ownership.end_claims(session, branch_id)
         if owned:
             every = list(session.scalars(sqlalchemy.select(models.Branch)))
             by_id = {b.id: b for b in every}
@@ -1959,6 +1982,14 @@ def record_agent(
     ``transcript_path`` (see ``spans.record_agent``)."""
     with db.locked_session(engine) as session:
         spans.record_agent(session, session_id, agent_id, transcript_path)
+        session.commit()
+
+
+def end_agent(engine: sqlalchemy.Engine, session_id: str, agent_id: str) -> None:
+    """Subagent ``agent_id`` of ``session_id`` stopped: the sub-tree it held goes back to
+    the main thread (see ``ownership.end_agent``)."""
+    with db.locked_session(engine) as session:
+        ownership.end_agent(session, session_id, agent_id)
         session.commit()
 
 

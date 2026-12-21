@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -81,6 +82,7 @@ class TestPackageData:
             ("SubagentStop", "subagent-stop"),
             ("PostToolUse", "progress"),
             ("PostToolUse", "tool-done"),
+            ("PreToolUse", "pre-tool"),
         ]:
             matching = [
                 hook
@@ -305,3 +307,45 @@ class TestTokenBudget:
             f"session-start context is ~{tokens} tokens, "
             f"budget {_TOKEN_BUDGETS['session-start']}"
         )
+
+
+def _pre_tool_command() -> str:
+    hooks = json.loads((plugin.PLUGIN_DIR / "hooks" / "hooks.json").read_text())
+    [hook] = [
+        hook
+        for entry in hooks["hooks"]["PreToolUse"]
+        for hook in entry["hooks"]
+        if "bonsai hook pre-tool" in hook["command"]
+    ]
+    return hook["command"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "runs"),
+    [
+        ({"tool_name": "Bash", "tool_input": {"command": "ls"}}, False),
+        (
+            {"tool_name": "Bash", "agent_id": "a", "tool_input": {"command": "ls"}},
+            True,
+        ),
+    ],
+)
+def test_pre_tool_starts_bonsai_only_for_subagents(
+    tmp_path: pathlib.Path, payload: dict[str, object], runs: bool
+) -> None:
+    marker = tmp_path / "ran"
+    fake = tmp_path / "bonsai"
+    fake.write_text(f"#!/bin/sh\ncat > {marker}\n")
+    fake.chmod(0o755)
+
+    subprocess.run(
+        ["sh", "-c", _pre_tool_command()],
+        input=json.dumps(payload),
+        text=True,
+        check=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+
+    assert marker.exists() is runs
+    if runs:
+        assert json.loads(marker.read_text()) == payload

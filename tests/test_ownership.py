@@ -1,4 +1,5 @@
 import pathlib
+import typing
 
 import pytest
 import sqlalchemy
@@ -306,9 +307,11 @@ def working(engine: sqlalchemy.Engine) -> sqlalchemy.Engine:
     return engine
 
 
-def _current(engine: sqlalchemy.Engine, session_id: str = S) -> int | None:
+def _current(
+    engine: sqlalchemy.Engine, session_id: str = S, agent_id: str | None = None
+) -> int | None:
     with sqlalchemy.orm.Session(engine) as session:
-        return ownership.current(session, session_id)
+        return ownership.current(session, session_id, agent_id)
 
 
 def test_current_starts_at_owned_branch(working: sqlalchemy.Engine) -> None:
@@ -409,3 +412,293 @@ def test_doing_already_doing_descendant_takes_path(
     core.set_status(working, 4, DOING, session_id=S)
 
     assert _current(working) == 4
+
+
+def _agent_scope(engine: sqlalchemy.Engine, agent_id: str) -> frozenset[int]:
+    with sqlalchemy.orm.Session(engine) as session:
+        return ownership.scope(session, S, agent_id)
+
+
+def _claims(engine: sqlalchemy.Engine) -> list[tuple[str, int, bool]]:
+    with sqlalchemy.orm.Session(engine) as session:
+        return [
+            (claim.agent_id, claim.branch_id, claim.ended_at is None)
+            for claim in session.scalars(
+                sqlalchemy.select(models.AgentClaim).order_by(models.AgentClaim.id)
+            )
+        ]
+
+
+def _doing(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    session_id: str = S,
+    agent_id: str | None = None,
+) -> None:
+    try:
+        core.set_status(
+            engine,
+            branch_id,
+            models.Status.DOING,
+            session_id=session_id,
+            agent_id=agent_id,
+        )
+    except core.ConfirmationNeededError as needed:
+        core.set_status(
+            engine,
+            branch_id,
+            models.Status.DOING,
+            session_id=session_id,
+            agent_id=agent_id,
+            confirmed=needed.change.token,
+        )
+
+
+def _end_agent(engine: sqlalchemy.Engine, agent_id: str) -> None:
+    with db.locked_session(engine) as session:
+        ownership.end_agent(session, S, agent_id)
+        session.commit()
+
+
+def test_agent_claims_subtree(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    assert _claims(engine) == [("a", 4, True)]
+    assert _scope(engine, S) == {2, 5}
+    assert _agent_scope(engine, "a") == {4, 6}
+    assert _current(engine, S, "a") == 4
+    assert _branch(engine, 4).session_id is None
+    assert _branch(engine, 4).status is models.Status.DOING
+
+
+def test_main_thread_refused_inside_claim(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    with pytest.raises(ownership.HeldByAgentError) as raised:
+        _doing(engine, 6)
+
+    assert str(raised.value) == "#6 is held by subagent a until it stops"
+    assert _branch(engine, 6).status is models.Status.TODO
+
+
+def test_second_agent_refused_inside_claim(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    with pytest.raises(ownership.HeldByAgentError):
+        _doing(engine, 6, agent_id="b")
+    _doing(engine, 5, agent_id="b")
+
+    assert _claims(engine) == [("a", 4, True), ("b", 5, True)]
+
+
+def test_agent_second_claim_conflicts(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    with pytest.raises(ownership.PathConflictError):
+        _doing(engine, 5, agent_id="a")
+
+    assert _branch(engine, 5).status is models.Status.TODO
+
+
+def test_agent_goes_deeper_in_its_claim(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+    _doing(engine, 6, agent_id="a")
+
+    assert _current(engine, S, "a") == 6
+    assert _claims(engine) == [("a", 4, True)]
+
+
+def test_main_current_stays_above_claim(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4)
+    _doing(engine, 6, agent_id="a")
+
+    assert _claims(engine) == [("a", 6, True)]
+    assert _current(engine, S) == 4
+
+
+def test_main_current_falls_back_when_claimed(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4)
+    _doing(engine, 4, agent_id="a")
+
+    assert _current(engine, S) == 2
+
+
+def test_end_agent_returns_subtree(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    _end_agent(engine, "a")
+    _end_agent(engine, "a")
+
+    assert _scope(engine, S) == {2, 4, 5, 6}
+    assert _agent_scope(engine, "a") == frozenset()
+    assert _current(engine, S, "a") is None
+    assert _claims(engine) == [("a", 4, False)]
+
+
+def test_end_agent_without_claim_changes_nothing(engine: sqlalchemy.Engine) -> None:
+    _end_agent(engine, "a")
+
+    assert _claims(engine) == []
+
+
+def test_agent_without_owned_branch_claims_session(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 3, session_id="t", agent_id="a")
+
+    assert _claims(engine) == []
+    assert _branch(engine, 3).session_id == "t"
+
+
+def test_agent_cannot_take_owned_branch(engine: sqlalchemy.Engine) -> None:
+    with pytest.raises(ownership.OwnedBranchClaimError):
+        _doing(engine, 2, agent_id="a")
+
+    assert _claims(engine) == []
+    assert _branch(engine, 2).status is models.Status.TODO
+
+
+def _as_agent(
+    engine: sqlalchemy.Engine, operation: str, agent_id: str | None, **arguments: object
+) -> proposals.Drafted | proposals.Applied | None:
+    return proposals.draft_if_needed(
+        engine, proposals.Step(operation, arguments), S, agent_id
+    )
+
+
+def test_agent_create_inside_claim_applies(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", "a", parent_id=6, title="New")
+
+    assert isinstance(result, proposals.Applied)
+    assert _branch(engine, int(result.output)).parent_id == 6
+    assert _draft_size(engine) is None
+
+
+def test_agent_create_outside_claim_asks(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", "a", parent_id=5, title="New")
+
+    assert isinstance(result, proposals.Drafted)
+
+
+def test_main_thread_inside_claim_asks(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    result = _as_agent(engine, "create_branch", None, parent_id=6, title="New")
+
+    assert isinstance(result, proposals.Drafted)
+
+
+def test_clear_owned_ends_claims(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+
+    core.set_owned(engine, 2, False)
+
+    assert _claims(engine) == [("a", 4, False)]
+
+
+def _held(engine: sqlalchemy.Engine, branch_id: int) -> tuple[str, str] | None:
+    with sqlalchemy.orm.Session(engine) as session:
+        return ownership.held_by(session, branch_id)
+
+
+def _confirm(
+    engine: sqlalchemy.Engine, call: typing.Callable[..., object], *arguments: object
+) -> None:
+    try:
+        call(engine, *arguments)
+    except (
+        core.PruneConfirmationNeededError,
+        core.ReparentConfirmationNeededError,
+    ) as needed:
+        token = (
+            needed.prune.token
+            if isinstance(needed, core.PruneConfirmationNeededError)
+            else needed.reparent.token
+        )
+        call(engine, *arguments, confirmed=token)
+
+
+def test_agent_claim_applies_while_draft_open(working: sqlalchemy.Engine) -> None:
+    _owned(working, "edit_title", branch_id=3, title="Renamed")
+
+    arguments = {"branch_id": 4, "status": "doing", "session_id": S, "agent_id": "a"}
+    result = proposals.draft_if_needed(
+        working, proposals.Step("set_status", arguments), S, "a"
+    )
+
+    assert isinstance(result, proposals.Applied)
+    assert _claims(working) == [("a", 4, True)]
+    assert _draft_size(working) == 1
+
+
+def test_drafted_agent_step_keeps_no_agent(engine: sqlalchemy.Engine) -> None:
+    _owned(engine, "edit_title", branch_id=3, title="Renamed")
+
+    result = proposals.draft_if_needed(
+        engine,
+        proposals.Step(
+            "set_status",
+            {"branch_id": 3, "status": "doing", "session_id": "t", "agent_id": "a"},
+        ),
+        "t",
+        "a",
+    )
+
+    assert isinstance(result, proposals.Drafted)
+    with sqlalchemy.orm.Session(engine) as session:
+        draft = session.scalars(sqlalchemy.select(models.Proposal)).one()
+        assert all("agent_id" not in op["arguments"] for op in draft.operations)
+
+
+def test_agent_refused_above_live_claim(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 6, agent_id="a")
+
+    with pytest.raises(ownership.HeldByAgentError) as raised:
+        _doing(engine, 4, agent_id="b")
+
+    assert str(raised.value) == "#6 is held by subagent a until it stops"
+    assert _claims(engine) == [("a", 6, True)]
+
+
+def test_pruned_claim_is_dead(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+    _confirm(engine, core.prune_branch, 4)
+
+    assert _held(engine, 4) is None
+    _doing(engine, 5, agent_id="a")
+    assert _current(engine, S, "a") == 5
+
+
+def test_claim_moved_out_of_owned_tree_is_dead(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+    _confirm(engine, core.reparent_branch, 4, 3)
+
+    assert _held(engine, 6) is None
+    assert _scope(engine, S) == {2, 5}
+
+
+def test_claim_dies_with_its_session_ownership(engine: sqlalchemy.Engine) -> None:
+    _doing(engine, 4, agent_id="a")
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.update(models.Branch)
+            .where(models.Branch.id == 2)
+            .values(session_id="t")
+        )
+
+    assert _held(engine, 4) is None
+    assert _scope(engine, "t") == {2, 4, 5, 6}
+
+
+def test_undo_create_after_claim(engine: sqlalchemy.Engine) -> None:
+    new = core.create_branch(engine, 5, "New")
+    _doing(engine, new, agent_id="a")
+    _end_agent(engine, "a")
+
+    core.undo(engine)
+    core.undo(engine)
+
+    assert _scope(engine, S) == {2, 4, 5, 6}
+    assert _current(engine, S) == 2

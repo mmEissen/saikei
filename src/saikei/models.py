@@ -312,6 +312,7 @@ class PathChange(Base):
     made ``branch_id`` its current branch (see ``ownership.current``).
 
     Written only by ``ownership`` through Core statements, outside the undo history.
+    ``branch_id`` has no foreign key: undo may delete the branch.
     """
 
     __tablename__ = "path_change"
@@ -324,12 +325,34 @@ class PathChange(Base):
     session_id: sqlalchemy.orm.Mapped[str]
     agent_id: sqlalchemy.orm.Mapped[str | None]
     """The subagent; ``None`` for the session's main thread."""
-    branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.ForeignKey("branch.id")
-    )
+    branch_id: sqlalchemy.orm.Mapped[int]
     at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
         default=utc_now
     )
+
+
+class AgentClaim(Base):
+    """A subagent of the session that owns a branch holds the sub-tree of ``branch_id``
+    from ``started_at`` until it stops (``ended_at``; ``None`` while it runs).
+
+    Written only by ``ownership`` through Core statements, outside the undo history.
+    ``branch_id`` has no foreign key: undo may delete the branch.
+    """
+
+    __tablename__ = "agent_claim"
+    __table_args__ = (
+        sqlalchemy.Index("ix_agent_claim_holder", "session_id", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    session_id: sqlalchemy.orm.Mapped[str]
+    agent_id: sqlalchemy.orm.Mapped[str]
+    branch_id: sqlalchemy.orm.Mapped[int]
+    started_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=utc_now
+    )
+    ended_at: sqlalchemy.orm.Mapped[datetime.datetime | None]
 
 
 class ProposalStatus(enum.StrEnum):

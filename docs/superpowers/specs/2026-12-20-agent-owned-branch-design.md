@@ -50,7 +50,7 @@
 - A holder changing a branch in another holder's scope (main thread inside a live subagent's sub-tree, or the reverse) gets the normal ask-first path.
 
 ## Doing path and handover
-- The CLI learns the holder: a PreToolUse hook on Bash, when its input has `agent_id` and the command runs `bonsai`, returns the command with `export BONSAI_AGENT_ID=<agent_id>;` in front. The CLI reads it next to `CLAUDE_CODE_SESSION_ID`.
+- The CLI learns the holder: a PreToolUse hook on Bash, when its input has `agent_id`, rewrites each `bonsai ` at a command position to `bonsai --agent=<agent_id> `. The CLI reads `--agent` next to `CLAUDE_CODE_SESSION_ID`.
 - `bonsai status N doing` by a holder with N in its scope:
   - N must be the current branch's descendant, or the current branch itself; otherwise refused: `one doing path: set #C done or todo first`. Branches between the current branch and N become doing as today.
   - N becomes the holder's current branch. No session claim: the session still holds one branch.
@@ -82,7 +82,7 @@ Owned changes:
 - C: owned changes still draft but auto-accept. Undo history, pending-proposal refusal and UI flicker stay in the way.
 
 Subagent identity:
-- **A (picked): hook passes `agent_id` to the `bonsai` command.** The CLI parses its own arguments; no prompt convention.
+- **A (picked): hook passes `agent_id` to the `bonsai` command.** The CLI parses its own arguments; no prompt convention. Spike (2026-12-21, #167): the PreToolUse input of a subagent's Bash call carries `agent_id`; the permission check runs on the rewritten command, so `export BONSAI_AGENT_ID=…; bonsai …` was refused under the allow rule `Bash(bonsai:*)`, while `bonsai --agent=… …` ran.
 - B: PostToolUse hook parses `bonsai status N doing` out of the command text. Breaks on `cd … &&`, variables.
 - C: first prompt line `Branch #ID`. Relies on the agent's wording.
 - D: parent passes `--agent=<id>`. A synchronous subagent's id is unknown to the main thread until it ends.
