@@ -70,6 +70,7 @@ class _FakeRun:
 def fake_run(monkeypatch: pytest.MonkeyPatch) -> _FakeRun:
     fake = _FakeRun()
     monkeypatch.setattr(web, "bind", fake)
+    monkeypatch.setattr(core, "is_dev_install", lambda: False)
     return fake
 
 
@@ -136,6 +137,25 @@ class TestUi:
         assert result.output == "http://127.0.0.1:9999\n"
         assert "http://127.0.0.1:9999" in caplog.text
         assert fake_run.servers[0].served
+
+    def test_dev_install_reloads(
+        self,
+        project: pathlib.Path,
+        fake_run: _FakeRun,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(core, "is_dev_install", lambda: True)
+        served: list[tuple[object, bool]] = []
+
+        def serve(server: object, *, reload: bool) -> None:
+            served.append((server, reload))
+
+        monkeypatch.setattr(web, "serve", serve)
+
+        result = click.testing.CliRunner().invoke(cli.main, ["ui"])
+
+        assert result.exit_code == 0
+        assert served == [(fake_run.servers[0], True)]
 
     def test_ipv6_url(self, project: pathlib.Path, fake_run: _FakeRun) -> None:
         result = click.testing.CliRunner().invoke(cli.main, ["ui", "--host", "::1"])

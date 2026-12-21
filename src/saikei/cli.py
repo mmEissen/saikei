@@ -79,7 +79,7 @@ def ui(host: str, port: int | None) -> None:
             host,
         )
     click.echo(url)
-    server.serve_forever()
+    web.serve(server, reload=core.is_dev_install())
 
 
 def _open_project() -> sqlalchemy.Engine:

@@ -1005,6 +1005,68 @@ class TestBind:
         with pytest.raises(web.PortInUseError, match=str(busy_port)):
             web.bind(database, "127.0.0.1", busy_port)
 
+    def test_reloader_child_serves_on_parent_socket(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parent = web.bind(database, "127.0.0.1", 0)
+        monkeypatch.setenv("WERKZEUG_RUN_MAIN", "true")
+        monkeypatch.setenv("WERKZEUG_SERVER_FD", str(parent.fileno()))
+
+        child = web.bind(database, "127.0.0.1", None)
+        thread = threading.Thread(
+            target=child.serve_forever, kwargs={"poll_interval": 0.01}
+        )
+        thread.start()
+        try:
+            assert child.port == parent.port
+            with urllib.request.urlopen(f"http://127.0.0.1:{parent.port}/") as page:
+                assert page.status == 200
+        finally:
+            child.shutdown()
+            thread.join()
+            child.server_close()
+            parent.server_close()
+
+
+class TestServe:
+    def test_without_reload_serves_in_process(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        served: list[bool] = []
+        server = web.bind(database, "127.0.0.1", 0)
+        monkeypatch.setattr(server, "serve_forever", lambda: served.append(True))
+
+        try:
+            web.serve(server, reload=False)
+        finally:
+            server.server_close()
+
+        assert served == [True]
+
+    def test_reload_hands_socket_to_reloader(
+        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("WERKZEUG_SERVER_FD", "")
+        calls: list[tuple[object, list[str]]] = []
+
+        def run_with_reloader(main: object, extra_files: list[str]) -> None:
+            calls.append((main, extra_files))
+
+        monkeypatch.setattr("werkzeug._reloader.run_with_reloader", run_with_reloader)
+        server = web.bind(database, "127.0.0.1", 0)
+
+        try:
+            web.serve(server, reload=True)
+
+            assert os.environ["WERKZEUG_SERVER_FD"] == str(server.fileno())
+            assert server.socket.get_inheritable()
+            [(main, extra_files)] = calls
+            assert main == server.serve_forever
+            template = pathlib.Path(web.__file__).parent / "templates" / "index.html"
+            assert str(template) in extra_files
+        finally:
+            server.server_close()
+
 
 class TestPanelWiring:
     def test_happy_path(self, database: pathlib.Path) -> None:

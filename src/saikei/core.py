@@ -5,6 +5,8 @@ import dataclasses
 import datetime
 import enum
 import hashlib
+import importlib.metadata
+import json
 import os
 import pathlib
 import unicodedata
@@ -19,6 +21,16 @@ from saikei import db, history, layout, models, notes, ownership, spans
 def version() -> str:
     """Return the installed saikei version."""
     return saikei.__version__
+
+
+def is_dev_install() -> bool:
+    """Return whether saikei runs from an editable install of a checkout (``uv sync``), not
+    from a release."""
+    direct_url = importlib.metadata.distribution("saikei").read_text("direct_url.json")
+    if direct_url is None:
+        return False
+    dir_info: dict[str, object] = json.loads(direct_url).get("dir_info", {})
+    return dir_info.get("editable") is True
 
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
