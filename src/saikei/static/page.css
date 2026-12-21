@@ -230,6 +230,8 @@ body {
   font: inherit; font-size: 10px; padding: 0; border: none; background: none; color: var(--muted); cursor: pointer;
 }
 .branch-panel .add-child:hover, .branch-panel .add-child:focus-visible { color: var(--fg); }
+.branch-panel .done-children summary { width: fit-content; font-size: 10px; color: var(--muted); cursor: pointer; }
+.branch-panel .done-children summary:hover, .branch-panel .done-children summary:focus-visible { color: var(--fg); }
 .branch-panel .key-hints { margin: 2px 0 0; font-size: .75em; color: var(--muted); }
 .branch-panel kbd {
   font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;

@@ -62,7 +62,15 @@
     <dd>{% if branch.parent %}{{ branch_link(branch.parent) }}{% else %}–{% endif %}</dd>
     <dt>Children</dt>
     <dd class="children">
-      {%- for child in branch.children %}
+      {%- set done_children = branch.children | selectattr('status.value', 'equalto', 'done') | list %}
+      {%- if done_children %}
+      <details class="done-children"><summary>{{ done_children | length }} done</summary>
+        {%- for child in done_children %}
+        <div>{{ branch_link(child) }}</div>
+        {%- endfor %}
+      </details>
+      {%- endif %}
+      {%- for child in branch.children if child.status.value != 'done' %}
       <div>{{ branch_link(child) }}</div>
       {%- endfor %}
       {%- if branch.status.value != 'done' and not locked %}

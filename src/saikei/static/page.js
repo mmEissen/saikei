@@ -83,6 +83,10 @@
   });
 
   let fromBottom = null;
+  let doneChildrenOpen = false;
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches && event.target.matches(".branch-panel .done-children")) doneChildrenOpen = event.target.open;
+  }, true);
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target.id === "tree") {
       fromBottom = scroller.scrollHeight - scroller.scrollTop;
@@ -108,6 +112,8 @@
       else if (!id) closePanel();
       else history.replaceState(null, "", `#branch-${id}`);
       markSelected();
+      const doneChildren = panel.querySelector(".done-children");
+      if (doneChildren) doneChildren.open = doneChildrenOpen;
       // The server marks where to continue: a field after creating a sub-branch (cursor at
       // the end), or the Confirm button of a status change.
       const next = panel.querySelector("[data-autofocus]");

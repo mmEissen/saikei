@@ -1674,3 +1674,23 @@ def test_keyboard_focus_visible_on_new_buttons(
         page.keyboard.press("Tab")
         expect(target).to_be_focused()
         assert target.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+
+
+def test_done_children_toggle_stays_open_across_panels(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_branch(database, 3, status=models.Status.DONE)
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="1"]').click()
+    done = page.locator(".branch-panel .done-children")
+    expect(done.locator('a[href="#branch-3"]')).to_be_hidden()
+
+    done.locator("summary").click()
+    expect(done.locator('a[href="#branch-3"]')).to_be_visible()
+    page.locator('a.branch[data-branch-id="2"]').click()
+    expect(page.locator(".branch-panel .title-field")).to_have_value("A")
+    page.locator('a.branch[data-branch-id="1"]').click()
+
+    expect(
+        page.locator(".branch-panel .done-children a[href='#branch-3']")
+    ).to_be_visible()

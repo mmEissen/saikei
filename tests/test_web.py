@@ -1236,6 +1236,27 @@ class TestNewChildField:
         assert "new-child-field" not in body
         assert "–" in _children_entry(body)
 
+    def test_done_children_collapsed_above_open_ones(
+        self, database: pathlib.Path
+    ) -> None:
+        _set(database, 3, status=models.Status.DONE)
+        client = web.create_app(database).test_client()
+
+        children = _children_entry(client.get("/branches/1").get_data(as_text=True))
+
+        done, rest = children.split("</details>", 1)
+        assert '<details class="done-children"><summary>1 done</summary>' in done
+        assert 'href="#branch-3"' in done
+        assert 'href="#branch-2"' not in done
+        assert 'href="#branch-2"' in rest
+
+    def test_no_done_children_no_toggle(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        body = client.get("/branches/1").get_data(as_text=True)
+
+        assert "done-children" not in body
+
 
 class TestAddChildKeepsFocus:
     def test_happy_path(self, database: pathlib.Path) -> None:
