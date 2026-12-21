@@ -72,7 +72,13 @@ _claim = typing.cast("sqlalchemy.Table", models.AgentClaim.__table__)
 
 
 def _live_claims(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, int]:
-    """The branch each running subagent of ``session_id`` holds, by agent id."""
+    """The branch each running subagent of ``session_id`` holds, by agent id. A claim on
+    a branch that left the session's owned branch (pruned, moved out, or the branch went
+    to another session) is dead."""
+    root = owned_root(session, session_id)
+    if root is None:
+        return {}
+    owned = _subtree(session, root)
     return {
         row.agent_id: row.branch_id
         for row in session.connection().execute(
@@ -80,6 +86,7 @@ def _live_claims(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, 
                 _claim.c.session_id == session_id, _claim.c.ended_at.is_(None)
             )
         )
+        if row.branch_id in owned
     }
 
 
@@ -99,13 +106,15 @@ class OwnedBranchClaimError(Exception):
 
 def held_by(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[str, str] | None:
     """The session and subagent whose running claim covers the branch, if any."""
-    for row in session.connection().execute(
-        sqlalchemy.select(_claim.c.session_id, _claim.c.agent_id, _claim.c.branch_id)
+    sessions = session.connection().execute(
+        sqlalchemy.select(_claim.c.session_id)
         .where(_claim.c.ended_at.is_(None))
-        .order_by(_claim.c.id)
-    ):
-        if branch_id in _subtree(session, row.branch_id):
-            return row.session_id, row.agent_id
+        .distinct()
+    )
+    for (session_id,) in sessions.all():
+        for agent_id, claimed in _live_claims(session, session_id).items():
+            if branch_id in _subtree(session, claimed):
+                return session_id, agent_id
     return None
 
 
@@ -245,7 +254,7 @@ def current(
         )
     }
     branch_id: int | None = latest
-    while branch_id is not None and branch_id != root:
+    while branch_id is not None and branch_id != root and branch_id in rows:
         if branch_id in in_scope and rows[branch_id][1] == models.Status.DOING:
             return branch_id
         branch_id = rows[branch_id][0]
@@ -267,12 +276,19 @@ def take_path(
     ------
     PathConflictError
         The branch is on another path. Nothing is changed.
+    HeldByAgentError
+        Another subagent holds a branch below ``branch_id``. Nothing is changed.
     OwnedBranchClaimError
         A subagent tried to take the owned branch itself. Nothing is changed.
     """
-    if agent_id is not None and agent_id not in _live_claims(session, session_id):
+    claims = _live_claims(session, session_id)
+    if agent_id is not None and agent_id not in claims:
         if branch_id == owned_root(session, session_id):
             raise OwnedBranchClaimError(branch_id)
+        below = _subtree(session, branch_id)
+        for other, claimed in claims.items():
+            if claimed in below:
+                raise HeldByAgentError(claimed, other)
         now = models.utc_now()
         session.connection().execute(
             sqlalchemy.insert(_claim).values(

@@ -861,28 +861,28 @@ def hook_progress() -> None:
 @hook.command(name="pre-tool")
 def hook_pre_tool() -> None:
     """Tell bonsai which subagent calls it: add ``--agent=ID`` to each ``bonsai`` command
-    a subagent runs (PreToolUse hook on Bash)."""
-
-    def rewrite(
-        _engine: sqlalchemy.Engine, _session_id: str, payload: dict[str, object]
-    ) -> str | None:
-        agent_id = payload.get("agent_id")
-        tool_input = payload.get("tool_input")
-        if (
-            not isinstance(agent_id, str)
-            or payload.get("tool_name") != "Bash"
-            or not isinstance(tool_input, dict)
-        ):
-            return None
-        command = typing.cast("dict[str, object]", tool_input).get("command")
-        if not isinstance(command, str):
-            return None
-        rewritten = _BONSAI_COMMAND.sub(
-            lambda found: f"{found[1]}bonsai --agent={shlex.quote(agent_id)}", command
-        )
-        if rewritten == command:
-            return None
-        return json.dumps(
+    a subagent runs (PreToolUse hook on Bash). Opens no project: it runs before every
+    Bash call."""
+    payload = _payload(sys.stdin.read())
+    agent_id = payload.get("agent_id")
+    tool_input = payload.get("tool_input")
+    if (
+        not isinstance(agent_id, str)
+        or payload.get("tool_name") != "Bash"
+        or not isinstance(tool_input, dict)
+    ):
+        return
+    tool_input = typing.cast("dict[str, object]", tool_input)
+    command = tool_input.get("command")
+    if not isinstance(command, str):
+        return
+    rewritten = _BONSAI_COMMAND.sub(
+        lambda found: f"{found[1]}bonsai --agent={shlex.quote(agent_id)}", command
+    )
+    if rewritten == command:
+        return
+    click.echo(
+        json.dumps(
             {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -890,11 +890,13 @@ def hook_pre_tool() -> None:
                 }
             }
         )
+    )
 
-    _run_hook(rewrite)
 
-
-_BONSAI_COMMAND = re.compile(r"((?:^|&&|\|\||;|\|)\s*)bonsai(?=\s|$)")
+_BONSAI_COMMAND = re.compile(
+    r"((?:^|&&|\|\||[;|(\n{`]|\b(?:then|do|else|elif|while|until)\b)\s*)"
+    r"bonsai(?=\s|$)"
+)
 
 
 @hook.command(name="subagent-stop")
@@ -907,10 +909,10 @@ def hook_subagent_stop() -> None:
     ) -> None:
         agent_id = payload.get("agent_id")
         transcript_path = _path(payload, "agent_transcript_path")
-        if isinstance(agent_id, str) and transcript_path is not None:
-            core.record_agent(engine, session_id, agent_id, transcript_path)
         if isinstance(agent_id, str):
             core.end_agent(engine, session_id, agent_id)
+        if isinstance(agent_id, str) and transcript_path is not None:
+            core.record_agent(engine, session_id, agent_id, transcript_path)
 
     _run_hook(record)
 

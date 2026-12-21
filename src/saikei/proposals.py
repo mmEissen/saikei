@@ -608,6 +608,15 @@ def _outside_kept(
     return all(around(ranks_before, i) == around(ranks_after, i) for i in kept)
 
 
+def _takes_claim(step: Step) -> bool:
+    """Whether ``step`` is a subagent setting a branch doing: its first one takes the
+    sub-tree (``ownership.take_path``)."""
+    return (
+        step.operation == "set_status"
+        and step.arguments.get("status") == models.Status.DOING.value
+    )
+
+
 def _apply_owned(
     engine: sqlalchemy.Engine, step: Step, session_id: str, agent_id: str | None
 ) -> Applied | None:
@@ -621,6 +630,8 @@ def _apply_owned(
         if root is None:
             return None
         scope = ownership.scope(session, session_id, agent_id)
+        if agent_id is not None and not scope and _takes_claim(step):
+            scope = ownership.scope(session, session_id)
         if not covers(scope, root, step):
             return None
         before = _snapshot(session)
@@ -650,7 +661,8 @@ def draft_if_needed(
     A change of ``session_id`` inside its owned branch (with ``agent_id``: inside the
     sub-tree that subagent holds, see ``ownership.scope``) applies at once instead when
     it changes nothing outside that scope (``Applied``), also while a draft is open or a
-    proposal waits.
+    proposal waits. A drafted change keeps no ``agent_id``: the subagent may be gone when
+    the user accepts it.
 
     Returns ``None`` when no draft is open and the change does neither: the caller
     applies it directly. Before it is added, the whole draft and the change are checked
@@ -670,6 +682,9 @@ def draft_if_needed(
         applied = _apply_owned(engine, step, session_id, agent_id)
         if applied is not None:
             return applied
+    step = Step(
+        step.operation, {k: v for k, v in step.arguments.items() if k != "agent_id"}
+    )
     with db.batch(engine, None) as session:
         _refuse_while_waiting(session)
         draft = _current_draft(session)

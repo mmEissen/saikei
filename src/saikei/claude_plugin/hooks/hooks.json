@@ -19,7 +19,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && bonsai hook pre-tool || true" }]
+        "hooks": [{ "type": "command", "command": "command -v bonsai >/dev/null 2>&1 && { input=$(cat); case \"$input\" in *'\"agent_id\"'*) printf '%s' \"$input\" | bonsai hook pre-tool ;; esac; } || true" }]
       }
     ],
     "PostToolUse": [

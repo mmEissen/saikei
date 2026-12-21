@@ -2266,3 +2266,59 @@ class TestPreToolHook:
 
         with sqlalchemy.orm.Session(engine) as session:
             assert ownership.held_by(session, 4) is None
+
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            ("cd x\nbonsai list", "cd x\nbonsai --agent=a list"),
+            (
+                "if true; then bonsai list; fi",
+                "if true; then bonsai --agent=a list; fi",
+            ),
+            ("echo $(bonsai list)", "echo $(bonsai --agent=a list)"),
+            ("(bonsai list)", "(bonsai --agent=a list)"),
+        ],
+    )
+    def test_rewrites_command_shapes(
+        self, project: pathlib.Path, command: str, expected: str
+    ) -> None:
+        output = self._run(self._bash(project, command))
+
+        assert (
+            json.loads(output)["hookSpecificOutput"]["updatedInput"]["command"]
+            == expected
+        )
+
+    def test_rewrites_outside_project(self, tmp_path: pathlib.Path) -> None:
+        output = self._run(self._bash(tmp_path, "bonsai list"))
+
+        assert "bonsai --agent=a list" in output
+
+    def test_subagent_stop_ends_claim_when_recording_fails(
+        self,
+        tree: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: pathlib.Path,
+    ) -> None:
+        engine = db.open_database(tree)
+        core.set_status(engine, 2, models.Status.DOING, session_id="s1")
+        core.set_owned(engine, 2, True)
+        core.set_status(engine, 4, models.Status.DOING, session_id="s1", agent_id="a")
+
+        def fail(*_arguments: object) -> None:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(core, "record_agent", fail)
+        payload = {
+            "session_id": "s1",
+            "cwd": str(tree),
+            "agent_id": "a",
+            "agent_transcript_path": str(tmp_path / "t.jsonl"),
+        }
+
+        click.testing.CliRunner().invoke(
+            cli.main, ["hook", "subagent-stop"], input=json.dumps(payload)
+        )
+
+        with sqlalchemy.orm.Session(engine) as session:
+            assert ownership.held_by(session, 4) is None
