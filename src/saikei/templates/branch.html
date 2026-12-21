@@ -12,6 +12,12 @@
 {%- macro agent_icon() -%}
 <svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg>
 {%- endmacro -%}
+{%- macro check_icon() -%}
+<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>
+{%- endmacro -%}
+{%- macro agents_icon() -%}
+<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 6.5V4.5a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5H11.5"/><path d="M12 1v2"/><rect x="1" y="7" width="9.5" height="7.5" rx="1.8"/><path d="M5.75 4.5V7"/></svg>
+{%- endmacro -%}
 {%- set autosave = 'input changed delay:5s, blur changed' -%}
 {%- set locked = proposal_waiting() -%}
 <div class="branch-panel{{ ' owned' if branch.owned }}" data-branch-id="{{ branch.id }}" hx-get="/branches/{{ branch.id }}" hx-trigger="sse:tree-changed[!(document.activeElement && document.activeElement.closest('.branch-panel'))]" hx-target="#panel">
@@ -81,30 +87,33 @@
     <h3>Goal</h3>
     <textarea class="goal-field" name="goal" rows="3" aria-label="Goal"{% if locked %} disabled{% else %} placeholder="What this branch sets out to achieve"{% endif %} hx-post="/branches/{{ branch.id }}/goal" hx-trigger="{{ autosave }}" hx-target="#save-status"{% if focus == 'goal-text' %} data-autofocus{% endif %}>{{ branch.goal }}</textarea>
   </section>
-  {%- for label, document in (('Design', branch.design), ('Plan', branch.plan)) if document %}
-  {%- set kind = label | lower %}
-  <section class="document" aria-label="{{ label }}">
-    <h3>{{ label }}</h3>
-    <p class="document-row">{{ document.path | file_link }}
-      {%- if document.state.value == 'approved' %} <span class="document-state">approved{% if document.build %} · {{ document.build.value }}{% endif %}</span>
-      {%- else %} <span class="document-state">{{ 'waiting' if document.state.value == 'waiting' else 'changes requested' }}</span>
-      {%- endif %}</p>
-    {%- if document.state.value == 'waiting' and not locked and not proposed %}
-    <div class="document-actions">
-      {%- if kind == 'plan' %}
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "inline", "path": document.path} | tojson }}' hx-target="#panel">Build inline</button>
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": "subagents", "path": document.path} | tojson }}' hx-target="#panel">Build with subagents</button>
-      {%- else %}
-      <button type="button" hx-post="/branches/{{ branch.id }}/documents/design/approve" hx-vals='{{ {"path": document.path} | tojson }}' hx-target="#panel">Approve</button>
+  {%- if branch.design or branch.plan %}
+  <div class="documents">
+    {%- for label, document in (('Design', branch.design), ('Plan', branch.plan)) if document %}
+    {%- set kind = label | lower %}
+    {%- set state = document.state.value %}
+    {%- set open = state == 'waiting' and not locked and not proposed %}
+    <span class="doc-pill" title="{{ document.path }}{{ ' · Changes requested' if state == 'changes' }}"><svg class="file" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5l3.5 3.5v9.5h-8.5z"/><path d="M9 1.5v3.5h3.5"/><path d="M6 8.5h4.5M6 11h4.5"/></svg>{{ document.path | file_link(label) }}
+      {%- if kind == 'design' %}
+      {%- if state == 'approved' %}
+      <span class="approve chosen" role="img" aria-label="Design approved" title="Approved">{{ check_icon() }}</span>
+      {%- elif open %}
+      <button type="button" class="approve" aria-label="Approve design" title="Approve" hx-post="/branches/{{ branch.id }}/documents/design/approve" hx-vals='{{ {"path": document.path} | tojson }}' hx-target="#panel">{{ check_icon() }}</button>
       {%- endif %}
-      <details class="request-changes">
-        <summary>Request changes</summary>
-        <textarea class="comment-field" name="text" rows="2" aria-label="What to change in the {{ kind }}" placeholder="What to change…" hx-post="/branches/{{ branch.id }}/documents/{{ kind }}/changes" hx-vals='{{ {"path": document.path} | tojson }}' hx-trigger="send" hx-target="#panel"></textarea>
-      </details>
-    </div>
-    {%- endif %}
-  </section>
-  {%- endfor %}
+      {%- elif state == 'approved' or open %}
+      {%- for build, name, icon in (('inline', 'build inline', agent_icon), ('subagents', 'build with subagents', agents_icon)) %}
+      {%- if state == 'approved' %}
+      {%- set chosen = document.build and document.build.value == build %}
+      <button type="button" class="approve{{ ' chosen' if chosen }}" aria-label="{{ 'Approved, ' ~ name if chosen else name | capitalize }}" aria-pressed="{{ 'true' if chosen else 'false' }}" disabled title="{{ 'Approved · ' ~ name if chosen else name | capitalize }}">{{ icon() }}</button>
+      {%- else %}
+      <button type="button" class="approve" aria-label="Approve, {{ name }}" title="Approve · {{ name }}" hx-post="/branches/{{ branch.id }}/documents/plan/approve" hx-vals='{{ {"build": build, "path": document.path} | tojson }}' hx-target="#panel">{{ icon() }}</button>
+      {%- endif %}
+      {%- endfor %}
+      {%- endif %}
+    </span>
+    {%- endfor %}
+  </div>
+  {%- endif %}
   <section class="details">
     <h3>Details{% if not locked %} <button type="button" class="edit-details" aria-label="Edit details">✎</button>{% endif %}</h3>
     <div class="details-view markdown">{{ branch.details | markdown }}</div>

@@ -238,25 +238,6 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return status_line_error(str(error))
         return branch_panel(branch_id)
 
-    @app.post("/branches/<int:branch_id>/documents/<document>/changes")
-    def request_changes(branch_id: int, document: str) -> str | flask.Response:
-        kind = shown_document(branch_id, document)
-        try:
-            core.request_changes(
-                engine,
-                branch_id,
-                kind,
-                flask.request.form.get("text", ""),
-                path=flask.request.form.get("path"),
-            )
-        except (
-            core.DocumentNotWaitingError,
-            core.DocumentChangedError,
-            core.EmptyCommentError,
-        ) as error:
-            return status_line_error(str(error))
-        return branch_panel(branch_id)
-
     def shown_document(branch_id: int, document: str) -> models.Document:
         """The ``models.Document`` named in the URL; 404 unless it and the branch exist."""
         require_shown_branch(branch_id)

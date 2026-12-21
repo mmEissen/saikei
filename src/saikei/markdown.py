@@ -24,10 +24,10 @@ def render(text: str) -> markupsafe.Markup:
     return markupsafe.Markup(_md.render(text))
 
 
-def file_link(path: str) -> markupsafe.Markup:
-    """A link to the repo file ``path``, labelled with the path, that opens it like a repo
-    link in the details."""
-    text = re.sub(r"([\\`*_\[\]<>&!#~|])", r"\\\1", path)
+def file_link(path: str, label: str | None = None) -> markupsafe.Markup:
+    """A link to the repo file ``path``, labelled with ``label`` (default: the path), that
+    opens it like a repo link in the details."""
+    text = re.sub(r"([\\`*_\[\]<>&!#~|])", r"\\\1", path if label is None else label)
     return markupsafe.Markup(_md.renderInline(f"[{text}]({urllib.parse.quote(path)})"))
 
 

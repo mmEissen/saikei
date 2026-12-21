@@ -79,3 +79,11 @@ def test_file_link_escapes_markup() -> None:
 
     assert "<b>" not in html
     assert "<em>" not in html
+
+
+def test_file_link_label() -> None:
+    html = markdown.file_link("docs/a.md", "Plan")
+
+    assert html.endswith(">Plan</a>")
+    assert 'hx-vals="{&quot;path&quot;: &quot;docs/a.md&quot;}"' in html
+    assert 'href="docs/a.md"' in html
