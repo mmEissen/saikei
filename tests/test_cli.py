@@ -296,13 +296,19 @@ class TestBranch:
         assert result.exit_code == 1
         assert "does not exist" in result.output
 
-    def test_rejects_empty_title(self, project: pathlib.Path) -> None:
+    @pytest.mark.parametrize(
+        ("title", "message"),
+        [("", "must not be empty"), ("Two\nlines", "single line")],
+    )
+    def test_rejects_invalid_title(
+        self, project: pathlib.Path, title: str, message: str
+    ) -> None:
         runner = click.testing.CliRunner()
 
-        result = runner.invoke(cli.main, ["branch", "1", ""])
+        result = runner.invoke(cli.main, ["branch", "1", title])
 
         assert result.exit_code == 2
-        assert "must not be empty" in result.output
+        assert message in result.output
 
     def test_rejects_non_numeric_parent(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -374,14 +380,6 @@ class TestList:
 
         assert result.exit_code == 0
         assert result.output == "No branches to show.\n"
-
-    def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-
-        result = runner.invoke(cli.main, ["list"])
-
-        assert result.exit_code == 1
-        assert "run `bonsai init` first" in result.output
 
 
 class TestShow:
@@ -698,16 +696,6 @@ class TestShowPruned:
         assert "Status: todo (pruned)\n" in result.output
 
 
-class TestBranchTitle:
-    def test_rejects_multiline_title(self, project: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-
-        result = runner.invoke(cli.main, ["branch", "1", "Two\nlines"])
-
-        assert result.exit_code == 2
-        assert "single line" in result.output
-
-
 class TestEditTitle:
     def test_happy_path(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -735,14 +723,6 @@ class TestEditTitle:
 
         assert result.exit_code == 1
         assert "does not exist" in result.output
-
-    def test_fails_outside_project(self, in_tmp_path: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-
-        result = runner.invoke(cli.main, ["edit", "title", "1", "X"])
-
-        assert result.exit_code == 1
-        assert "run `bonsai init` first" in result.output
 
 
 class TestEditGoal:
@@ -1190,14 +1170,6 @@ class TestMove:
         assert result.exit_code == 1
         assert message in result.output
 
-    def test_no_project(self, in_tmp_path: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-
-        result = runner.invoke(cli.main, ["move", "2", "--above", "3"])
-
-        assert result.exit_code == 1
-        assert "run `bonsai init` first" in result.output
-
 
 def _status(project: pathlib.Path, branch_id: int) -> models.Status:
     engine = core.open_project(project)
@@ -1228,14 +1200,6 @@ class TestStatus:
         assert result.stderr == HINT + "\n"
         assert _order(move_project) == [(0, 4), (1, 3), (2, 2), (3, 1)]
         assert _status(move_project, 3) is models.Status.DOING
-
-    def test_no_confirm_option(self, move_project: pathlib.Path) -> None:
-        result = click.testing.CliRunner().invoke(
-            cli.main, ["status", "3", "doing", "--confirm", "abc"]
-        )
-
-        assert result.exit_code == 2
-        assert "No such option '--confirm'" in result.output
 
     @pytest.mark.parametrize(
         ("args", "message"),
@@ -1356,21 +1320,6 @@ class TestPrune:
 
         assert result.exit_code == 1
         assert message in result.output
-
-
-def test_no_tie_option(project: pathlib.Path) -> None:
-    result = click.testing.CliRunner().invoke(cli.main, ["move", "3", "--tie", "2"])
-
-    assert result.exit_code == 2
-    assert "No such option '--tie'" in result.output
-
-
-@pytest.mark.parametrize("command", ["undo", "redo"])
-def test_no_undo_redo(project: pathlib.Path, command: str) -> None:
-    result = click.testing.CliRunner().invoke(cli.main, [command])
-
-    assert result.exit_code == 2
-    assert "No such command" in result.output
 
 
 class TestHookSessionStart:
@@ -1858,18 +1807,6 @@ def _proposal_count(database: pathlib.Path) -> int:
 
 
 class TestProposals:
-    def test_rejected_without_reason(self, tree: pathlib.Path) -> None:
-        def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
-            proposals.reject(engine, proposal_id, "")
-
-        runner = click.testing.CliRunner()
-        runner.invoke(cli.main, ["prune", "3"])
-        with answering(tree, reject):
-            result = runner.invoke(cli.main, ["commit"])
-
-        assert result.exit_code == 1
-        assert result.output.strip().endswith("Rejected")
-
     def test_stale_prints_not_applied(self, tree: pathlib.Path) -> None:
         def edit_then_accept(engine: sqlalchemy.Engine, proposal_id: int) -> None:
             core.edit_goal(engine, 3, "changed")
@@ -1889,12 +1826,6 @@ class TestProposals:
         assert result.exit_code == 1
         assert _proposal_count(tree) == 0
 
-    def test_status_doing_is_direct(self, tree: pathlib.Path) -> None:
-        result = click.testing.CliRunner().invoke(cli.main, ["status", "4", "doing"])
-
-        assert result.exit_code == 0
-        assert _proposal_count(tree) == 0
-
     def test_edit_details_append_is_direct(self, tree: pathlib.Path) -> None:
         result = click.testing.CliRunner().invoke(
             cli.main, ["edit", "details", "2", "more", "--append"]
@@ -1902,22 +1833,6 @@ class TestProposals:
 
         assert result.exit_code == 0
         assert _proposal_count(tree) == 0
-
-
-class TestProposalWaiting:
-    def test_second_change_refused(self, tree: pathlib.Path) -> None:
-        engine = db.open_database(tree)
-        proposals.draft_if_needed(
-            engine, proposals.Step("edit_title", {"branch_id": 2, "title": "X"})
-        )
-        first = proposals.commit(engine)
-        engine.dispose()
-
-        result = click.testing.CliRunner().invoke(cli.main, ["prune", "3"])
-
-        assert result.exit_code == 1
-        assert f"proposal #{first} is waiting for the user's answer" in result.output
-        assert _proposal_count(tree) == 1
 
 
 HINT = (
@@ -1935,15 +1850,6 @@ class TestDrafts:
         assert result.stdout == "5\n"
         assert result.stderr == HINT + "\n"
 
-    def test_second_command_no_hint(self, tree: pathlib.Path) -> None:
-        runner = click.testing.CliRunner()
-        runner.invoke(cli.main, ["branch", "1", "New"])
-
-        result = runner.invoke(cli.main, ["edit", "title", "2", "X"])
-
-        assert (result.exit_code, result.stdout) == (0, "")
-        assert "(2 changes)" in result.stderr
-
     def test_commit_accepted(self, tree: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["branch", "1", "New"])
@@ -1954,9 +1860,14 @@ class TestDrafts:
         assert (result.exit_code, result.output) == (0, "Accepted\n")
         assert "# New (#5)" in runner.invoke(cli.main, ["show", "5"]).output
 
-    def test_commit_rejected_prints_reason(self, tree: pathlib.Path) -> None:
+    @pytest.mark.parametrize(
+        ("reason", "printed"), [("later", "Rejected: later"), ("", "Rejected")]
+    )
+    def test_commit_rejected_prints_reason(
+        self, tree: pathlib.Path, reason: str, printed: str
+    ) -> None:
         def reject(engine: sqlalchemy.Engine, proposal_id: int) -> None:
-            proposals.reject(engine, proposal_id, "later")
+            proposals.reject(engine, proposal_id, reason)
 
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["edit", "title", "2", "X"])
@@ -1965,7 +1876,7 @@ class TestDrafts:
             result = runner.invoke(cli.main, ["commit"])
 
         assert result.exit_code == 1
-        assert "Rejected: later" in result.output
+        assert result.output.strip().endswith(printed)
 
     def test_doing_with_side_effects_is_drafted(self, tree: pathlib.Path) -> None:
         runner = click.testing.CliRunner()

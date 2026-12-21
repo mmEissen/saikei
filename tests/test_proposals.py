@@ -304,16 +304,6 @@ def test_every_operation_round_trips(
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
 
 
-def test_second_proposal_refused_while_one_waits(engine: sqlalchemy.Engine) -> None:
-    first = _rename(engine)
-
-    with pytest.raises(proposals.ProposalWaitingError) as refused:
-        _propose(engine, "edit_goal", {"branch_id": 3, "goal": "g"})
-
-    assert f"#{first}" in str(refused.value)
-    assert _proposal_count(engine) == 1
-
-
 def test_proposal_allowed_after_answer(
     engine: sqlalchemy.Engine, user: sqlalchemy.Engine
 ) -> None:
@@ -447,13 +437,30 @@ class TestDraft:
         assert draft is not None
         assert draft.summaries == ['Rename #2 to "X"']
 
-    def test_second_change_joins(self, engine: sqlalchemy.Engine) -> None:
+    @pytest.mark.parametrize(
+        ("operation", "arguments", "field"),
+        [
+            pytest.param("edit_goal", {"branch_id": 3, "goal": "g"}, "goal", id="ask"),
+            pytest.param(
+                "edit_estimate", {"branch_id": 3, "size": "s"}, "estimate", id="free"
+            ),
+        ],
+    )
+    def test_second_change_joins(
+        self,
+        engine: sqlalchemy.Engine,
+        operation: str,
+        arguments: dict[str, object],
+        field: str,
+    ) -> None:
         _drafted(engine, "edit_title", branch_id=2, title="X")
+        before = getattr(_branch(engine, 3), field)
 
-        drafted = _drafted(engine, "edit_goal", branch_id=3, goal="g")
+        drafted = _drafted(engine, operation, **arguments)
 
         assert drafted is not None
         assert not drafted.opened
+        assert getattr(_branch(engine, 3), field) == before
         draft = _draft(engine)
         assert draft is not None
         assert len(draft.operations) == 2
@@ -461,17 +468,6 @@ class TestDraft:
     def test_free_change_direct_without_draft(self, engine: sqlalchemy.Engine) -> None:
         assert _drafted(engine, "edit_estimate", branch_id=2, size="s") is None
         assert _draft(engine) is None
-
-    def test_free_change_joins_open_draft(self, engine: sqlalchemy.Engine) -> None:
-        _drafted(engine, "edit_title", branch_id=2, title="X")
-
-        drafted = _drafted(engine, "edit_estimate", branch_id=2, size="s")
-
-        assert drafted is not None
-        assert _branch(engine, 2).estimate is None
-        draft = _draft(engine)
-        assert draft is not None
-        assert draft.summaries[-1] == "Set estimate of #2 to S"
 
     def test_ask_first_set_status_and_details(self) -> None:
         assert proposals.asks_first(
@@ -548,9 +544,9 @@ class TestDraft:
 
     def test_waiting_refuses_draft_and_free(self, engine: sqlalchemy.Engine) -> None:
         _drafted(engine, "edit_title", branch_id=2, title="X")
-        proposals.commit(engine)
+        waiting = proposals.commit(engine)
 
-        with pytest.raises(proposals.ProposalWaitingError):
+        with pytest.raises(proposals.ProposalWaitingError, match=f"#{waiting}\\b"):
             _drafted(engine, "edit_goal", branch_id=3, goal="g")
         with pytest.raises(proposals.ProposalWaitingError):
             _drafted(engine, "edit_estimate", branch_id=3, size="s")

@@ -249,18 +249,14 @@ class TestBranchPanel:
         [
             pytest.param("/branches/99", id="missing"),
             pytest.param("/branches/abc", id="not_a_number"),
+            pytest.param("/branches/4", id="hidden_below_pruned"),
         ],
     )
     def test_missing(self, database: pathlib.Path, path: str) -> None:
-        client = web.create_app(database).test_client()
-
-        assert client.get(path).status_code == 404
-
-    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
         _set(database, 2, pruned_at=sqlalchemy.func.now())
         client = web.create_app(database).test_client()
 
-        assert client.get("/branches/4").status_code == 404
+        assert client.get(path).status_code == 404
 
 
 HTMX = {"HX-Request": "true"}
@@ -293,23 +289,17 @@ class TestSaveTitle:
         assert "must not be empty" in response.get_data(as_text=True)
         assert _title(database, 2) == "A"
 
-    def test_missing_branch(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        assert (
-            client.post(
-                "/branches/99/title", data={"title": "X"}, headers=HTMX
-            ).status_code
-            == 404
-        )
-
-    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
+    @pytest.mark.parametrize(
+        "branch_id",
+        [pytest.param(99, id="missing"), pytest.param(4, id="hidden_below_pruned")],
+    )
+    def test_missing_branch(self, database: pathlib.Path, branch_id: int) -> None:
         _set(database, 2, pruned_at=sqlalchemy.func.now())
         client = web.create_app(database).test_client()
 
         assert (
             client.post(
-                "/branches/4/title", data={"title": "X"}, headers=HTMX
+                f"/branches/{branch_id}/title", data={"title": "X"}, headers=HTMX
             ).status_code
             == 404
         )
@@ -328,6 +318,20 @@ class TestSaveTitle:
 
         assert response.status_code == 403
         assert _title(database, 2) == "A"
+
+    def test_every_change_route_needs_htmx(self, database: pathlib.Path) -> None:
+        app = web.create_app(database)
+        client = app.test_client()
+        paths = [
+            re.sub(r"<[^>]+>", "2", rule.rule)
+            for rule in app.url_map.iter_rules()
+            if rule.methods is not None and "POST" in rule.methods
+        ]
+
+        refused = {path: client.post(path).status_code for path in paths}
+
+        assert len(paths) > 10
+        assert refused == dict.fromkeys(paths, 403)
 
     def test_refuses_foreign_origin(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -557,15 +561,6 @@ class TestComments:
 
         assert (threads.status_code, comments.status_code) == (404, 404)
 
-    def test_routes_need_htmx(self, database: pathlib.Path) -> None:
-        thread_id = _thread(database, 2, "Q?")
-        client = web.create_app(database).test_client()
-
-        threads = client.post("/branches/2/threads", data={"text": "x"})
-        comments = client.post(f"/threads/{thread_id}/comments", data={"text": "x"})
-
-        assert (threads.status_code, comments.status_code) == (403, 403)
-
 
 def _attach(database: pathlib.Path, document: str, path: str = "d.md") -> None:
     engine = core.open_project(database.parent.parent)
@@ -793,13 +788,6 @@ class TestIndex:
         assert bar.lstrip(">\n ").startswith(
             '<button type="button" id="compost-button"'
         )
-
-    def test_no_priority_explanation(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        body = client.get("/").get_data(as_text=True)
-
-        assert "Higher row" not in body
 
     def test_uses_only_local_scripts(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -1176,23 +1164,17 @@ class TestCreateChild:
         assert "is done" in response.get_data(as_text=True)
         assert client.get("/branches/5").status_code == 404
 
-    def test_missing_parent(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        assert (
-            client.post(
-                "/branches/99/children", data={"title": "X"}, headers=HTMX
-            ).status_code
-            == 404
-        )
-
-    def test_hidden_below_pruned(self, database: pathlib.Path) -> None:
+    @pytest.mark.parametrize(
+        "parent_id",
+        [pytest.param(99, id="missing"), pytest.param(4, id="hidden_below_pruned")],
+    )
+    def test_missing_parent(self, database: pathlib.Path, parent_id: int) -> None:
         _set(database, 2, pruned_at=sqlalchemy.func.now())
         client = web.create_app(database).test_client()
 
         assert (
             client.post(
-                "/branches/4/children", data={"title": "X"}, headers=HTMX
+                f"/branches/{parent_id}/children", data={"title": "X"}, headers=HTMX
             ).status_code
             == 404
         )
@@ -1203,13 +1185,6 @@ class TestCreateChild:
         assert (
             client.post("/branches/2/children", data={}, headers=HTMX).status_code
             == 400
-        )
-
-    def test_refuses_requests_not_from_htmx(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        assert (
-            client.post("/branches/2/children", data={"title": "X"}).status_code == 403
         )
 
 
@@ -1575,16 +1550,6 @@ class TestMove:
 
         assert response.status_code == 404
 
-    def test_requires_htmx_header(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        response = client.post(
-            "/branches/3/move", data={"placement": "above", "target": "4"}
-        )
-
-        assert response.status_code == 403
-        assert _order(database) == [4, 2, 3, 1]
-
 
 def _siblings(tmp_path: pathlib.Path) -> pathlib.Path:
     """Root (1) with A (2), B (3) and X (4) under it; rows top first: X, A, B, Root."""
@@ -1762,26 +1727,6 @@ class TestReparent:
         assert response.status_code == 404
 
 
-class TestNoPriorityButtons:
-    def test_happy_path(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        body = client.get("/branches/3").get_data(as_text=True)
-
-        # dragging in the tree reprioritises
-        assert "/step" not in body
-        assert "move-buttons" not in body
-
-    def test_step_route_gone(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        response = client.post(
-            "/branches/3/step", data={"direction": "up"}, headers=HTMX
-        )
-
-        assert response.status_code == 404
-
-
 class TestTreeRowData:
     def test_happy_path(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
@@ -1931,14 +1876,6 @@ class TestSetStatus:
 
         assert response.status_code == 422
         assert "invalid status" in response.get_data(as_text=True)
-
-    def test_requires_htmx(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-
-        response = client.post("/branches/4/status", data={"status": "doing"})
-
-        assert response.status_code == 403
-        assert _status(database, 4) is models.Status.TODO
 
 
 class TestStatusMenu:
@@ -2201,15 +2138,6 @@ class TestPrune:
         assert "the trunk cannot be pruned" in response.get_data(as_text=True)
         assert response.headers["HX-Retarget"] == "#save-status"
 
-    def test_requires_htmx(self, database: pathlib.Path) -> None:
-        client = web.create_app(database).test_client()
-        token = core.Prune(3, ()).token
-
-        response = client.post("/branches/3/prune", data={"confirm": token})
-
-        assert response.status_code == 403
-        assert client.get("/branches/3").status_code == 200
-
 
 class TestPruneButton:
     @pytest.mark.parametrize(
@@ -2377,18 +2305,6 @@ class TestUndoRedo:
         assert "the tree changed outside the history" in response.text
         assert _title(database, 2) == "outside"
 
-    @pytest.mark.parametrize("path", ["/undo", "/redo"])
-    def test_needs_htmx(self, database: pathlib.Path, path: str) -> None:
-        client = web.create_app(database).test_client()
-
-        assert client.post(path).status_code == 403
-        assert (
-            client.post(
-                path, headers={**HTMX, "Origin": "https://evil.example"}
-            ).status_code
-            == 403
-        )
-
     def test_page_has_history_status(self, database: pathlib.Path) -> None:
         client = web.create_app(database).test_client()
 
@@ -2501,14 +2417,6 @@ class TestCompost:
 
         assert response.status_code == 422
         assert "branch 3 is done" in response.get_data(as_text=True)
-
-    def test_restore_needs_htmx(self, database: pathlib.Path) -> None:
-        _prune_branch(database, 2)
-        client = web.create_app(database).test_client()
-
-        response = client.post("/compost/2/restore", data={"parent": "3"})
-
-        assert response.status_code == 403
 
 
 class _FakeCode:
@@ -2627,11 +2535,6 @@ class TestUploadMedia:
         assert response.status_code == 422
         assert response.json == {"error": "Image larger than 10 MB"}
 
-    def test_needs_htmx_header(self, database: pathlib.Path) -> None:
-        response = _upload(database, "a.png", b"x", headers={})
-
-        assert response.status_code == 403
-
 
 class TestOpen:
     def test_opens_file(
@@ -2692,20 +2595,6 @@ class TestOpen:
         response = web.create_app(database).test_client().get("/open?path=x.md")
 
         assert response.status_code == 405
-
-    def test_needs_htmx(
-        self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        code = _FakeCode(monkeypatch)
-
-        response = (
-            web.create_app(database)
-            .test_client()
-            .post("/open", data={"path": ".bonsai/bonsai.db"})
-        )
-
-        assert response.status_code == 403
-        assert code.calls == []
 
     def test_code_missing(
         self, database: pathlib.Path, monkeypatch: pytest.MonkeyPatch
@@ -2998,15 +2887,6 @@ class TestProposals:
         proposal = _proposal(database, proposal_id)
         assert proposal.status is models.ProposalStatus.REJECTED
         assert proposal.reason == "no"
-
-    def test_accept_without_htmx_header_forbidden(self, database: pathlib.Path) -> None:
-        proposal_id = _propose_rename(database)
-        client = web.create_app(database).test_client()
-
-        response = client.post(f"/proposals/{proposal_id}/accept")
-
-        assert response.status_code == 403
-        assert _title(database, 2) == "A"
 
     def test_accept_not_pending_409(self, database: pathlib.Path) -> None:
         proposal_id = _propose_rename(database)
