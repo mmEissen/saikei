@@ -27,12 +27,30 @@ def owned_root(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
     return root
 
 
-def scope(session: sqlalchemy.orm.Session, session_id: str) -> frozenset[int]:
-    """The owned branch of ``session_id`` and its descendants in the tree; empty without
-    one."""
+def scope(
+    session: sqlalchemy.orm.Session, session_id: str, agent_id: str | None = None
+) -> frozenset[int]:
+    """The branches a holder of ``session_id`` changes without asking; empty without an
+    owned branch. The main thread (``agent_id`` ``None``): the owned branch and its
+    descendants in the tree, without the sub-trees its subagents hold. A subagent: the
+    sub-tree it holds."""
     root = owned_root(session, session_id)
     if root is None:
         return frozenset()
+    owned = _subtree(session, root)
+    claims = _live_claims(session, session_id)
+    if agent_id is not None:
+        claimed = claims.get(agent_id)
+        if claimed is None:
+            return frozenset()
+        return _subtree(session, claimed) & owned
+    for claimed in claims.values():
+        owned -= _subtree(session, claimed)
+    return owned
+
+
+def _subtree(session: sqlalchemy.orm.Session, root: int) -> frozenset[int]:
+    """``root`` and its descendants, without pruned branches and what is below them."""
     children: dict[int, list[int]] = {}
     for branch_id, parent_id in session.connection().execute(
         sqlalchemy.select(_branch.c.id, _branch.c.parent_id).where(
@@ -48,6 +66,60 @@ def scope(session: sqlalchemy.orm.Session, session_id: str) -> frozenset[int]:
             found.add(child)
             pending.append(child)
     return frozenset(found)
+
+
+_claim = typing.cast("sqlalchemy.Table", models.AgentClaim.__table__)
+
+
+def _live_claims(session: sqlalchemy.orm.Session, session_id: str) -> dict[str, int]:
+    """The branch each running subagent of ``session_id`` holds, by agent id."""
+    return {
+        row.agent_id: row.branch_id
+        for row in session.connection().execute(
+            sqlalchemy.select(_claim.c.agent_id, _claim.c.branch_id).where(
+                _claim.c.session_id == session_id, _claim.c.ended_at.is_(None)
+            )
+        )
+    }
+
+
+class HeldByAgentError(Exception):
+    def __init__(self, branch_id: int, agent_id: str) -> None:
+        super().__init__(f"#{branch_id} is held by subagent {agent_id} until it stops")
+        self.branch_id = branch_id
+        self.agent_id = agent_id
+
+
+class OwnedBranchClaimError(Exception):
+    def __init__(self, branch_id: int) -> None:
+        super().__init__(
+            f"#{branch_id} is the owned branch: a subagent takes a branch below it"
+        )
+
+
+def held_by(session: sqlalchemy.orm.Session, branch_id: int) -> tuple[str, str] | None:
+    """The session and subagent whose running claim covers the branch, if any."""
+    for row in session.connection().execute(
+        sqlalchemy.select(_claim.c.session_id, _claim.c.agent_id, _claim.c.branch_id)
+        .where(_claim.c.ended_at.is_(None))
+        .order_by(_claim.c.id)
+    ):
+        if branch_id in _subtree(session, row.branch_id):
+            return row.session_id, row.agent_id
+    return None
+
+
+def end_agent(session: sqlalchemy.orm.Session, session_id: str, agent_id: str) -> None:
+    """The subagent stopped: the sub-tree it held goes back to the main thread."""
+    session.connection().execute(
+        sqlalchemy.update(_claim)
+        .where(
+            _claim.c.session_id == session_id,
+            _claim.c.agent_id == agent_id,
+            _claim.c.ended_at.is_(None),
+        )
+        .values(ended_at=models.utc_now())
+    )
 
 
 def owned_ancestor(session: sqlalchemy.orm.Session, branch_id: int) -> int | None:
@@ -128,17 +200,29 @@ class PathConflictError(Exception):
         self.current_id = current_id
 
 
-def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
-    """The deepest branch on the doing path of ``session_id`` in its owned branch: the
-    branch it last set doing, while that is doing and in the scope, else its nearest
-    ancestor that is, else the owned branch. ``None`` without an owned branch."""
-    root = owned_root(session, session_id)
-    if root is None:
+def current(
+    session: sqlalchemy.orm.Session, session_id: str, agent_id: str | None = None
+) -> int | None:
+    """The deepest branch on the doing path of a holder of ``session_id``: the branch it
+    last set doing, while that is doing and in its scope, else its nearest ancestor that
+    is, else its root (the owned branch, or the branch a subagent holds). ``None`` with an
+    empty scope."""
+    in_scope = scope(session, session_id, agent_id)
+    if not in_scope:
         return None
+    root = (
+        _live_claims(session, session_id)[agent_id]
+        if agent_id is not None
+        else owned_root(session, session_id)
+    )
+    assert root is not None
     connection = session.connection()
+    holder = (
+        _path.c.agent_id.is_(None) if agent_id is None else _path.c.agent_id == agent_id
+    )
     latest = connection.execute(
         sqlalchemy.select(_path.c.branch_id)
-        .where(_path.c.session_id == session_id, _path.c.agent_id.is_(None))
+        .where(_path.c.session_id == session_id, holder)
         .order_by(_path.c.id.desc())
         .limit(1)
     ).scalar()
@@ -150,7 +234,6 @@ def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
             sqlalchemy.select(_branch.c.id, _branch.c.parent_id, _branch.c.status)
         )
     }
-    in_scope = scope(session, session_id)
     branch_id: int | None = latest
     while branch_id is not None and branch_id != root:
         if branch_id in in_scope and rows[branch_id][1] == models.Status.DOING:
@@ -159,17 +242,43 @@ def current(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
     return root
 
 
-def take_path(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> bool:
-    """Make ``branch_id``, in the scope of ``session_id``, its current branch: it must be
-    the current branch or below it. ``False`` for an ancestor of the current branch, which
-    stays current: nothing to do.
+def take_path(
+    session: sqlalchemy.orm.Session,
+    session_id: str,
+    branch_id: int,
+    agent_id: str | None = None,
+) -> bool:
+    """Make ``branch_id`` the current branch of a holder of ``session_id``: it must be the
+    current branch or below it. ``False`` for an ancestor of the current branch, which
+    stays current: nothing to do. A subagent that holds nothing yet takes the sub-tree of
+    ``branch_id``, a branch below the owned branch in the main thread's scope.
 
     Raises
     ------
     PathConflictError
         The branch is on another path. Nothing is changed.
+    OwnedBranchClaimError
+        A subagent tried to take the owned branch itself. Nothing is changed.
     """
-    current_id = current(session, session_id)
+    if agent_id is not None and agent_id not in _live_claims(session, session_id):
+        if branch_id == owned_root(session, session_id):
+            raise OwnedBranchClaimError(branch_id)
+        now = models.utc_now()
+        session.connection().execute(
+            sqlalchemy.insert(_claim).values(
+                session_id=session_id,
+                agent_id=agent_id,
+                branch_id=branch_id,
+                started_at=now,
+            )
+        )
+        session.connection().execute(
+            sqlalchemy.insert(_path).values(
+                session_id=session_id, agent_id=agent_id, branch_id=branch_id, at=now
+            )
+        )
+        return True
+    current_id = current(session, session_id, agent_id)
     assert current_id is not None
     parents: dict[int, int | None] = {
         row.id: row.parent_id
@@ -180,7 +289,10 @@ def take_path(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) 
     if _below(parents, current_id, branch_id):
         session.connection().execute(
             sqlalchemy.insert(_path).values(
-                session_id=session_id, branch_id=branch_id, at=models.utc_now()
+                session_id=session_id,
+                agent_id=agent_id,
+                branch_id=branch_id,
+                at=models.utc_now(),
             )
         )
         return True

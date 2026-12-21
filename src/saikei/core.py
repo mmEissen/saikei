@@ -538,6 +538,7 @@ def set_status(
     *,
     confirmed: str | None = None,
     session_id: str | None = None,
+    agent_id: str | None = None,
 ) -> StatusChange:
     """Set a branch's status, keeping the priority rules true, and return what changed.
 
@@ -561,7 +562,9 @@ def set_status(
     ancestors), also when it is doing already. A branch keeps the session that claimed it;
     a session claims one branch. Inside the session's owned branch it claims nothing: the
     branch becomes the session's current branch (``ownership.take_path``); an ancestor
-    of the current branch changes nothing.
+    of the current branch changes nothing. With ``agent_id``, a subagent of the session
+    takes the sub-tree of the branch (``ownership.take_path``) and then works inside it
+    the same way.
 
     Raises
     ------
@@ -575,6 +578,8 @@ def set_status(
     ownership.PathConflictError
         Nothing is changed: the branch is in the session's owned branch, off its doing
         path.
+    ownership.HeldByAgentError
+        Nothing is changed: another subagent holds the branch.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
     with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
@@ -587,8 +592,15 @@ def set_status(
             raise BranchPrunedError(branch_id)
         claim = session_id if status is doing else None
         path_taken = False
-        if claim is not None and branch_id in ownership.scope(session, claim):
-            if not ownership.take_path(session, claim, branch_id):
+        if claim is not None:
+            held = ownership.held_by(session, branch_id)
+            if held is not None and held != (claim, agent_id):
+                raise ownership.HeldByAgentError(branch_id, held[1])
+        if claim is not None and (
+            branch_id in ownership.scope(session, claim, agent_id)
+            or (agent_id is not None and branch_id in ownership.scope(session, claim))
+        ):
+            if not ownership.take_path(session, claim, branch_id, agent_id):
                 return StatusChange(branch_id, status, (), (), ())
             claim = None
             path_taken = True
