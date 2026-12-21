@@ -854,6 +854,46 @@
   document.body.addEventListener("htmx:afterSwap", (event) => drawDiagrams(event.target));
   drawDiagrams(document);
 
+  const markdownFields = ".branch-panel .details-field, .branch-panel .comment-field";
+  function imageFiles(transfer) {
+    return transfer ? [...transfer.files].filter((file) => file.type.startsWith("image/")) : [];
+  }
+  async function insertImages(field, files) {
+    field.focus();
+    for (const file of files) {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/media", { method: "POST", headers: { "HX-Request": "true" }, body });
+      const answer = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showSaveError(answer.error || `Upload failed (${response.status})`);
+        return;
+      }
+      const alt = file.name.replace(/\.[^.]*$/, "").replace(/[\[\]]/g, "");
+      field.setRangeText(`![${alt}](${answer.path})\n`, field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  document.addEventListener("dragover", (event) => {
+    if (event.target.closest && event.target.closest(markdownFields) && event.dataTransfer.types.includes("Files")) {
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("drop", (event) => {
+    const field = event.target.closest && event.target.closest(markdownFields);
+    const files = imageFiles(event.dataTransfer);
+    if (!field || !files.length) return;
+    event.preventDefault();
+    insertImages(field, files);
+  });
+  document.addEventListener("paste", (event) => {
+    const field = event.target.closest && event.target.closest(markdownFields);
+    const files = imageFiles(event.clipboardData);
+    if (!field || !files.length) return;
+    event.preventDefault();
+    insertImages(field, files);
+  });
+
   const lightbox = document.querySelector("dialog.lightbox");
   document.addEventListener("click", (event) => {
     const item = event.target.closest && event.target.closest(".markdown img, .markdown pre.mermaid svg");

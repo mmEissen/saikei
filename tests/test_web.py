@@ -1,7 +1,9 @@
 import collections.abc
 import datetime
+import hashlib
 import html
 import html.parser
+import io
 import os
 import pathlib
 import re
@@ -2521,6 +2523,74 @@ class TestMedia:
         response = web.create_app(database).test_client().get(f"/media/{name}")
 
         assert response.status_code == 404
+
+
+def _upload(
+    database: pathlib.Path, name: str, data: bytes, headers: dict[str, str] = HTMX
+) -> werkzeug.test.TestResponse:
+    return (
+        web.create_app(database)
+        .test_client()
+        .post(
+            "/media",
+            data={"file": (io.BytesIO(data), name)},
+            headers=headers,
+            content_type="multipart/form-data",
+        )
+    )
+
+
+class TestUploadMedia:
+    def test_saves_image(self, database: pathlib.Path) -> None:
+        response = _upload(database, "My Plan.PNG", b"\x89PNG")
+
+        digest = hashlib.sha256(b"\x89PNG").hexdigest()[:8]
+        path = f".bonsai/media/My_Plan-{digest}.png"
+        assert response.status_code == 200
+        assert response.json == {"path": path}
+        assert (database.parent.parent / path).read_bytes() == b"\x89PNG"
+
+    def test_same_image_twice_one_file(self, database: pathlib.Path) -> None:
+        first = _upload(database, "a.png", b"x").json
+        second = _upload(database, "a.png", b"x").json
+
+        assert first == second
+        assert len(list((database.parent / "media").iterdir())) == 1
+
+    def test_different_images_same_name(self, database: pathlib.Path) -> None:
+        first = _upload(database, "a.png", b"x").json
+        second = _upload(database, "a.png", b"y").json
+
+        assert first != second
+
+    @pytest.mark.parametrize("name", ["../../../x.png", ".hidden.png", "<>.png"])
+    def test_cleans_name(self, database: pathlib.Path, name: str) -> None:
+        response = _upload(database, name, b"x").get_data(as_text=True)
+
+        assert re.fullmatch(
+            r'\{"path":"\.bonsai/media/[A-Za-z0-9_.-]+-[0-9a-f]{8}\.png"\}\n', response
+        )
+
+    @pytest.mark.parametrize("name", ["notes.txt", "image", "evil.html"])
+    def test_refuses_non_image(self, database: pathlib.Path, name: str) -> None:
+        response = _upload(database, name, b"x")
+
+        assert response.status_code == 422
+        assert response.json == {
+            "error": "Not an image: png, jpg, gif, webp, avif, svg"
+        }
+        assert not (database.parent / "media").exists()
+
+    def test_refuses_too_large(self, database: pathlib.Path) -> None:
+        response = _upload(database, "big.png", b"x" * (10 * 1024 * 1024 + 1))
+
+        assert response.status_code == 422
+        assert response.json == {"error": "Image larger than 10 MB"}
+
+    def test_needs_htmx_header(self, database: pathlib.Path) -> None:
+        response = _upload(database, "a.png", b"x", headers={})
+
+        assert response.status_code == 403
 
 
 class TestOpen:

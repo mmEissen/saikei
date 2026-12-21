@@ -1749,3 +1749,52 @@ def test_click_diagram_enlarges_in_dialog(
     expect(lightbox.locator("svg .node")).to_have_count(2)
     lightbox.click()
     expect(lightbox).to_be_hidden()
+
+
+_DROP_IMAGE = """([field, kind, bytes]) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "pixel.png", { type: "image/png" }));
+    const event = kind === "drop"
+        ? new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true })
+        : new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true });
+    document.querySelector(field).dispatchEvent(event);
+}"""
+
+
+def test_drop_image_on_details_uploads_and_inserts(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+    page.locator(".branch-panel .edit-details").click()
+    field = page.locator(".branch-panel .details-field")
+    expect(field).to_be_visible()
+
+    page.evaluate(
+        _DROP_IMAGE, [".branch-panel .details-field", "drop", list(_PIXEL_PNG)]
+    )
+
+    expect(field).to_have_value(
+        re.compile(r"^!\[pixel\]\(\.bonsai/media/pixel-[0-9a-f]{8}\.png\)\n$")
+    )
+    page.locator(".branch-panel .goal-field").focus()
+    image = page.locator(".branch-panel .details-view img")
+    expect(image).to_have_js_property("naturalWidth", 1)
+
+
+def test_paste_image_in_new_thread_inserts(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+    field = page.get_by_label("New thread")
+    field.fill("look: ")
+
+    page.evaluate(
+        _DROP_IMAGE,
+        ['.branch-panel [aria-label="New thread"]', "paste", list(_PIXEL_PNG)],
+    )
+
+    expect(field).to_have_value(
+        re.compile(r"^look: !\[pixel\]\(\.bonsai/media/pixel-[0-9a-f]{8}\.png\)\n$")
+    )
