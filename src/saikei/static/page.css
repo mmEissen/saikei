@@ -170,7 +170,7 @@ body {
   border: 1px solid var(--edge); border-radius: 999px; background: var(--bg);
 }
 .doc-pill > a { color: var(--fg); text-decoration: none; font-weight: 500; padding-right: 4px; }
-.doc-pill > a:hover, .doc-pill > a:focus-visible { text-decoration: underline; }
+.doc-pill:has(> a:hover), .doc-pill:has(> a:focus-visible) { border-color: var(--doing); }
 .doc-pill .file { width: 1em; height: 1em; fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linejoin: round; }
 .doc-pill .approve {
   display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
