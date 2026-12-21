@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import pathlib
+import re
+import shlex
 import signal
 import sys
 import typing
@@ -856,10 +858,49 @@ def hook_progress() -> None:
     _run_hook(record)
 
 
+@hook.command(name="pre-tool")
+def hook_pre_tool() -> None:
+    """Tell bonsai which subagent calls it: add ``--agent=ID`` to each ``bonsai`` command
+    a subagent runs (PreToolUse hook on Bash)."""
+
+    def rewrite(
+        _engine: sqlalchemy.Engine, _session_id: str, payload: dict[str, object]
+    ) -> str | None:
+        agent_id = payload.get("agent_id")
+        tool_input = payload.get("tool_input")
+        if (
+            not isinstance(agent_id, str)
+            or payload.get("tool_name") != "Bash"
+            or not isinstance(tool_input, dict)
+        ):
+            return None
+        command = typing.cast("dict[str, object]", tool_input).get("command")
+        if not isinstance(command, str):
+            return None
+        rewritten = _BONSAI_COMMAND.sub(
+            lambda found: f"{found[1]}bonsai --agent={shlex.quote(agent_id)}", command
+        )
+        if rewritten == command:
+            return None
+        return json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "updatedInput": {**tool_input, "command": rewritten},
+                }
+            }
+        )
+
+    _run_hook(rewrite)
+
+
+_BONSAI_COMMAND = re.compile(r"((?:^|&&|\|\||;|\|)\s*)bonsai(?=\s|$)")
+
+
 @hook.command(name="subagent-stop")
 def hook_subagent_stop() -> None:
-    """Record a finished subagent's tokens on the branch it was spawned for
-    (SubagentStop hook)."""
+    """Record a finished subagent's tokens on the branch it was spawned for, and end its
+    hold on a sub-tree of an owned branch (SubagentStop hook)."""
 
     def record(
         engine: sqlalchemy.Engine, session_id: str, payload: dict[str, object]
@@ -868,6 +909,8 @@ def hook_subagent_stop() -> None:
         transcript_path = _path(payload, "agent_transcript_path")
         if isinstance(agent_id, str) and transcript_path is not None:
             core.record_agent(engine, session_id, agent_id, transcript_path)
+        if isinstance(agent_id, str):
+            core.end_agent(engine, session_id, agent_id)
 
     _run_hook(record)
 

@@ -81,6 +81,7 @@ class TestPackageData:
             ("SubagentStop", "subagent-stop"),
             ("PostToolUse", "progress"),
             ("PostToolUse", "tool-done"),
+            ("PreToolUse", "pre-tool"),
         ]:
             matching = [
                 hook

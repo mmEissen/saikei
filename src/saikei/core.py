@@ -1985,6 +1985,14 @@ def record_agent(
         session.commit()
 
 
+def end_agent(engine: sqlalchemy.Engine, session_id: str, agent_id: str) -> None:
+    """Subagent ``agent_id`` of ``session_id`` stopped: the sub-tree it held goes back to
+    the main thread (see ``ownership.end_agent``)."""
+    with db.locked_session(engine) as session:
+        ownership.end_agent(session, session_id, agent_id)
+        session.commit()
+
+
 def format_work(worked: datetime.timedelta, tokens: int, cost: float = 0.0) -> str:
     """Agent time, output tokens and cost, e.g. ``1h 5m · 1.4M tokens · $1.24``; parts that
     are zero are left out, ``-`` when all are."""

@@ -14,7 +14,18 @@ import sqlalchemy.orm
 from conftest import answering, make_project, wait_for
 
 import saikei
-from saikei import cli, core, db, history, models, plugin, proposals, upgrade, web
+from saikei import (
+    cli,
+    core,
+    db,
+    history,
+    models,
+    ownership,
+    plugin,
+    proposals,
+    upgrade,
+    web,
+)
 
 
 class TestVersion:
@@ -2185,3 +2196,73 @@ class TestOwnedChanges:
 
         assert result.exit_code == 1
         assert "one doing path: set #4 done or todo first" in result.output
+
+
+class TestPreToolHook:
+    def _run(self, payload: dict[str, object]) -> str:
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["hook", "pre-tool"], input=json.dumps(payload)
+        )
+        assert result.exit_code == 0
+        return result.output
+
+    def _bash(
+        self, project: pathlib.Path, command: str, agent_id: str | None = "a"
+    ) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "session_id": "s1",
+            "cwd": str(project),
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "description": "d"},
+        }
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
+        return payload
+
+    def test_rewrites_bonsai(self, project: pathlib.Path) -> None:
+        output = self._run(self._bash(project, "bonsai status 4 doing"))
+
+        assert json.loads(output) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "updatedInput": {
+                    "command": "bonsai --agent=a status 4 doing",
+                    "description": "d",
+                },
+            }
+        }
+
+    def test_rewrites_each_command(self, project: pathlib.Path) -> None:
+        output = self._run(
+            self._bash(project, "cd x && bonsai show 4; bonsai list | head")
+        )
+
+        assert json.loads(output)["hookSpecificOutput"]["updatedInput"]["command"] == (
+            "cd x && bonsai --agent=a show 4; bonsai --agent=a list | head"
+        )
+
+    def test_main_thread_silent(self, project: pathlib.Path) -> None:
+        assert self._run(self._bash(project, "bonsai list", agent_id=None)) == ""
+
+    def test_other_commands_silent(self, project: pathlib.Path) -> None:
+        assert self._run(self._bash(project, "echo bonsai")) == ""
+        assert self._run(self._bash(project, "bonsaix list")) == ""
+
+    def test_other_tools_silent(self, project: pathlib.Path) -> None:
+        payload = {**self._bash(project, "bonsai list"), "tool_name": "Read"}
+
+        assert self._run(payload) == ""
+
+    def test_subagent_stop_ends_claim(self, tree: pathlib.Path) -> None:
+        engine = db.open_database(tree)
+        core.set_status(engine, 2, models.Status.DOING, session_id="s1")
+        core.set_owned(engine, 2, True)
+        core.set_status(engine, 4, models.Status.DOING, session_id="s1", agent_id="a")
+        payload = {"session_id": "s1", "cwd": str(tree), "agent_id": "a"}
+
+        click.testing.CliRunner().invoke(
+            cli.main, ["hook", "subagent-stop"], input=json.dumps(payload)
+        )
+
+        with sqlalchemy.orm.Session(engine) as session:
+            assert ownership.held_by(session, 4) is None
