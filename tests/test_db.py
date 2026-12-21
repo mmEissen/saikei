@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0024"
+        assert _current_revision(engine) == _head(engine) == "0026"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -209,11 +209,74 @@ class TestOpenDatabase:
         alembic.command.downgrade(db.alembic_config(engine), "0023")
         engine.dispose()
 
-        engine = db.open_database(path)
+        alembic.command.upgrade(db.alembic_config(engine), "0024")
 
         with engine.connect() as connection:
             columns = sqlalchemy.inspect(connection).get_columns("session_cursor")
         assert {"design_seen", "plan_seen"} <= {column["name"] for column in columns}
+
+    def test_upgrade_from_0024_adds_owned(self, tmp_path: pathlib.Path) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0024")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (title, goal, details, status, rank, created_at,"
+                " updated_at) VALUES ('Root', '', '', 'todo', 0, '2026-01-01',"
+                " '2026-01-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, rows, undone, created_at)"
+                " VALUES ('x', 'agent', '[]', 0, '2026-01-01')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT owned FROM branch").all() == [
+                (0,)
+            ]
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
+
+    def test_upgrade_from_0025_moves_document_seen(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = tmp_path / "bonsai.db"
+        engine = db.open_database(path)
+        alembic.command.downgrade(db.alembic_config(engine), "0025")
+        with engine.begin() as connection:
+            for title, session in (("Root", "NULL"), ("A", "'s'")):
+                connection.exec_driver_sql(
+                    "INSERT INTO branch (title, goal, details, status, rank,"
+                    " created_at, updated_at, session_id) VALUES"
+                    f" ('{title}', '', '', 'todo', 0, '2026-01-01', '2026-01-01',"
+                    f" {session})"
+                )
+            connection.exec_driver_sql(
+                "INSERT INTO session_cursor (session_id, change_id, comment_id,"
+                " design_seen) VALUES ('s', 0, 0, 'approved')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, rows, undone, created_at)"
+                " VALUES ('x', 'agent', '[]', 0, '2026-01-01')"
+            )
+        engine.dispose()
+
+        engine = db.open_database(path)
+
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT session_id, branch_id, design, plan FROM document_seen"
+            ).all() == [("s", 2, "approved", "")]
+            assert (
+                connection.exec_driver_sql("SELECT label FROM change").scalar() == "x"
+            )
+            assert connection.exec_driver_sql(
+                "SELECT title FROM branch ORDER BY id"
+            ).all() == [("Root",), ("A",)]
 
     def test_upgrade_adds_null_token_counts(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"

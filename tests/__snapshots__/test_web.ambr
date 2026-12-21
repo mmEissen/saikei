@@ -5,6 +5,7 @@
     <header>
       <button type="button" class="status-trigger" popovertarget="status-menu" aria-haspopup="menu" aria-label="Status: doing"><span class="square n-doing"></span></button>
       <button type="button" class="estimate-trigger none" popovertarget="estimate-menu" aria-haspopup="menu" aria-label="Estimate: none" title="Not estimated">–</button>
+      <button type="button" class="owned-trigger" aria-pressed="false" aria-label="Owned" title="Not owned: changes ask first" hx-post="/branches/2/owned" hx-vals='{"owned": "true"}' hx-target="#panel"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></button>
       <input class="title-field" name="title" value="A" aria-label="Title" autocomplete="off" hx-post="/branches/2/title" hx-trigger="input changed delay:5s, blur changed, keydown[key=='Enter']" hx-target="#save-status">
       <span class="id">#2</span>
       <button type="button" class="close" data-close-panel aria-label="Close details">×</button>

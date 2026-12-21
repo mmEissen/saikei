@@ -1905,7 +1905,7 @@ class TestStatusMenu:
         for status in ("todo", "doing", "done"):
             assert f'"status": "{status}"' in menu
         assert "status-buttons" not in body
-        assert "aria-pressed" not in body
+        assert "aria-pressed" not in menu
 
     def test_done(self, database: pathlib.Path) -> None:
         _set(database, 4, status=models.Status.DONE)
@@ -1949,6 +1949,42 @@ class TestEstimateMenu:
         menu = body.split('id="estimate-menu"', 1)[1].split("</div>", 1)[0]
         checked = menu.split('aria-checked="true"', 1)[1].split("</button>", 1)[0]
         assert "none" in checked
+
+
+class TestSetOwned:
+    def test_marks_and_clears(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        marked = client.post("/branches/2/owned", data={"owned": "true"}, headers=HTMX)
+
+        assert marked.status_code == 200
+        header = (
+            marked.get_data(as_text=True).split("<header", 1)[1].split("</header>")[0]
+        )
+        assert 'class="owned-trigger" aria-pressed="true"' in header
+        engine = core.open_project(database.parent.parent)
+        assert core.get_branch(engine, 2).owned
+        cleared = client.post(
+            "/branches/2/owned", data={"owned": "false"}, headers=HTMX
+        )
+        assert 'aria-pressed="false"' in cleared.get_data(as_text=True)
+        assert not core.get_branch(engine, 2).owned
+        engine.dispose()
+
+    def test_invalid(self, database: pathlib.Path) -> None:
+        client = web.create_app(database).test_client()
+
+        response = client.post("/branches/2/owned", data={"owned": "x"}, headers=HTMX)
+
+        assert response.status_code == 422
+
+    def test_badge_in_tree(self, database: pathlib.Path) -> None:
+        _set(database, 2, owned=True)
+        client = web.create_app(database).test_client()
+
+        body = client.get("/").get_data(as_text=True)
+
+        assert body.count('class="owned-badge"') == 1
 
 
 class TestSetEstimate:

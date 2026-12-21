@@ -1642,3 +1642,18 @@ def test_request_changes_adds_thread(
     expect(page.get_by_role("region", name="Design")).to_contain_text(
         "d.md changes requested"
     )
+
+
+def test_owned_toggle_shows_badge(
+    page: playwright.sync_api.Page, live_url: str
+) -> None:
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    page.locator(".branch-panel .owned-trigger").click()
+
+    expect(page.locator(".branch-panel .owned-trigger")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator('a.branch[data-branch-id="2"] .owned-badge')).to_have_count(1)
+    expect(page.locator("a.branch .owned-badge")).to_have_count(1)

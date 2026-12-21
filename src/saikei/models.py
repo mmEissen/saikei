@@ -121,6 +121,11 @@ class Branch(Base):
     session_id: sqlalchemy.orm.Mapped[str | None]
     """The Claude Code session that claimed the branch by setting it doing; kept after done.
     A session claims at most one branch."""
+    owned: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        default=False, server_default=sqlalchemy.false()
+    )
+    """Set by the user in the web UI: the session of the branch changes the branch and its
+    descendants without asking."""
     design_path: sqlalchemy.orm.Mapped[str | None]
     """Repo path of the attached design doc."""
     design_state: sqlalchemy.orm.Mapped[DocumentState | None] = (
@@ -281,10 +286,50 @@ class SessionCursor(Base):
     awaiting_pid: sqlalchemy.orm.Mapped[int | None]
     """The ``bonsai await-branch`` process waiting for the user's next decision or comment
     on the session's branch."""
-    design_seen: sqlalchemy.orm.Mapped[str | None]
-    """The design's state the session last knew (``notes.document_seen``); ``None`` like
-    empty: none attached."""
-    plan_seen: sqlalchemy.orm.Mapped[str | None]
+
+
+class DocumentSeen(Base):
+    """The states of a branch's design and plan that a Claude Code session last knew
+    (``notes.document_seen``); empty: none attached.
+
+    Written only by ``notes`` through Core statements, outside the undo history.
+    """
+
+    __tablename__ = "document_seen"
+
+    session_id: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(
+        primary_key=True
+    )
+    branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey("branch.id"), primary_key=True
+    )
+    design: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
+    plan: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(default="")
+
+
+class PathChange(Base):
+    """A holder of an owned branch (a session's main thread, or one of its subagents)
+    made ``branch_id`` its current branch (see ``ownership.current``).
+
+    Written only by ``ownership`` through Core statements, outside the undo history.
+    """
+
+    __tablename__ = "path_change"
+    __table_args__ = (
+        sqlalchemy.Index("ix_path_change_holder", "session_id", "agent_id", "id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(primary_key=True)
+    session_id: sqlalchemy.orm.Mapped[str]
+    agent_id: sqlalchemy.orm.Mapped[str | None]
+    """The subagent; ``None`` for the session's main thread."""
+    branch_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey("branch.id")
+    )
+    at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        default=utc_now
+    )
 
 
 class ProposalStatus(enum.StrEnum):

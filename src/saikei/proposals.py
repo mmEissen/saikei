@@ -17,7 +17,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.orm
 
-from saikei import core, db, layout, models
+from saikei import core, db, layout, models, ownership
 
 _logger = logging.getLogger(__name__)
 _table = typing.cast("sqlalchemy.Table", models.Proposal.__table__)
@@ -509,9 +509,143 @@ def _check(
         check.rollback()
 
 
-def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
+@dataclasses.dataclass(frozen=True)
+class Applied:
+    """An owned change, applied at once."""
+
+    output: str
+    """What the command prints for the change, e.g. the id of the new branch."""
+
+
+def covers(scope: frozenset[int], root: int, step: Step) -> bool:
+    """Whether ``step`` changes only branches of ``scope``, the owned branch ``root`` and
+    its descendants, as far as its arguments tell (``_outside_kept`` checks the rest)."""
+    arguments = step.arguments
+
+    def inside(name: str) -> bool:
+        return arguments.get(name) in scope
+
+    def descendant() -> bool:
+        return inside("branch_id") and arguments["branch_id"] != root
+
+    match step.operation:
+        case "create_branch":
+            return inside("parent_id")
+        case "prune_branch":
+            return descendant()
+        case "restore_branch":
+            return inside("parent_id")
+        case "edit_title" | "edit_goal":
+            return descendant()
+        case "set_status":
+            return (
+                arguments.get("status")
+                in (models.Status.TODO.value, models.Status.DOING.value)
+                and descendant()
+            )
+        case "edit_details" | "edit_estimate":
+            return inside("branch_id")
+        case "move_branch":
+            return inside("branch_id") and inside("target_id")
+        case "reparent_branch":
+            return inside("branch_id") and inside("parent_id")
+        case _:
+            return False
+
+
+def _snapshot(
+    session: sqlalchemy.orm.Session,
+) -> tuple[dict[int, tuple[object, ...]], dict[int, int]]:
+    """Each branch's fields, and the rank of each branch in the tree."""
+    rows = {
+        row.id: tuple(row)[1:]
+        for row in session.connection().execute(
+            sqlalchemy.select(
+                _branch.c.id,
+                _branch.c.parent_id,
+                _branch.c.title,
+                _branch.c.goal,
+                _branch.c.details,
+                _branch.c.status,
+                _branch.c.estimate,
+                _branch.c.pruned_at,
+                _branch.c.rank,
+            )
+        )
+    }
+    shown = ownership.visible(session)
+    return {i: row[:-1] for i, row in rows.items()}, {
+        i: typing.cast("int", row[-1]) for i, row in rows.items() if i in shown
+    }
+
+
+def _outside_kept(
+    before: tuple[dict[int, tuple[object, ...]], dict[int, int]],
+    after: tuple[dict[int, tuple[object, ...]], dict[int, int]],
+    scope: frozenset[int],
+) -> bool:
+    """Whether every branch outside ``scope`` (before or after) kept its fields and its
+    order, and every branch of the scope kept the outside branches above and beside it."""
+    (fields_before, ranks_before), (fields_after, ranks_after) = before, after
+    outside = (fields_before.keys() | fields_after.keys()) - scope
+    if any(fields_before.get(i) != fields_after.get(i) for i in outside):
+        return False
+
+    def order(ranks: dict[int, int]) -> list[int]:
+        return sorted((i for i in ranks if i in outside), key=lambda i: (ranks[i], i))
+
+    if order(ranks_before) != order(ranks_after):
+        return False
+
+    def around(ranks: dict[int, int], branch_id: int) -> tuple[set[int], set[int]]:
+        rank = ranks[branch_id]
+        others = [i for i in ranks if i in outside]
+        return {i for i in others if ranks[i] < rank}, {
+            i for i in others if ranks[i] == rank
+        }
+
+    kept = scope & ranks_before.keys() & ranks_after.keys()
+    return all(around(ranks_before, i) == around(ranks_after, i) for i in kept)
+
+
+def _apply_owned(
+    engine: sqlalchemy.Engine, step: Step, session_id: str
+) -> Applied | None:
+    """Apply ``step`` at once if ``session_id`` owns what it changes and nothing outside
+    the owned branch changes; ``None`` otherwise, with nothing changed."""
+    summary = _operation(step.operation).summary(step.arguments)
+    label = summary[:1].lower() + summary[1:]
+    with db.batch(engine, label) as session:
+        root = ownership.owned_root(session, session_id)
+        if root is None:
+            return None
+        scope = ownership.scope(session, session_id)
+        if not covers(scope, root, step):
+            return None
+        before = _snapshot(session)
+        try:
+            [replayed] = _replay(engine, session, [step], new_tokens=True)
+        except ReplayError as failed:
+            raise failed.error from None
+        after = _snapshot(session)
+        if not _outside_kept(
+            before, after, scope | ownership.scope(session, session_id)
+        ):
+            session.rollback()
+            return None
+        session.commit()
+    return Applied(replayed.output)
+
+
+def draft_if_needed(
+    engine: sqlalchemy.Engine, step: Step, session_id: str | None = None
+) -> Drafted | Applied | None:
     """Add the change to the draft proposal, opening one if the change asks first or has
     side effects that need a confirmation token.
+
+    A change of ``session_id`` inside its owned branch applies at once instead when it
+    changes nothing outside the owned branch (``Applied``), also while a draft is open or
+    a proposal waits.
 
     Returns ``None`` when no draft is open and the change does neither: the caller
     applies it directly. Before it is added, the whole draft and the change are checked
@@ -527,6 +661,10 @@ def draft_if_needed(engine: sqlalchemy.Engine, step: Step) -> Drafted | None:
         The new change is invalid (the operation's error). The draft stays as it was.
     """
     _operation(step.operation)
+    if session_id is not None:
+        applied = _apply_owned(engine, step, session_id)
+        if applied is not None:
+            return applied
     with db.batch(engine, None) as session:
         _refuse_while_waiting(session)
         draft = _current_draft(session)

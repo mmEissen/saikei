@@ -50,6 +50,14 @@ body {
 .branch-panel :is(.status-trigger, .estimate-trigger):hover, .branch-panel :is(.status-trigger, .estimate-trigger):focus-visible { background: var(--hover); outline: none; }
 .branch-panel .estimate-trigger { line-height: 1; color: var(--fg); }
 .branch-panel .estimate-trigger.none { color: var(--muted); }
+/* Owned: pressed when the branch's session changes it without asking. */
+.branch-panel .owned-trigger {
+  border: none; background: none; padding: 1px 3px; margin: 0 -3px; border-radius: 4px;
+  cursor: pointer; line-height: 0; color: var(--muted);
+}
+.branch-panel .owned-trigger[aria-pressed="true"] { color: var(--fg); }
+.branch-panel .owned-trigger:hover, .branch-panel .owned-trigger:focus-visible { background: var(--hover); outline: none; }
+.branch-panel .owned-trigger .agent { width: 1em; height: 1em; }
 /* Same square-to-title ratio as the tree (9px on 10px): the trigger has the title's font size. */
 .branch-panel .status-trigger .square { width: .9em; height: .9em; margin-right: 0; vertical-align: 0; }
 .panel-menu {
@@ -99,6 +107,10 @@ body {
 /* Estimate: a fixed slot (layout.ESTIMATE_SLOT), so pies and the dash keep titles aligned. */
 .estimate { display: inline-block; width: 12px; text-align: center; }
 .estimate.none { color: var(--muted); }
+/* Owned badge: a fixed slot after the id (layout.OWNED_SLOT). */
+.owned-badge { display: inline-block; width: 14px; text-align: right; line-height: 0; }
+.agent { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: -1px; }
+.agent circle { fill: currentColor; stroke: none; }
 /* A pie filled clockwise from 12 o'clock to --fill. */
 .pie {
   display: inline-block; box-sizing: border-box; width: .8em; height: .8em; vertical-align: -.05em;

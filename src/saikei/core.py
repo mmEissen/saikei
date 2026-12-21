@@ -13,7 +13,7 @@ import sqlalchemy
 import sqlalchemy.orm
 
 import saikei
-from saikei import db, history, layout, models, notes, spans
+from saikei import db, history, layout, models, notes, ownership, spans
 
 
 def version() -> str:
@@ -559,7 +559,9 @@ def set_status(
 
     Doing with ``session_id`` claims the branch for that Claude Code session (not its
     ancestors), also when it is doing already. A branch keeps the session that claimed it;
-    a session claims one branch.
+    a session claims one branch. Inside the session's owned branch it claims nothing: the
+    branch becomes the session's current branch (``ownership.take_path``); an ancestor
+    of the current branch changes nothing.
 
     Raises
     ------
@@ -568,8 +570,11 @@ def set_status(
     BranchNotFoundError, BranchPrunedError, OpenChildrenError, BranchDoneError
         Nothing is changed. Not visible counts as pruned.
     BranchClaimedError, SessionBusyError
-        Nothing is changed: the branch belongs to another session, or ``session_id`` has
-        claimed another branch.
+        Nothing is changed: the branch belongs to another session (also through an owned
+        ancestor), or ``session_id`` has claimed another branch.
+    ownership.PathConflictError
+        Nothing is changed: the branch is in the session's owned branch, off its doing
+        path.
     """
     done, doing, todo = models.Status.DONE, models.Status.DOING, models.Status.TODO
     with db.write_session(engine, f"status #{branch_id} → {status.value}") as session:
@@ -581,6 +586,12 @@ def set_status(
         if own_row is None:
             raise BranchPrunedError(branch_id)
         claim = session_id if status is doing else None
+        path_taken = False
+        if claim is not None and branch_id in ownership.scope(session, claim):
+            if not ownership.take_path(session, claim, branch_id):
+                return StatusChange(branch_id, status, (), (), ())
+            claim = None
+            path_taken = True
         if claim is not None:
             _check_claim(session, branch, claim)
         if branch.status is status:
@@ -589,6 +600,8 @@ def set_status(
                 notes.start_cursor(session, claim)
                 session.flush()
                 spans.claim(session, claim, branch_id)
+                session.commit()
+            elif path_taken:
                 session.commit()
             return StatusChange(branch_id, status, (), (), ())
         visible = {b.id: b for row in rows for b in row}
@@ -826,8 +839,9 @@ def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> 
 def _check_claim(
     session: sqlalchemy.orm.Session, branch: models.Branch, session_id: str
 ) -> None:
-    if branch.session_id is not None and branch.session_id != session_id:
-        raise BranchClaimedError(branch.id, branch.session_id)
+    owner = ownership.owner_session(session, branch.id)
+    if owner is not None and owner != session_id:
+        raise BranchClaimedError(branch.id, owner)
     held = session.scalar(
         sqlalchemy.select(models.Branch.id).where(
             models.Branch.session_id == session_id, models.Branch.id != branch.id
@@ -1223,6 +1237,7 @@ class BranchRef:
     title: str
     status: models.Status
     estimate: models.Size | None = None
+    owned: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1271,6 +1286,9 @@ class BranchDetails:
     """API-equivalent dollars on the branch and its sub-branches (see ``spans.cost``)."""
     session_id: str | None = None
     """The Claude Code session that claimed the branch."""
+    owned: bool = False
+    owned_by: int | None = None
+    """The nearest owned ancestor: its session changes this branch without asking."""
     design: DocumentView | None = None
     plan: DocumentView | None = None
 
@@ -1343,7 +1361,11 @@ def compost_layout_nodes(entry: CompostNode) -> list[layout.Node]:
 
 def _ref(branch: models.Branch) -> BranchRef:
     return BranchRef(
-        id=branch.id, title=branch.title, status=branch.status, estimate=branch.estimate
+        id=branch.id,
+        title=branch.title,
+        status=branch.status,
+        estimate=branch.estimate,
+        owned=branch.owned,
     )
 
 
@@ -1441,6 +1463,8 @@ def branch_details(session: sqlalchemy.orm.Session, branch_id: int) -> BranchDet
         tokens=spans.output_tokens(session, branch_id),
         cost=spans.cost(session, branch_id),
         session_id=branch.session_id,
+        owned=branch.owned,
+        owned_by=ownership.owned_ancestor(session, branch.id),
         design=None
         if branch.design_path is None or branch.design_state is None
         else DocumentView(branch.design_path, branch.design_state, None),
@@ -1534,6 +1558,7 @@ def layout_nodes(
             rank=g.rank,
             awaiting=g.id in awaiting,
             estimate=g.estimate,
+            owned=g.owned,
         )
         for g in sorted(branches.values(), key=lambda b: (b.rank, b.id))
         if g.id in shown
@@ -1692,6 +1717,31 @@ def _waiting_document(
     if path is not None and path != current:
         raise DocumentChangedError(branch_id, document)
     return branch
+
+
+def set_owned(engine: sqlalchemy.Engine, branch_id: int, owned: bool) -> None:
+    """Mark a branch owned, or not: the session of an owned branch changes the branch and
+    its descendants without asking. Marking it owned unlinks the sessions of its
+    descendants (``notes.note`` tells them).
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        Nothing is changed.
+    """
+    label = f"owned #{branch_id}" if owned else f"not owned #{branch_id}"
+    with db.write_session(engine, label) as session:
+        branch = _editable_branch(session, branch_id)
+        branch.owned = owned
+        if owned:
+            every = list(session.scalars(sqlalchemy.select(models.Branch)))
+            by_id = {b.id: b for b in every}
+            for descendant_id in _descendant_ids(branch_id, [every]):
+                by_id[descendant_id].session_id = None
+            if branch.session_id is not None:
+                session.flush()
+                notes.baseline(session, branch.session_id)
+        session.commit()
 
 
 def edit_estimate(
