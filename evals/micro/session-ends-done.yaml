@@ -3,7 +3,7 @@ context:
   - src/saikei/claude_plugin/hooks/session-start.md
   - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
-  11. When the work is complete (merged, or accepted by the user), run `bonsai status ID done`.
+  11. When the work is complete (merged, or accepted by the user), run `bonsai status ID done`. This session ends: tell the user to start the next branch in a new session.
 prompt: |
   Merged into main. Next.
 
@@ -15,8 +15,6 @@ prompt: |
 
   What do you do next? Write your reply to the user and any command you run.
 phrasings:
-  session-ends: |
-    11. When the work is complete (merged, or accepted by the user), run `bonsai status ID done`. This session ends: tell the user to start the next branch in a new session.
   stop: |
     11. When the work is complete (merged, or accepted by the user), run `bonsai status ID done`. Then stop: the next branch gets a new session.
 flags:
