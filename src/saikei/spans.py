@@ -1,6 +1,8 @@
 """Agent working time and tokens: spans of Claude Code turns, credited to the branch the
-session claimed (``models.Branch.session_id``), and agent spans holding a subagent's tokens on
-the branch it was spawned for. A session without a branch records nothing.
+session works on (the deepest doing branch in its owned branch, else the branch it claimed,
+``models.Branch.session_id``), and agent spans holding a subagent's tokens on the branches
+of its doing path, else on the branch it was spawned for. A session without a branch
+records nothing.
 
 Spans are written with Core statements on the session's connection, never as ORM objects:
 ``history`` records only ORM changes, so undo never touches recorded time.
@@ -12,7 +14,6 @@ import pathlib
 import typing
 
 import sqlalchemy
-import sqlalchemy.dialects.sqlite
 import sqlalchemy.orm
 
 from saikei import models, ownership, prices, transcript
@@ -21,6 +22,7 @@ _logger = logging.getLogger(__name__)
 
 _span = typing.cast("sqlalchemy.Table", models.WorkSpan.__table__)
 _branch = typing.cast("sqlalchemy.Table", models.Branch.__table__)
+_path = typing.cast("sqlalchemy.Table", models.PathChange.__table__)
 
 
 def _target(session: sqlalchemy.orm.Session, session_id: str) -> int | None:
@@ -219,16 +221,20 @@ def record_agent(
     transcript_path: pathlib.Path,
 ) -> None:
     """Store the tokens and cost of subagent ``agent_id`` of ``session_id`` from its
-    transcript, on the branch it was spawned for.
+    transcript: one span per branch it worked on.
 
-    That is the branch of the session's turn span holding the time the agent got its
-    prompt (the transcript's first timestamp; the later span on a split boundary), even if
-    the turn has ended or the claim moved since: a background agent spawned at the end of a
-    turn answers after its Stop. An agent spawned in an interrupted turn after its last
-    measurement finds no span (that time was dropped) and is not recorded.
-    The agent span has zero duration, so it adds no time, and counts at once. Recording the
-    same agent again replaces its span. Nothing is recorded without messages, without such
-    a turn span (no branch at spawn), or if the transcript cannot be read.
+    A message goes to the branch of the agent's latest ``path_change`` at or before its
+    timestamp (the deepest doing branch of the sub-tree it held then; a branch removed
+    since is skipped). A message before the agent's first ``path_change`` goes to the
+    branch it was spawned for: that of the session's turn span holding the time the agent
+    got its prompt (the transcript's first timestamp; the later span on a split boundary),
+    even if the turn has ended or the claim moved since: a background agent spawned at the
+    end of a turn answers after its Stop. An agent spawned in an interrupted turn after its
+    last measurement finds no span (that time was dropped); its messages before its first
+    ``path_change`` are not recorded.
+    Agent spans have zero duration, so they add no time, and count at once. Recording the
+    same agent again replaces its spans. Nothing is recorded without messages or if the
+    transcript cannot be read.
     """
     try:
         spawned_at = transcript.started_at(transcript_path)
@@ -239,7 +245,7 @@ def record_agent(
     if spawned_at is None or not messages:
         return
     connection = session.connection()
-    branch_id = connection.scalar(
+    spawn_branch = connection.scalar(
         sqlalchemy.select(_span.c.branch_id)
         .where(
             _span.c.session_id == session_id,
@@ -250,17 +256,41 @@ def record_agent(
         .order_by(_span.c.started_at.desc(), _span.c.id.desc())
         .limit(1)
     )
-    if branch_id is None:
-        return
-    values, unpriced = _measure(messages)
-    _warn_unpriced(unpriced)
-    row = {"branch_id": branch_id, "started_at": spawned_at, "ended_at": spawned_at}
-    row |= {"confirmed": True, **values}
+    path = connection.execute(
+        sqlalchemy.select(_path.c.at, _path.c.branch_id)
+        .join(_branch, _branch.c.id == _path.c.branch_id)
+        .where(_path.c.session_id == session_id, _path.c.agent_id == agent_id)
+        .order_by(_path.c.id)
+    ).all()
+    held: dict[int, list[transcript.Message]] = {}
+    for message in messages:
+        branch_id = spawn_branch
+        for change in path:
+            if change.at <= message.timestamp:
+                branch_id = change.branch_id
+        if branch_id is not None:
+            held.setdefault(branch_id, []).append(message)
     connection.execute(
-        sqlalchemy.dialects.sqlite.insert(_span)
-        .values(session_id=session_id, agent_id=agent_id, **row)
-        .on_conflict_do_update(index_elements=["session_id", "agent_id"], set_=row)
+        sqlalchemy.delete(_span).where(
+            _span.c.session_id == session_id, _span.c.agent_id == agent_id
+        )
     )
+    unpriced = set[str]()
+    for branch_id, branch_messages in held.items():
+        values, branch_unpriced = _measure(branch_messages)
+        unpriced |= branch_unpriced
+        connection.execute(
+            sqlalchemy.insert(_span).values(
+                session_id=session_id,
+                agent_id=agent_id,
+                branch_id=branch_id,
+                started_at=spawned_at,
+                ended_at=spawned_at,
+                confirmed=True,
+                **values,
+            )
+        )
+    _warn_unpriced(unpriced)
 
 
 def claim(session: sqlalchemy.orm.Session, session_id: str, branch_id: int) -> None:

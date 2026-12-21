@@ -236,7 +236,9 @@ class WorkSpan(Base):
 
     __tablename__ = "work_span"
     __table_args__ = (
-        sqlalchemy.Index("ix_work_span_agent", "session_id", "agent_id", unique=True),
+        sqlalchemy.Index(
+            "ix_work_span_agent", "session_id", "agent_id", "branch_id", unique=True
+        ),
         {"sqlite_autoincrement": True},
     )
 
