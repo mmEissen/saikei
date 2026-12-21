@@ -17,7 +17,7 @@ sequenceDiagram
     alt draft open
         CLI-->>Agent: "Added to draft proposal…" (see propose-and-accept)
     else applies directly
-        CLI->>DB: core.set_status(done)
+        CLI->>DB: draft_if_needed → core.set_status(done)
         alt open children
             CLI-->>Agent: OpenChildrenError (#ids)
         else

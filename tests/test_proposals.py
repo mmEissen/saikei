@@ -402,9 +402,9 @@ def _draft(engine: sqlalchemy.Engine) -> models.Proposal | None:
 
 def _drafted(
     engine: sqlalchemy.Engine, operation: str, **arguments: object
-) -> proposals.Drafted | None:
+) -> proposals.Drafted:
     result = proposals.draft_if_needed(engine, proposals.Step(operation, arguments))
-    assert not isinstance(result, proposals.Applied)
+    assert isinstance(result, proposals.Drafted)
     return result
 
 
@@ -424,7 +424,10 @@ class TestDraft:
     def test_status_without_side_effects_applies_directly(
         self, engine: sqlalchemy.Engine
     ) -> None:
-        assert _drafted(engine, "set_status", branch_id=4, status="doing") is None
+        step = proposals.Step("set_status", {"branch_id": 4, "status": "doing"})
+
+        assert proposals.draft_if_needed(engine, step) == proposals.Applied("")
+        assert _branch(engine, 4).status is models.Status.DOING
         assert _draft(engine) is None
 
     def test_ask_first_opens_draft(self, engine: sqlalchemy.Engine) -> None:
@@ -466,8 +469,13 @@ class TestDraft:
         assert len(draft.operations) == 2
 
     def test_free_change_direct_without_draft(self, engine: sqlalchemy.Engine) -> None:
-        assert _drafted(engine, "edit_estimate", branch_id=2, size="s") is None
+        step = proposals.Step("edit_estimate", {"branch_id": 2, "size": "s"})
+
+        assert proposals.draft_if_needed(engine, step) == proposals.Applied("")
+        assert _branch(engine, 2).estimate is models.Size.S
         assert _draft(engine) is None
+        core.undo(engine)
+        assert _branch(engine, 2).estimate is None
 
     def test_ask_first_set_status_and_details(self) -> None:
         assert proposals.asks_first(
