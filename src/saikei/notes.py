@@ -380,8 +380,6 @@ def _decisions(seen: dict[str, str], current: dict[str, str]) -> list[str]:
             found.append(
                 f"{document} approved: {build}" if build else f"{document} approved"
             )
-        elif state == models.DocumentState.CHANGES.value:
-            found.append(f"{document}: changes requested")
         elif state == models.DocumentState.WAITING.value:
             found.append(f"{document} waiting for approval again")
         else:

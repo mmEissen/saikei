@@ -181,15 +181,6 @@ class TestNoteDocuments:
 
         assert notes.note(linked, "s1") == _line("plan approved: subagents")
 
-    def test_changes_requested_with_thread(
-        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
-    ) -> None:
-        thread = core.request_changes(user, 2, DESIGN, "shorter")
-
-        assert notes.note(designed, "s1") == _line(
-            f"design: changes requested; new comment in thread {thread}"
-        )
-
     def test_after_field_names(
         self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
     ) -> None:
@@ -346,16 +337,6 @@ class TestDecisionUndo:
         core.redo(user)
 
         assert notes.note(designed, "s1") == _line("design approved")
-
-    def test_agent_reattach_after_changes_not_reported(
-        self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine
-    ) -> None:
-        core.request_changes(user, 2, DESIGN, "shorter")
-        notes.note(designed, "s1")
-
-        core.attach_document(designed, 2, "design", "d2.md")
-
-        assert notes.note(designed, "s1") is None
 
     def test_await_wakes_on_undo(
         self, designed: sqlalchemy.Engine, user: sqlalchemy.Engine

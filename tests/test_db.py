@@ -84,7 +84,7 @@ class TestOpenDatabase:
 
         engine = db.open_database(path)
 
-        assert _current_revision(engine) == _head(engine) == "0029"
+        assert _current_revision(engine) == _head(engine) == "0030"
 
     def test_upgrades_older_database(self, tmp_path: pathlib.Path) -> None:
         path = tmp_path / "bonsai.db"
@@ -881,6 +881,52 @@ def test_proposal_ids_never_reused(tmp_path: pathlib.Path) -> None:
         ).scalar_one()
 
     assert "AUTOINCREMENT" in sql
+
+
+class TestNoChangesStateMigration:
+    """0030: a document sent back for changes waits for approval again."""
+
+    @staticmethod
+    def _at_0029(path: pathlib.Path, state: str) -> sqlalchemy.Engine:
+        engine = sqlalchemy.create_engine(f"sqlite:///{path}")
+        alembic.command.upgrade(db.alembic_config(engine), "0029")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO branch (id, parent_id, title, goal, details, status, rank,"
+                " created_at, updated_at, design_path, design_state, plan_path,"
+                " plan_state) VALUES (1, NULL, 'Root', '', '', 'doing', 0, '2026-01-01',"
+                f" '2026-01-01', 'd.md', '{state}', 'p.md', '{state}')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO change (label, actor, created_at, undone, rows)"
+                " VALUES ('x', 'user', '2026-01-01', 0, '[]')"
+            )
+        return engine
+
+    @staticmethod
+    def _state(engine: sqlalchemy.Engine) -> tuple[tuple[object, ...], int]:
+        with engine.connect() as connection:
+            states = connection.exec_driver_sql(
+                "SELECT design_state, plan_state FROM branch"
+            ).one()
+            changes = connection.exec_driver_sql("SELECT count(*) FROM change").scalar()
+        return tuple(states), int(changes or 0)
+
+    def test_changes_become_waiting_and_clear_history(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        engine = self._at_0029(tmp_path / "bonsai.db", "changes")
+
+        alembic.command.upgrade(db.alembic_config(engine), "0030")
+
+        assert self._state(engine) == (("waiting", "waiting"), 0)
+
+    def test_keeps_history_when_nothing_changes(self, tmp_path: pathlib.Path) -> None:
+        engine = self._at_0029(tmp_path / "bonsai.db", "approved")
+
+        alembic.command.upgrade(db.alembic_config(engine), "0030")
+
+        assert self._state(engine) == (("approved", "approved"), 1)
 
 
 class TestNoTiesMigration:
