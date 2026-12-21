@@ -1950,7 +1950,10 @@ class TestSetOwned:
         assert marked.status_code == 200
         text = marked.get_data(as_text=True)
         assert "owned" not in text.split("<header", 1)[1].split("</header>")[0]
-        assert 'class="owned-switch" role="switch" aria-checked="true"' in text
+        assert (
+            'class="owned-switch" role="switch" aria-label="Owned" aria-checked="true"'
+            in text
+        )
         assert 'title="Changes apply without asking"' in text
         assert ">Owned</span>" in text
         engine = core.open_project(database.parent.parent)
@@ -1958,7 +1961,7 @@ class TestSetOwned:
         cleared = client.post(
             "/branches/2/owned", data={"owned": "false"}, headers=HTMX
         ).get_data(as_text=True)
-        assert 'role="switch" aria-checked="false"' in cleared
+        assert 'role="switch" aria-label="Owned" aria-checked="false"' in cleared
         assert 'title="Changes ask first"' in cleared
         assert ">Not owned</span>" in cleared
         assert not core.get_branch(engine, 2).owned
@@ -2009,7 +2012,7 @@ class TestAgentRow:
 
         page = client.get("/branches/2").text
 
-        assert 'role="switch" aria-checked="false" disabled' in page
+        assert 'aria-label="Owned" aria-checked="false" disabled' in page
         assert "session-button" not in page
 
     def test_done_without_session_has_no_button(self, database: pathlib.Path) -> None:

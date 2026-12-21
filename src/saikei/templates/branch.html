@@ -77,7 +77,7 @@
     </dd>
     <dt>Agent</dt>
     <dd class="agent-row">
-      <button type="button" class="owned-switch" role="switch" aria-checked="{{ 'true' if branch.owned else 'false' }}"{% if locked or proposed %} disabled{% endif %} title="{{ 'Changes apply without asking' if branch.owned else 'Changes ask first' }}" hx-post="/branches/{{ branch.id }}/owned" hx-vals='{"owned": "{{ 'false' if branch.owned else 'true' }}"}' hx-target="#panel"><span class="knob">{{ agent_icon() }}</span><span>{{ 'Owned' if branch.owned else 'Not owned' }}</span></button>
+      <button type="button" class="owned-switch" role="switch" aria-label="Owned" aria-checked="{{ 'true' if branch.owned else 'false' }}"{% if locked or proposed %} disabled{% endif %} title="{{ 'Changes apply without asking' if branch.owned else 'Changes ask first' }}" hx-post="/branches/{{ branch.id }}/owned" hx-vals='{"owned": "{{ 'false' if branch.owned else 'true' }}"}' hx-target="#panel"><span class="knob">{{ agent_icon() }}</span><span>{{ 'Owned' if branch.owned else 'Not owned' }}</span></button>
       {%- if not proposed and (branch.session_id or (not locked and branch.status.value != 'done')) %}
       <button type="button" class="session-button" hx-post="/branches/{{ branch.id }}/session" hx-swap="none" hx-sync="this:drop"><svg class="chat" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z"/></svg><span class="idle">{{ 'Resume session' if branch.session_id else 'Start session' }}</span><span class="busy">{{ 'Opening session…' if branch.session_id else 'Starting session…' }}</span></button>
       {%- endif %}

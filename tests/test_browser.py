@@ -1632,7 +1632,10 @@ def test_owned_toggle_shows_badge(
     page.goto(live_url)
     page.locator('a.branch[data-branch-id="2"]').click()
 
-    page.get_by_role("switch", name="Not owned").click()
+    expect(page.get_by_role("switch", name="Owned")).to_have_attribute(
+        "aria-checked", "false"
+    )
+    page.get_by_role("switch", name="Owned").click()
 
     expect(page.get_by_role("switch", name="Owned")).to_have_attribute(
         "aria-checked", "true"
@@ -1641,3 +1644,21 @@ def test_owned_toggle_shows_badge(
         page.locator('a.branch[data-branch-id="2"] .square .square-agent')
     ).to_have_count(1)
     expect(page.locator("a.branch .square-agent")).to_have_count(1)
+
+
+def test_keyboard_focus_visible_on_new_buttons(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _attach(database, 4, "plan", "p.md")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    for target in (
+        page.get_by_role("switch", name="Owned"),
+        page.get_by_role("button", name="Approve, build inline"),
+    ):
+        target.focus()
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Tab")
+        expect(target).to_be_focused()
+        assert target.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"

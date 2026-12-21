@@ -36,7 +36,7 @@
       </dd>
       <dt>Agent</dt>
       <dd class="agent-row">
-        <button type="button" class="owned-switch" role="switch" aria-checked="false" title="Changes ask first" hx-post="/branches/2/owned" hx-vals='{"owned": "true"}' hx-target="#panel"><span class="knob"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></span><span>Not owned</span></button>
+        <button type="button" class="owned-switch" role="switch" aria-label="Owned" aria-checked="false" title="Changes ask first" hx-post="/branches/2/owned" hx-vals='{"owned": "true"}' hx-target="#panel"><span class="knob"><svg class="agent" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 1.5v3"/><circle cx="5.75" cy="9" r="1"/><circle cx="10.25" cy="9" r="1"/></svg></span><span>Not owned</span></button>
         <button type="button" class="session-button" hx-post="/branches/2/session" hx-swap="none" hx-sync="this:drop"><svg class="chat" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z"/></svg><span class="idle">Start session</span><span class="busy">Starting session…</span></button>
       </dd>
     </dl>

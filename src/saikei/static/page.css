@@ -151,7 +151,7 @@ body {
 .branch-panel .owned-switch { border: 1px dashed var(--edge); background: var(--panel); color: var(--muted); }
 .branch-panel .owned-switch[aria-checked="true"] { border: 1px solid var(--owned); background: var(--owned); color: var(--fg); }
 .branch-panel .owned-switch:disabled { cursor: default; opacity: .6; }
-.branch-panel .owned-switch:not(:disabled):hover, .branch-panel .owned-switch:focus-visible { border-color: var(--doing); outline: none; }
+.branch-panel .owned-switch:not(:disabled):hover { border-color: var(--doing); }
 .branch-panel .owned-switch .knob {
   display: inline-flex; align-items: center; justify-content: center;
   width: 1.4em; height: 1.4em; border-radius: 50%; background: var(--bg); color: var(--fg);
@@ -179,7 +179,8 @@ body {
 }
 .doc-pill .approve svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .doc-pill .approve svg circle { fill: currentColor; stroke: none; }
-.doc-pill button.approve:not(:disabled):hover, .doc-pill button.approve:focus-visible { background: var(--hover); outline: none; }
+.doc-pill button.approve:not(:disabled):hover { background: var(--hover); }
+.branch-panel .owned-switch:focus-visible, .doc-pill button.approve:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 .doc-pill .approve.chosen { background: var(--done); color: var(--on-status); cursor: default; }
 .doc-pill .approve:disabled:not(.chosen) { border-color: var(--line); color: var(--faint); cursor: default; }
 .branch-panel .worked { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: .85em; color: var(--muted); }
