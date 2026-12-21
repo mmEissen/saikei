@@ -826,6 +826,28 @@
     if (event.target.closest && event.target.closest(".compost-panel .compost-branch")) event.preventDefault();
   });
 
+  let mermaidLoad = null;
+  function loadMermaid() {
+    mermaidLoad ??= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/static/mermaid.min.js";
+      script.onload = () => {
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
+        resolve(mermaid);
+      };
+      script.onerror = () => reject(new Error("mermaid.min.js failed to load"));
+      document.head.append(script);
+    });
+    return mermaidLoad;
+  }
+  function drawDiagrams(root) {
+    const nodes = root.querySelectorAll("pre.mermaid:not([data-processed])");
+    if (nodes.length) loadMermaid().then((m) => m.run({ nodes }));
+  }
+  document.body.addEventListener("htmx:afterSwap", (event) => drawDiagrams(event.target));
+  drawDiagrams(document);
+
   const match = /^#branch-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });
   else if (location.hash === "#compost") htmx.ajax("GET", "/compost", { target: "#panel", swap: "innerHTML" });

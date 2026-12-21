@@ -87,3 +87,22 @@ def test_file_link_label() -> None:
     assert html.endswith(">Plan</a>")
     assert 'hx-vals="{&quot;path&quot;: &quot;docs/a.md&quot;}"' in html
     assert 'href="docs/a.md"' in html
+
+
+def test_mermaid_fence_is_diagram() -> None:
+    html = markdown.render("```mermaid\ngraph TD\n  A --> B\n```")
+
+    assert html == '<pre class="mermaid">graph TD\n  A --&gt; B\n</pre>\n'
+
+
+def test_mermaid_fence_escapes_html() -> None:
+    html = markdown.render("```mermaid\ngraph TD\n  A[<img src=x>]\n```")
+
+    assert "<img" not in html
+    assert "&lt;img src=x&gt;" in html
+
+
+def test_other_fence_is_code() -> None:
+    html = markdown.render("```python\nx = 1\n```")
+
+    assert html == '<pre><code class="language-python">x = 1\n</code></pre>\n'

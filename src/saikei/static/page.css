@@ -202,6 +202,7 @@ body {
   overflow-x: auto; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--bg);
 }
 .markdown pre code { color: inherit; background: none; padding: 0; }
+.markdown pre.mermaid { background: none; text-align: center; }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }

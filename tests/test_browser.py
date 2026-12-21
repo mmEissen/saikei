@@ -592,6 +592,18 @@ def test_details_blur_without_change_renders(
     expect(page.locator(".branch-panel .details-field")).to_be_hidden()
 
 
+def test_details_mermaid_draws_diagram(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_details(database, 4, "```mermaid\ngraph TD\n  Alpha --> Beta\n```")
+    page.goto(live_url)
+    _open_panel(page, 4)
+
+    diagram = page.locator(".branch-panel .details-view pre.mermaid svg")
+    expect(diagram).to_be_visible()
+    expect(diagram.locator(".nodeLabel")).to_have_text(["Alpha", "Beta"])
+
+
 def test_select_details_text_stays_rendered(
     page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
 ) -> None:
