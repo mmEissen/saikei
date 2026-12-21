@@ -203,6 +203,13 @@ body {
 .markdown pre code { color: inherit; background: none; padding: 0; }
 .markdown pre.mermaid { background: none; text-align: center; }
 .markdown img { max-width: 100%; }
+.markdown img, .markdown pre.mermaid svg { cursor: zoom-in; }
+.lightbox { max-width: 95vw; max-height: 95vh; padding: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: zoom-out; }
+.lightbox::backdrop { background: rgb(0 0 0 / .6); }
+.lightbox-content img { display: block; max-width: calc(95vw - 50px); max-height: calc(95vh - 50px); }
+.lightbox-content svg { display: block; width: calc(95vw - 50px); height: calc(95vh - 50px); }
+.lightbox-close { position: absolute; top: 2px; right: 6px; padding: 0 4px; border: none; background: none; color: var(--muted); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.lightbox-close:hover, .lightbox-close:focus-visible { color: var(--fg); }
 .branch-panel .edit-details {
   font: inherit; padding: 0 2px; border: none; background: none; color: var(--muted); cursor: pointer;
 }

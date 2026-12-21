@@ -1715,3 +1715,37 @@ def test_media_image_in_details_loads(
     image = page.locator(".branch-panel .details-view img")
     expect(image).to_have_attribute("src", "/media/pixel.png")
     expect(image).to_have_js_property("naturalWidth", 1)
+
+
+def test_click_image_enlarges_in_dialog(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    media = database.parent / "media"
+    media.mkdir()
+    (media / "pixel.png").write_bytes(_PIXEL_PNG)
+    _set_branch(database, 2, details="![pixel](.bonsai/media/pixel.png)")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    page.locator(".branch-panel .details-view img").click()
+
+    lightbox = page.locator("dialog.lightbox")
+    expect(lightbox).to_be_visible()
+    expect(lightbox.locator('img[src="/media/pixel.png"]')).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(lightbox).to_be_hidden()
+
+
+def test_click_diagram_enlarges_in_dialog(
+    page: playwright.sync_api.Page, live_url: str, database: pathlib.Path
+) -> None:
+    _set_branch(database, 2, details="```mermaid\ngraph TD\n  A --> B\n```")
+    page.goto(live_url)
+    page.locator('a.branch[data-branch-id="2"]').click()
+
+    page.locator(".branch-panel .details-view pre.mermaid svg").click()
+
+    lightbox = page.locator("dialog.lightbox")
+    expect(lightbox.locator("svg .node")).to_have_count(2)
+    lightbox.click()
+    expect(lightbox).to_be_hidden()

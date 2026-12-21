@@ -854,6 +854,17 @@
   document.body.addEventListener("htmx:afterSwap", (event) => drawDiagrams(event.target));
   drawDiagrams(document);
 
+  const lightbox = document.querySelector("dialog.lightbox");
+  document.addEventListener("click", (event) => {
+    const item = event.target.closest && event.target.closest(".markdown img, .markdown pre.mermaid svg");
+    if (!item || item.closest("a")) return;
+    const copy = item.cloneNode(true);
+    copy.removeAttribute("style");
+    lightbox.querySelector(".lightbox-content").replaceChildren(copy);
+    lightbox.showModal();
+  });
+  lightbox.addEventListener("click", () => lightbox.close());
+
   const match = /^#branch-(\d+)$/.exec(location.hash);
   if (match) htmx.ajax("GET", `/branches/${match[1]}`, { target: "#panel", swap: "innerHTML" });
   else if (location.hash === "#compost") htmx.ajax("GET", "/compost", { target: "#panel", swap: "innerHTML" });
