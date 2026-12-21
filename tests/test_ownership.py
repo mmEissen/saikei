@@ -623,7 +623,12 @@ def _confirm(
 def test_agent_claim_applies_while_draft_open(working: sqlalchemy.Engine) -> None:
     _owned(working, "edit_title", branch_id=3, title="Renamed")
 
-    arguments = {"branch_id": 4, "status": "doing", "session_id": S, "agent_id": "a"}
+    arguments: dict[str, object] = {
+        "branch_id": 4,
+        "status": "doing",
+        "session_id": S,
+        "agent_id": "a",
+    }
     result = proposals.draft_if_needed(
         working, proposals.Step("set_status", arguments), S, "a"
     )
@@ -649,7 +654,10 @@ def test_drafted_agent_step_keeps_no_agent(engine: sqlalchemy.Engine) -> None:
     assert isinstance(result, proposals.Drafted)
     with sqlalchemy.orm.Session(engine) as session:
         draft = session.scalars(sqlalchemy.select(models.Proposal)).one()
-        assert all("agent_id" not in op["arguments"] for op in draft.operations)
+        assert all(
+            "agent_id" not in proposals.Step.from_json(op).arguments
+            for op in draft.operations
+        )
 
 
 def test_agent_refused_above_live_claim(engine: sqlalchemy.Engine) -> None:

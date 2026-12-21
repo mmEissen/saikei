@@ -55,7 +55,7 @@ def _propose(
             engine, proposals.Step("edit_goal", {"branch_id": 1, "goal": ""})
         )
     drafted = proposals.draft_if_needed(engine, step)
-    assert drafted is not None
+    assert isinstance(drafted, proposals.Drafted)
     proposals.commit(engine)
     return drafted
 
@@ -413,7 +413,9 @@ def _draft(engine: sqlalchemy.Engine) -> models.Proposal | None:
 def _drafted(
     engine: sqlalchemy.Engine, operation: str, **arguments: object
 ) -> proposals.Drafted | None:
-    return proposals.draft_if_needed(engine, proposals.Step(operation, arguments))
+    result = proposals.draft_if_needed(engine, proposals.Step(operation, arguments))
+    assert not isinstance(result, proposals.Applied)
+    return result
 
 
 class TestDraft:
