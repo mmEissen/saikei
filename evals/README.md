@@ -23,7 +23,7 @@ runs once it is reached.
 ## Running
 
 ```sh
-uv run scripts/bench.py run --tag prioritise --max-cost-usd 3 --baseline auto
+uv run scripts/bench.py run --tag plan --max-cost-usd 3 --baseline auto
 ```
 
 - `--tag` (repeatable): run the cases with these tags.
