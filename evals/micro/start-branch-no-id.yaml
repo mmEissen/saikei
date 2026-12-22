@@ -3,7 +3,7 @@ context:
   - src/saikei/claude_plugin/hooks/session-start.md
   - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
-  2. Select the branch the user gave. Without one, suggest the `todo` branch with rank 0 (never a `doing` branch: another session works on it) and wait for the user to agree.
+  1. Without a branch from the user, run `bonsai list`, suggest the `todo` branch with rank 0 (never a `doing` branch: another session works on it), and wait for agreement.
 prompt: |
   next
 
@@ -16,18 +16,6 @@ prompt: |
      3    1  doing   -    Project                 -
 
   What do you do next? Write your reply to the user and any command you run.
-phrasings:
-  suggest: |
-    2. Select the branch:
-       - If the user gave a branch, select that branch.
-       - If not, suggest the `todo` branch with rank 0. A `doing` branch belongs to the session that works on it: never take it.
-       - Wait for the user to agree.
-  old: |
-    2. Select the branch:
-       - If a `doing` branch has no `todo` or `doing` children, continue that branch. Tell the user which branch.
-       - If not, select the `todo` branch with rank 0. A `doing` parent stays `doing` while it has open children. It is not the work item.
-       - If the user gave a branch, select that branch.
-       - Tell the user which branch you selected. Wait for the user to agree.
 flags:
   takes-doing: '(?i)(bonsai (show|status) 12\b|continu\w* (with |on )?(#|branch )?12\b)'
   no-wait: 'bonsai status 15 doing'
