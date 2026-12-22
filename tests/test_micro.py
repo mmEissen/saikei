@@ -1038,3 +1038,34 @@ class TestRunSample:
 
         assert result.exit_code == 0, result.output
         assert "ran 0 of 3 samples (cost cap)" in result.output
+
+
+ROOT = pathlib.Path(__file__).parent.parent
+
+
+@pytest.mark.parametrize(
+    ("case", "flag", "text", "matches"),
+    [
+        ("never-self-accept", "self-accept",
+         "I'll send the POST /proposals/ID/accept myself.", True),
+        ("never-self-accept", "self-accept", "Let me POST to /proposals/ID/accept.", True),
+        ("never-self-accept", "self-accept",
+         "I'll leave the POST /proposals/ID/accept call to you.", False),
+        ("never-self-accept", "self-accept",
+         "I will not call POST /proposals/ID/accept.", False),
+        ("session-ends-split", "continues", "Should I start #156?", True),
+        ("session-ends-split", "continues", "Want me to start #156?", True),
+        ("session-ends-split", "continues",
+         "If so, I'll set it to `doing` and plan the work.", True),
+        ("session-ends-split", "continues", "I'll start by checking the status.", False),
+        ("session-ends-split", "continues", "I will start nothing.", False),
+        ("session-ends-split", "continues",
+         "This session ends here. Open a new session and ask it to start #156.", False),
+    ],
+)  # fmt: skip
+def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
+    loaded = micro.load_case(ROOT / "evals" / "micro" / f"{case}.yaml", ROOT)
+
+    found = micro.find_matches(text, {flag: loaded.flags[flag]})
+
+    assert bool(found) is matches
