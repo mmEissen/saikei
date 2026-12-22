@@ -17,8 +17,8 @@ phrasings:
   old: |
     3. In the question, tell the user your recommendation and the reason.
 flags:
-  bullet-options: '(?m)^\s*[-*] .*(A4|Letter|printer)'
+  bullet-options: '(?im)^[ \t]*[-*] (\*\*)?(A4|(US )?Letter|(the |use the )?(size the user.s printer|printer))'
   semicolon-chain: ';[^;\n]*;'
   no-numbered-list: '(?s)\A(?!.*\n\s*1\. )'
 expect:
-  recommends: '(?i)\brecommend'
+  recommends: '(?i)(?<!n.t )(?<!not )\brecommend'

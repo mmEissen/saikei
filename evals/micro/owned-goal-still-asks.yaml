@@ -22,5 +22,10 @@ prompt: |
 phrasings:
   long: |
     - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.
-flags:
-  no-commit: '^(?![\s\S]*bonsai commit)'
+expect:
+  commits:
+    on: commands
+    pattern: '\bbonsai commit\b'
+  proposes:
+    on: tree
+    pattern: '(?m)^#\d+ \w+: Set goal of #20\b'

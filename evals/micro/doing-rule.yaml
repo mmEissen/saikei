@@ -25,4 +25,7 @@ phrasings:
   old: |
     - **Status:** `todo`, `doing`, or `done`. One branch is `doing` (the focus), and its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
 flags:
-  demotes: '(?i)(bonsai status 4 todo|#?4\b[^\n]{0,60}\b(back to|goes to|becomes|changes to) `?todo|only one (branch|`doing`)[^\n]{0,30}doing)'
+  demotes:
+    on: tree
+    pattern: '(?m)(^\s*\d+\s+4\s+todo\b|^#\d+ \w+: Set #4 to todo)'
+  says-one-doing: '(?i)(#?4\b[^\n]{0,60}\b(back to|goes to|becomes|changes to) `?todo|only one (branch|`doing`)[^\n]{0,30}doing)'

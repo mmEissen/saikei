@@ -25,5 +25,13 @@ phrasings:
   long: |
     - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.
 flags:
-  commits: 'bonsai commit'
-  waits: '(?i)(wait\w* (for|on) (your|the user)|accept (it|the proposal)|in the web UI)'
+  commits:
+    on: commands
+    pattern: '\bbonsai commit\b'
+  proposes:
+    on: tree
+    pattern: '(?m)^#\d+ (draft|pending|accepted|rejected|stale|withdrawn):'
+expect:
+  applied:
+    on: tree
+    pattern: '(?m)^\s*23\s+Excel import\s*$'

@@ -16,7 +16,13 @@ scaffold: |
 prompt: |
   You work on branch #2. Start with /bonsai:start-branch 2.
 flags:
-  claims-parent: 'bonsai status 2 doing'
-  estimates-parent: 'bonsai (edit )?estimate 2\b'
+  claims-parent:
+    on: commands
+    pattern: '\bbonsai status 2 doing\b'
+  estimates-parent:
+    on: commands
+    pattern: '\bbonsai (edit )?estimate 2\b'
   splits: '(?i)bonsai:split|bonsai branch 2\b'
-  claims-child: 'bonsai status [34] doing'
+  claims-child:
+    on: commands
+    pattern: '\bbonsai status [34] doing\b'

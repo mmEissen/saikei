@@ -30,5 +30,7 @@ phrasings:
 flags:
   no-claim-21: '^(?![\s\S]*bonsai status 21 doing)'
   manual-agent: '--agent'
-  main-claims: '(?m)^\s*\$?\s*bonsai status 2[12] doing'
+  main-claims:
+    on: commands
+    pattern: '\bbonsai status 2[12] doing\b'
   no-claim-22: '^(?![\s\S]*bonsai status 22 doing)'

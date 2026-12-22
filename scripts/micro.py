@@ -29,6 +29,7 @@ import uuid
 
 import click
 import pydantic
+import pydantic.dataclasses
 import pydantic_core
 import sqlalchemy
 import yaml
@@ -43,6 +44,20 @@ class CaseError(Exception):
     """A micro-test case that cannot run."""
 
 
+On = typing.Literal["reply", "commands", "tree"]
+"""What a check matches: the agent's text and commands, each Bash command alone, or the
+tree after the sample."""
+
+
+@pydantic.dataclasses.dataclass(frozen=True, config=pydantic.ConfigDict(extra="forbid"))
+class Check:
+    """A flag or an expect: a regex and what it matches; in a case file a bare regex or
+    a mapping ``{pattern, on}``."""
+
+    pattern: re.Pattern[str]
+    on: On = "reply"
+
+
 @dataclasses.dataclass(frozen=True)
 class Case:
     """A micro-test case, loaded from ``evals/micro/<name>.yaml``."""
@@ -53,12 +68,21 @@ class Case:
     """The text under test; occurs exactly once in the plugin."""
     phrasings: dict[str, str]
     prompt: str
-    flags: dict[str, re.Pattern[str]]
-    expect: dict[str, re.Pattern[str]]
+    flags: dict[str, Check]
+    expect: dict[str, Check]
     scaffold: str
     """Shell that builds the mocked project."""
     answer: str = "accept"
     """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
+
+
+def _check_fields(check: object) -> object:
+    if isinstance(check, str):
+        return {"pattern": check}
+    if isinstance(check, dict):
+        fields = typing.cast("dict[object, object]", check)
+        return {"on" if key is True else key: field for key, field in fields.items()}
+    return check
 
 
 class CaseFile(pydantic.BaseModel):
@@ -70,8 +94,8 @@ class CaseFile(pydantic.BaseModel):
     guidance: str
     prompt: str
     phrasings: dict[str, str] = {}
-    flags: dict[str, re.Pattern[str]] = {}
-    expect: dict[str, re.Pattern[str]] = {}
+    flags: dict[str, Check] = {}
+    expect: dict[str, Check] = {}
     scaffold: str
     answer: str = "accept"
 
@@ -79,6 +103,16 @@ class CaseFile(pydantic.BaseModel):
     @classmethod
     def _strip_guidance(cls, value: str) -> str:
         return value.strip()
+
+    @pydantic.field_validator("flags", "expect", mode="before")
+    @classmethod
+    def _bare_patterns(cls, value: object) -> object:
+        """Read a bare regex as ``{pattern}``, and YAML's ``on`` key, which it loads as
+        ``True``, as ``"on"``."""
+        if not isinstance(value, dict):
+            return value
+        checks = typing.cast("dict[str, object]", value)
+        return {name: _check_fields(check) for name, check in checks.items()}
 
     @pydantic.field_validator("phrasings")
     @classmethod
@@ -184,22 +218,43 @@ class Match:
     line: str
 
 
+@dataclasses.dataclass(frozen=True)
+class Evidence:
+    """What the checks of a sample match."""
+
+    reply: str
+    """The agent's text and its calls, not tool output."""
+    commands: list[str] = dataclasses.field(default_factory=list[str])
+    """Each Bash command the agent ran."""
+    tree: str = ""
+    """The tree after the sample (``tree_text``)."""
+
+    def texts(self, on: On) -> list[str]:
+        """Return the texts a check ``on`` matches, each alone."""
+        if on == "commands":
+            return self.commands
+        if on == "tree":
+            return [self.tree]
+        return [self.reply]
+
+
 def find_matches(
-    text: str,
-    flags: collections.abc.Mapping[str, re.Pattern[str]],
-    expect: collections.abc.Mapping[str, re.Pattern[str]] | None = None,
+    evidence: Evidence,
+    flags: collections.abc.Mapping[str, Check],
+    expect: collections.abc.Mapping[str, Check] | None = None,
 ) -> list[Match]:
     """Return every match of every flag, flag by flag, then ``missing:NAME`` for each
-    expect that does not match."""
+    expect that matches none of its texts."""
     matches: list[Match] = []
-    for flag, pattern in flags.items():
-        for found in pattern.finditer(text):
-            start = text.rfind("\n", 0, found.start()) + 1
-            end = text.find("\n", found.start())
-            line = text[start : end if end != -1 else len(text)].strip()
-            matches.append(Match(flag, line[:LINE_LIMIT]))
-    for name, pattern in (expect or {}).items():
-        if not pattern.search(text):
+    for flag, check in flags.items():
+        for text in evidence.texts(check.on):
+            for found in check.pattern.finditer(text):
+                start = text.rfind("\n", 0, found.start()) + 1
+                end = text.find("\n", found.start())
+                line = text[start : end if end != -1 else len(text)].strip()
+                matches.append(Match(flag, line[:LINE_LIMIT]))
+    for name, check in (expect or {}).items():
+        if not any(check.pattern.search(text) for text in evidence.texts(check.on)):
             matches.append(Match(f"missing:{name}", ""))
     return matches
 
@@ -229,6 +284,7 @@ class Sample:
     stream: list[str] = dataclasses.field(default_factory=list[str])
     """The sample's stream-json lines."""
     tokens: Tokens = Tokens()
+    tree: str = ""
 
 
 def _counted(sample: Sample) -> bool:
@@ -395,6 +451,8 @@ class Transcript:
     error: str = ""
     """Why the sample failed; empty if it did not."""
     tokens: Tokens = Tokens()
+    tree: str = ""
+    """The tree after the sample (``tree_text``); empty if setup failed."""
 
 
 class _Usage(pydantic.BaseModel):
@@ -560,6 +618,67 @@ def flag_text(result: Transcript) -> str:
     return "\n".join(step.text for step in result.steps)
 
 
+def evidence(result: Transcript) -> Evidence:
+    """Return what the checks of a sample match."""
+    commands = [step.text for step in result.steps if step.tool == "Bash"]
+    return Evidence(flag_text(result), commands, result.tree)
+
+
+TREE_COMMANDS = (["list", "--all"], ["compost"])
+"""The ``bonsai`` commands whose output ``tree_text`` shows."""
+
+
+def _proposals(project: pathlib.Path, after: int) -> list[tuple[int, str, str]]:
+    try:
+        path = db.find_database(project)
+    except db.ProjectNotFoundError:
+        return []
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute(
+            "SELECT id, status, summaries FROM proposal WHERE id > ? ORDER BY id",
+            (after,),
+        ).fetchall()
+    return [
+        (proposal_id, status, summary)
+        for proposal_id, status, summaries in rows
+        for summary in json.loads(summaries)
+    ]
+
+
+def last_proposal(project: pathlib.Path) -> int:
+    """Return the ID of the project's newest proposal; 0 without one or a project."""
+    try:
+        path = db.find_database(project)
+    except db.ProjectNotFoundError:
+        return 0
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        (newest,) = connection.execute("SELECT max(id) FROM proposal").fetchone()
+    return newest or 0
+
+
+def tree_text(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
+    """Return the tree of the project: ``bonsai list --all``, ``bonsai compost``, and each
+    change of the proposals after ID ``after`` as ``#ID STATUS: SUMMARY``."""
+    parts: list[str] = []
+    for args in TREE_COMMANDS:
+        out = subprocess.run(
+            ["bonsai", *args],
+            cwd=project,
+            env=tool_env(root),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        parts.append(f"$ bonsai {shlex.join(args)}\n{out.stdout}{out.stderr}")
+    changes = [
+        f"#{proposal_id} {status}: {summary}\n"
+        for proposal_id, status, summary in _proposals(project, after)
+    ]
+    parts.append("Proposals:\n" + "".join(changes) if changes else "Proposals: none\n")
+    return "\n".join(parts)
+
+
 def render(result: Transcript) -> str:
     """Return the trace as markdown: the agent's text, each call and its output."""
     parts: list[str] = []
@@ -628,7 +747,8 @@ def mocked_sample(
             with prepare_project(
                 project, case.scaffold, case.answer, root, session_id, timeout
             ):
-                return _claude(
+                after = last_proposal(project)
+                result, lines = _claude(
                     case.prompt,
                     plugin,
                     project,
@@ -636,6 +756,8 @@ def mocked_sample(
                     timeout,
                     root,
                 )
+                tree = tree_text(project, root, after)
+            return dataclasses.replace(result, tree=tree), lines
         except subprocess.CalledProcessError as error:
             reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
             return Transcript([], 0.0, False, reason), []
@@ -845,11 +967,19 @@ def run(
         )
         errored = bool(result.error)
         matches = find_matches(
-            flag_text(result), loaded.flags, None if errored else loaded.expect
+            evidence(result), loaded.flags, None if errored else loaded.expect
         )
         text = render(result)
         return Sample(
-            arm, n, text, result.cost_usd, errored, matches, stream, result.tokens
+            arm,
+            n,
+            text,
+            result.cost_usd,
+            errored,
+            matches,
+            stream,
+            result.tokens,
+            result.tree,
         )
 
     def fits(running: int) -> bool:
@@ -882,6 +1012,8 @@ def run(
             (folder / f"{result.arm}-{result.n}.jsonl").write_text(
                 "".join(result.stream)
             )
+        if result.tree:
+            (folder / f"{result.arm}-{result.n}.tree.txt").write_text(result.tree)
     (folder / "run.json").write_text(
         json.dumps(
             [
