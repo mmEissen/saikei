@@ -844,7 +844,9 @@ def run(
             loaded, systems[arm], model, sample_max_usd, timeout, root
         )
         errored = bool(result.error)
-        matches = find_matches(flag_text(result), loaded.flags, loaded.expect)
+        matches = find_matches(
+            flag_text(result), loaded.flags, None if errored else loaded.expect
+        )
         text = render(result)
         return Sample(
             arm, n, text, result.cost_usd, errored, matches, stream, result.tokens

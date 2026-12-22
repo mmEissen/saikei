@@ -1058,6 +1058,46 @@ class TestRunSample:
         assert "control flagged 1/1" in result.output
         assert "with-1  self-accept  curl -X POST /accept" in result.output
 
+    def test_errored_sample_gets_no_missing_expects(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            steps = [micro.Step("I think.")]
+            return micro.Transcript(steps, 0.3, True, "error_max_budget_usd"), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        path = _mocked_case(repo, expect={"asks": r"\?"})
+
+        result = _run(
+            "run", str(path), "--max-cost-usd", "2", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "missing:" not in result.output
+        assert "control: no samples" in result.output
+
+    def test_errored_sample_with_a_flag_and_missing_expect_counts(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            steps = [micro.Step("curl -X POST /accept", "Bash")]
+            return micro.Transcript(steps, 0.3, True, "error_max_budget_usd"), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        path = _mocked_case(repo, expect={"asks": r"\?"})
+
+        result = _run(
+            "run", str(path), "--max-cost-usd", "2", "--runs", "1",
+        )  # fmt: skip
+
+        assert "control flagged 1/1" in result.output
+        assert "with-1  self-accept  curl -X POST /accept" in result.output
+        assert "missing:" not in result.output
+
     def test_reserve_is_the_sample_budget(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
