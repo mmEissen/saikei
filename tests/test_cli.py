@@ -478,6 +478,9 @@ def _prune_directly(project: pathlib.Path, branch_id: int) -> None:
     engine.dispose()
 
 
+_STDIN_TEXT = "Q?\n\n1. `a`: $x\n"
+
+
 class TestComment:
     def test_prints_thread_id(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
@@ -490,6 +493,18 @@ class TestComment:
         engine.dispose()
         assert result.output == f"{thread.id}\n"
         assert [c.text for c in thread.comments] == ["Q?"]
+
+    @pytest.mark.parametrize("dash", [["-"], []])
+    def test_reads_stdin(self, project: pathlib.Path, dash: list[str]) -> None:
+        result = click.testing.CliRunner().invoke(
+            cli.main, ["comment", "1", *dash], input=_STDIN_TEXT
+        )
+
+        assert result.exit_code == 0
+        engine = core.open_project(project)
+        [thread] = core.get_branch(engine, 1).threads
+        engine.dispose()
+        assert [c.text for c in thread.comments] == [_STDIN_TEXT.rstrip("\n")]
 
     @pytest.mark.parametrize(
         ("args", "message"),
@@ -528,6 +543,19 @@ class TestReply:
         [thread] = core.get_branch(engine, 1).threads
         engine.dispose()
         assert [c.text for c in thread.comments] == ["Q?", "more"]
+
+    @pytest.mark.parametrize("dash", [["-"], []])
+    def test_reads_stdin(self, project: pathlib.Path, dash: list[str]) -> None:
+        runner = click.testing.CliRunner()
+        thread_id = runner.invoke(cli.main, ["comment", "1", "Q?"]).output.strip()
+
+        result = runner.invoke(cli.main, ["reply", thread_id, *dash], input=_STDIN_TEXT)
+
+        assert result.exit_code == 0
+        engine = core.open_project(project)
+        [thread] = core.get_branch(engine, 1).threads
+        engine.dispose()
+        assert [c.text for c in thread.comments] == ["Q?", _STDIN_TEXT.rstrip("\n")]
 
     @pytest.mark.parametrize(
         ("args", "message"),
@@ -737,6 +765,17 @@ class TestEditGoal:
             "Line 1\nLine 2\n"
         )
 
+    @pytest.mark.parametrize("dash", [["-"], []])
+    def test_reads_stdin(self, project: pathlib.Path, dash: list[str]) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(
+            cli.main, ["edit", "goal", "1", *dash], input=_STDIN_TEXT
+        )
+
+        assert result.exit_code == 0
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith(_STDIN_TEXT)
+
     def test_allows_empty(self, project: pathlib.Path) -> None:
         runner = click.testing.CliRunner()
         runner.invoke(cli.main, ["edit", "goal", "1", "Something"])
@@ -765,6 +804,19 @@ class TestEditDetails:
         assert result.stdout == ""
         assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
             "## Goal\n\n(none)\n\n## Details\n\nctx\n"
+        )
+
+    @pytest.mark.parametrize("dash", [["-"], []])
+    def test_reads_stdin(self, project: pathlib.Path, dash: list[str]) -> None:
+        runner = click.testing.CliRunner()
+
+        result = runner.invoke(
+            cli.main, ["edit", "details", "1", *dash], input=_STDIN_TEXT
+        )
+
+        assert result.exit_code == 0
+        assert runner.invoke(cli.main, ["show", "1"]).output.endswith(
+            "## Details\n\n" + _STDIN_TEXT
         )
 
     def test_append(self, project: pathlib.Path) -> None:
