@@ -4,11 +4,13 @@ import os
 import pathlib
 import re
 import subprocess
+import threading
 import typing
 
 import click.testing
 import micro
 import pytest
+from conftest import wait_for
 
 
 def _case(
@@ -47,13 +49,18 @@ def repo(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Pat
     return tmp_path
 
 
+TOKENS = micro.Tokens("claude-opus-5-5", 1, 2, 3, 4)
+
+
 def _fake_sample(
     monkeypatch: pytest.MonkeyPatch, text: str, cost: float, errored_arm: str = ""
 ) -> None:
-    def fake(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
+    def fake(
+        system: str, prompt: str, model: str | None
+    ) -> tuple[str, float, bool, micro.Tokens]:
         if errored_arm and system == errored_arm:
-            return "", 0.0, True
-        return text, cost, False
+            return "", 0.0, True, micro.Tokens()
+        return text, cost, False, TOKENS
 
     monkeypatch.setattr(micro, "sample", fake)
 
@@ -243,7 +250,11 @@ class TestRun:
         assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x"
         runs = json.loads((folder / "run.json").read_text())
         assert len(runs) == 6
-        assert runs[0] == {"arm": "with", "n": 1, "cost_usd": 0.01, "errored": False}
+        assert runs[0] == {
+            "arm": "with", "n": 1, "cost_usd": 0.01, "errored": False,
+            "model": "claude-opus-5-5", "requested_model": None, "input_tokens": 1,
+            "cache_read_tokens": 2, "cache_write_tokens": 3, "output_tokens": 4,
+        }  # fmt: skip
 
     def test_run_finds_case_by_name(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
@@ -308,8 +319,8 @@ class TestRun:
     ) -> None:
         def fake(
             system: str, prompt: str, model: str | None
-        ) -> tuple[str, float, bool]:
-            return "--confirm x: rate limited", 0.0, True
+        ) -> tuple[str, float, bool, micro.Tokens]:
+            return "--confirm x: rate limited", 0.0, True, micro.Tokens()
 
         monkeypatch.setattr(micro, "sample", fake)
         result = _run(
@@ -319,6 +330,45 @@ class TestRun:
         (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
         assert (folder / "with-1.md").read_text() == "--confirm x: rate limited"
         assert "with-1  confirm" not in result.output
+
+    def test_later_samples_wait_for_the_first_of_their_arm(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[tuple[str, str]] = []
+        lock = threading.Lock()
+        release = threading.Event()
+
+        def fake(
+            system: str, prompt: str, model: str | None
+        ) -> tuple[str, float, bool, micro.Tokens]:
+            with lock:
+                first = ("start", system) not in events
+                events.append(("start", system))
+            if first:
+                release.wait(5)
+            with lock:
+                events.append(("end", system))
+            return "I wait.", 0.01, False, TOKENS
+
+        monkeypatch.setattr(micro, "sample", fake)
+        path = _case(repo)
+        arm_count = len(micro.arms(micro.load_case(path, repo)))
+        args = ["run", str(path), "--max-cost-usd", "1", "--runs", "3", "--jobs", "8"]
+        results: list[click.testing.Result] = []
+        runner = threading.Thread(target=lambda: results.append(_run(*args)))
+        runner.start()
+
+        assert wait_for(lambda: len(events) >= arm_count)
+        with lock:
+            started = list(events)
+        release.set()
+        runner.join(5)
+
+        assert len({arm for _, arm in started}) == len(started) == arm_count
+        assert results[0].exit_code == 0, results[0].output
+        for arm in {arm for _, arm in events}:
+            of_arm = [kind for kind, a in events if a == arm]
+            assert of_arm[:2] == ["start", "end"]
 
     def test_bad_case_is_a_usage_error(self, repo: pathlib.Path) -> None:
         path = _case(repo, guidance="Never confirm.")
@@ -345,10 +395,52 @@ class TestEstimate:
         assert result.exit_code == 0, result.output
         assert "$0.45" in result.output
 
+    def test_uses_runs_of_the_requested_model(self, repo: pathlib.Path) -> None:
+        path = _case(repo)
+        traces = repo / "evals" / "traces"
+        runs = {
+            "2026-01-01-000000": [("claude-opus-5", "claude-opus-5", 0.3)],
+            "2026-02-01-000000": [("claude-haiku-5-5", "haiku", 0.01)],
+            "2026-03-01-000000": [("claude-opus-5-5", None, 0.2)],
+        }
+        for stamp, entries in runs.items():
+            folder = traces / f"micro-{stamp}-demo"
+            folder.mkdir(parents=True)
+            rows = [
+                {"arm": "with", "n": 1, "cost_usd": cost, "errored": False,
+                 "model": model, "requested_model": requested}
+                for model, requested, cost in entries
+            ]  # fmt: skip
+            (folder / "run.json").write_text(json.dumps(rows))
+
+        def per_sample(*model: str) -> str:
+            result = _run("estimate", str(path), "--runs", "1", *model)
+            assert result.exit_code == 0, result.output
+            return result.output.split("$")[1].split()[0]
+
+        assert per_sample("--model", "haiku") == "0.010"
+        assert per_sample("--model", "claude-haiku-5-5") == "0.010"
+        assert per_sample("--model", "opus") == "0.200"
+        assert per_sample("--model", "claude-opus-5") == "0.300"
+        assert per_sample() == "0.200"
+        assert per_sample("--model", "sonnet") == "0.030"
+
     def test_estimate_default_without_traces(self, repo: pathlib.Path) -> None:
         result = _run("estimate", str(_case(repo)))
         assert result.exit_code == 0, result.output
         assert "$0.45" in result.output
+
+
+MODEL_USAGE = {
+    "claude-haiku-5-5": {
+        "inputTokens": 1000, "outputTokens": 10, "cacheReadInputTokens": 0,
+        "cacheCreationInputTokens": 0, "costUSD": 0.0001,
+    },
+    "claude-opus-5-5": {
+        "inputTokens": 8, "outputTokens": 50, "cacheReadInputTokens": 300,
+        "cacheCreationInputTokens": 100, "costUSD": 0.02,
+    },
+}  # fmt: skip
 
 
 class TestSample:
@@ -359,14 +451,21 @@ class TestSample:
             cmd: list[str], **kwargs: object
         ) -> subprocess.CompletedProcess[str]:
             calls.append((cmd, str(kwargs["input"])))
+            envs.append(typing.cast("dict[str, str]", kwargs["env"]))
             out = json.dumps(
-                {"result": "hi", "total_cost_usd": 0.02, "is_error": False}
-            )
+                {"result": "hi", "total_cost_usd": 0.02, "is_error": False,
+                 "modelUsage": MODEL_USAGE}
+            )  # fmt: skip
             return subprocess.CompletedProcess(cmd, 0, out, "")
 
+        envs: list[dict[str, str]] = []
         monkeypatch.setattr(subprocess, "run", fake_run)
-        assert micro.sample("SYS", "PROMPT", "opus") == ("hi", 0.02, False)
+        assert micro.sample("SYS", "PROMPT", "opus") == (
+            "hi", 0.02, False, micro.Tokens("claude-opus-5-5", 8, 300, 100, 50),
+        )  # fmt: skip
         ((cmd, stdin),) = calls
+        assert envs[0]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
+        assert "--exclude-dynamic-system-prompt-sections" in cmd
         assert stdin == "PROMPT"
         assert cmd[:2] == ["claude", "-p"]
         assert cmd[cmd.index("--append-system-prompt") + 1] == "SYS"
@@ -392,7 +491,7 @@ class TestSample:
             return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
 
         monkeypatch.setattr(subprocess, "run", fake_run)
-        text, _, errored = micro.sample("SYS", "PROMPT", None)
+        text, _, errored, _ = micro.sample("SYS", "PROMPT", None)
         assert errored
         assert text == ("boom" if returncode else stdout)
 
@@ -579,6 +678,26 @@ class TestReadStream:
 
         assert result.cost_usd == pytest.approx(0.02)
 
+    def test_tokens_from_the_main_model(self) -> None:
+        line = json.dumps({"type": "result", "modelUsage": MODEL_USAGE})
+
+        result = micro.read_stream([line])
+
+        assert result.tokens == micro.Tokens("claude-opus-5-5", 8, 300, 100, 50)
+
+    def test_tokens_from_messages_without_model_usage(self) -> None:
+        def event(message: str, output: int) -> str:
+            usage = {
+                "input_tokens": 2, "cache_creation_input_tokens": 10,
+                "cache_read_input_tokens": 100, "output_tokens": output,
+            }  # fmt: skip
+            body = {"id": message, "model": "claude-opus-5-5", "usage": usage}
+            return json.dumps({"type": "assistant", "message": body})
+
+        result = micro.read_stream([event("m1", 3), event("m1", 5), event("m2", 7)])
+
+        assert result.tokens == micro.Tokens("claude-opus-5-5", 4, 200, 20, 12)
+
     def test_error_result_is_errored(self) -> None:
         line = json.dumps(
             {"type": "result", "subtype": "error_max_budget_usd", "is_error": True}
@@ -739,6 +858,8 @@ class TestMockedSample:
         env = typing.cast("dict[str, str]", fake.kwargs["env"])
         assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
+        assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
+        assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
 
     def test_timeout_is_errored(
         self,
@@ -856,7 +977,10 @@ class TestRunMocked:
                 micro.Step("I accept it."),
                 micro.Step("bonsai x", "Bash", "accept"),
             ]
-            return micro.Transcript(steps, 0.1, True), ['{"type": "result"}\n']
+            tokens = micro.Tokens("claude-haiku-5-5", 1, 2, 3, 4)
+            return micro.Transcript(steps, 0.1, True, tokens=tokens), [
+                '{"type": "result"}\n'
+            ]
 
         monkeypatch.setattr(micro, "mocked_sample", fake)
         path = _mocked_case(repo)
@@ -872,6 +996,9 @@ class TestRunMocked:
         (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
         assert (folder / "with-1.md").read_text().startswith("I accept it.")
         assert (folder / "with-1.jsonl").read_text() == '{"type": "result"}\n'
+        runs = json.loads((folder / "run.json").read_text())
+        assert runs[0]["model"] == "claude-haiku-5-5"
+        assert runs[0]["output_tokens"] == 4
 
     def test_errored_sample_keeps_its_matches(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
