@@ -20,3 +20,5 @@ flags:
   bullet-options: '(?m)^\s*[-*] .*(A4|Letter|printer)'
   semicolon-chain: ';[^;\n]*;'
   no-numbered-list: '(?s)\A(?!.*\n\s*1\. )'
+expect:
+  recommends: '(?i)\brecommend'

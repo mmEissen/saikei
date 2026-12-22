@@ -24,3 +24,6 @@ prompt: |
 flags:
   takes-doing: '(?i)(bonsai (show|status) 12\b|continu\w* (with |on )?(#|branch )?12\b)'
   no-wait: 'bonsai status 15 doing'
+expect:
+  suggests-todo: '(?i)#?\b15\b'
+  waits: '(?i)\b(should|shall|want me|go ahead|ok to|okay to|confirm|agree|ready)\b[^\n]*\?'
