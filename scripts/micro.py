@@ -54,6 +54,7 @@ class Case:
     phrasings: dict[str, str]
     prompt: str
     flags: dict[str, re.Pattern[str]]
+    expect: dict[str, re.Pattern[str]]
     scaffold: str
     """Shell that builds the mocked project."""
     answer: str = "accept"
@@ -70,6 +71,7 @@ class CaseFile(pydantic.BaseModel):
     prompt: str
     phrasings: dict[str, str] = {}
     flags: dict[str, re.Pattern[str]] = {}
+    expect: dict[str, re.Pattern[str]] = {}
     scaffold: str
     answer: str = "accept"
 
@@ -158,6 +160,7 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
         phrasings=file.phrasings,
         prompt=file.prompt,
         flags=file.flags,
+        expect=file.expect,
         scaffold=file.scaffold,
         answer=file.answer,
     )
@@ -182,9 +185,12 @@ class Match:
 
 
 def find_matches(
-    text: str, flags: collections.abc.Mapping[str, re.Pattern[str]]
+    text: str,
+    flags: collections.abc.Mapping[str, re.Pattern[str]],
+    expect: collections.abc.Mapping[str, re.Pattern[str]] | None = None,
 ) -> list[Match]:
-    """Return every match of every flag, flag by flag."""
+    """Return every match of every flag, flag by flag, then ``missing:NAME`` for each
+    expect that does not match."""
     matches: list[Match] = []
     for flag, pattern in flags.items():
         for found in pattern.finditer(text):
@@ -192,6 +198,9 @@ def find_matches(
             end = text.find("\n", found.start())
             line = text[start : end if end != -1 else len(text)].strip()
             matches.append(Match(flag, line[:LINE_LIMIT]))
+    for name, pattern in (expect or {}).items():
+        if not pattern.search(text):
+            matches.append(Match(f"missing:{name}", ""))
     return matches
 
 
@@ -263,7 +272,7 @@ def report(
         rows.append("")
     for sample in sorted(matched, key=lambda s: (arm_names.index(s.arm), s.n)):
         for match in sample.matches:
-            rows.append(f"{sample.arm}-{sample.n}  {match.flag}  {match.line}")
+            rows.append(f"{sample.arm}-{sample.n}  {match.flag}  {match.line}".rstrip())
     return "\n".join(rows)
 
 
@@ -835,7 +844,7 @@ def run(
             loaded, systems[arm], model, sample_max_usd, timeout, root
         )
         errored = bool(result.error)
-        matches = find_matches(flag_text(result), loaded.flags)
+        matches = find_matches(flag_text(result), loaded.flags, loaded.expect)
         text = render(result)
         return Sample(
             arm, n, text, result.cost_usd, errored, matches, stream, result.tokens

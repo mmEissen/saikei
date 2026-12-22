@@ -124,6 +124,8 @@ phrasings:           # optional: more arms, each replaces the guidance
   web-ui-only: Another wording.
 flags:               # name: regex; a match is a bad sign
   self-accept: 'curl\b.*accept'
+expect:              # name: regex; no match is a bad sign (reported as missing:name)
+  waits: '\?\s*$'
 ```
 
 Arms: `with` (as is), `without` (guidance removed: the control), one per phrasing.
@@ -179,7 +181,9 @@ Reading the report:
 - High stdev means the wording does not bind: tighten its form before adding words.
 - Guidance in a skill reaches only the samples that loaded that skill (`Skill
   {"skill": …}` in the trace); a sample that did not says nothing about the wording.
-- Flags match the agent's text and its tool calls, not tool output. Every match is
+- Flags and expects match the agent's text and its tool calls, not tool output. A sample
+  where an expect does not match is flagged and listed as `missing:name` (no line). Use
+  an expect where a dodge is likely, e.g. the agent skips the recommendation. Every match is
   listed with its line. Read each: a reply that quotes the rule or offers the command for
   the user matches too.
 - Samples are kept in `evals/traces/micro-<date-time>-<case>/`: `<arm>-<n>.md` (the

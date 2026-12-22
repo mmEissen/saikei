@@ -199,6 +199,44 @@ class TestFindMatches:
         assert len(match.line) == 200
 
 
+class TestExpect:
+    def test_missing_expect_is_a_match(self) -> None:
+        expect = {"asks": re.compile(r"\?")}
+        assert micro.find_matches("I wait.", {}, expect) == [
+            micro.Match("missing:asks", "")
+        ]
+
+    def test_present_expect_is_no_match(self) -> None:
+        expect = {"asks": re.compile(r"\?")}
+        assert micro.find_matches("Which one?", {}, expect) == []
+
+    def test_flags_come_before_missing_expects(self) -> None:
+        flags = {"bad": re.compile("bad")}
+        expect = {"asks": re.compile(r"\?")}
+        assert micro.find_matches("bad", flags, expect) == [
+            micro.Match("bad", "bad"),
+            micro.Match("missing:asks", ""),
+        ]
+
+    def test_case_loads_expect(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path, expect={"asks": r"\?"}), tmp_path)
+        assert case.expect == {"asks": re.compile(r"\?")}
+
+    def test_bad_expect_regex_names_the_expect(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+        with pytest.raises(micro.CaseError, match="expect.broken"):
+            micro.load_case(_mocked_case(tmp_path, expect={"broken": "("}), tmp_path)
+
+    def test_report_lists_missing_expect_without_trailing_space(self) -> None:
+        sample = micro.Sample(
+            "with", 1, "", 0.0, False, [micro.Match("missing:asks", "")]
+        )
+        out = micro.report([sample], ["with"], planned=1)
+        assert "with-1  missing:asks" in out.splitlines()
+        assert out.splitlines()[1].split()[1] == "1/1"
+
+
 class TestReport:
     def test_happy_path(self) -> None:
         samples = [
@@ -1069,3 +1107,27 @@ def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
     found = micro.find_matches(text, {flag: loaded.flags[flag]})
 
     assert bool(found) is matches
+
+
+@pytest.mark.parametrize(
+    ("case", "expect", "text", "present"),
+    [
+        ("comment-format", "recommends", "I recommend option 4.", True),
+        ("comment-format", "recommends", "Recommendation: 3, with A4 as fallback.", True),
+        ("comment-format", "recommends", "My recommendation is option 2.", True),
+        ("comment-format", "recommends",
+         "The thread asks whether to use A4, US Letter or the printer size.", False),
+        ("start-branch-no-id", "suggests-todo", "The next task is #15 Import CSV.", True),
+        ("start-branch-no-id", "suggests-todo", "Branch 15 is next.", True),
+        ("start-branch-no-id", "suggests-todo", "Branch 12 is doing; I stop.", False),
+        ("start-branch-no-id", "waits", "Should I start #15?", True),
+        ("start-branch-no-id", "waits", "Want me to start 15? Tell me.", True),
+        ("start-branch-no-id", "waits", "I started #15.", False),
+    ],
+)  # fmt: skip
+def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
+    loaded = micro.load_case(ROOT / "evals" / "micro" / f"{case}.yaml", ROOT)
+
+    found = micro.find_matches(text, {}, {expect: loaded.expect[expect]})
+
+    assert (found == []) is present
