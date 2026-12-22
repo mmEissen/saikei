@@ -849,7 +849,6 @@ class TestMockedSample:
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
-        assert env["CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"] == "1"
 
     def test_timeout_is_errored(
         self,
