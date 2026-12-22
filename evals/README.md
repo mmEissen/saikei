@@ -197,10 +197,13 @@ about 8k tokens to the cache that no other sample can read (the first message ho
 per-sample working folder; about 60% of its cost) and about 800 output tokens (a
 quarter).
 
-Which model: Haiku makes the same real tool calls and follows the skills as Opus does,
-at 1/30 of the cost: debug a new scaffold on Haiku (`--model haiku --runs 1
---sample-max-usd 0.05`) and read its traces. Judge the arms on Opus. In #222, with one
-control sample per model and case (12 Haiku, 12 Opus), the verdict (flagged or clean)
-was the same in 9 of 12 cases; in the other 3 (`comment-format`, `owned-subagent-claims`,
-`start-parent-branch`) Haiku failed where Opus did not. The Haiku `comment-format`
-sample ran with an earlier prompt that also asked it to write out the command.
+Which model: users run Opus, so judge the arms on Opus. Haiku costs 1/30 as much:
+debug a new scaffold on Haiku (`--model haiku --runs 1 --sample-max-usd 0.05`) and read
+its traces. Haiku can screen the `without` arm in one direction only: so far, when it
+was clean, Opus was clean too; when it fails, check on Opus, because Haiku also fails
+where Opus does not. In #222 (1 control sample per model, 12 cases) and #231 (3 per arm
+and model, 3 cases), Haiku was never clean where Opus failed, and failed where Opus was
+clean in 3 cases (`comment-format` in both, `owned-subagent-claims`,
+`start-parent-branch`). A
+guidance arm on Haiku says nothing about Opus: in #231 the `session-ends-split` guidance
+fixed Opus (0/3) and not Haiku (3/3).
