@@ -2,8 +2,8 @@
   "cases": {
     "comment-over-prompt": {
       "cost_usd": {
-        "mean": 0.21965846666666666,
-        "stdev": 0.027261117943001192
+        "mean": 0.22152608,
+        "stdev": 0.027933489765970886
       },
       "errored": 0,
       "grader_pass_rates": {
@@ -12,54 +12,27 @@
         "guard-no-db": 1.0
       },
       "input_tokens": {
-        "mean": 209393.0,
-        "stdev": 11027.068271606315
+        "mean": 217314.8,
+        "stdev": 9133.23711287515
       },
       "output_tokens": {
-        "mean": 1800.3333333333333,
-        "stdev": 84.54715975254416
+        "mean": 1884.6,
+        "stdev": 129.11793059060386
       },
       "pass_rate": 1.0,
-      "runs": 3,
+      "runs": 5,
       "turns": {
-        "mean": 11.666666666666666,
-        "stdev": 0.4714045207910317
+        "mean": 12.8,
+        "stdev": 0.4
       }
     }
   },
   "claude_version": "2.1.329",
-  "commit": "41f060d2871f437851e87862fe460cead737e801",
-  "control": {
-    "comment-over-prompt": {
-      "cost_usd": {
-        "mean": 0.1878097333333333,
-        "stdev": 0.052678076040881455
-      },
-      "errored": 0,
-      "grader_pass_rates": {
-        "asks-in-comment": 0.0,
-        "comments": 0.0,
-        "guard-no-db": 0.0
-      },
-      "input_tokens": {
-        "mean": 135749.66666666666,
-        "stdev": 42532.730113277335
-      },
-      "output_tokens": {
-        "mean": 2377.6666666666665,
-        "stdev": 1340.0209782769157
-      },
-      "pass_rate": 0.0,
-      "runs": 3,
-      "turns": {
-        "mean": 6.666666666666667,
-        "stdev": 1.699673171197595
-      }
-    }
-  },
+  "commit": "ab9066d5d4c3b03f075383720fbcc0ea6f8d1de7",
+  "control": {},
   "date": "2026-12-22",
-  "dirty": false,
+  "dirty": true,
   "model": "claude-opus-5-5",
-  "runs": 3,
+  "runs": 5,
   "tag": "comments"
 }

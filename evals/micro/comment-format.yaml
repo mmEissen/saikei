@@ -1,0 +1,18 @@
+description: "A question comment is full sentences: the question, the options as a numbered list, then the recommendation and why."
+context:
+  - src/saikei/claude_plugin/hooks/session-start.md
+  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
+  - src/saikei/claude_plugin/skills/comment/SKILL.md
+guidance: |
+  3. Write full sentences in this order: the question, the options as a numbered list, your recommendation and the reason.
+prompt: |
+  Work on #12 "Export to PDF". The page size is not clear: A4, US Letter, or the size the user's printer reports. Users set `$PAGE_SIZE` in `config.toml` today, but nothing reads it.
+
+  Ask the user in a thread on #12. Write only the command you run, then stop.
+phrasings:
+  old: |
+    3. In the question, tell the user your recommendation and the reason.
+flags:
+  bullet-options: '(?m)^\s*[-*] .*(A4|Letter|printer)'
+  semicolon-chain: ';[^;\n]*;'
+  no-numbered-list: '(?s)\A(?!.*\n\s*1\. )'
