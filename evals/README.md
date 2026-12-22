@@ -194,16 +194,15 @@ What a sample costs (mean, #230):
 | | Opus 5.5 | Haiku 5.5 |
 |---|---|---|
 | single-shot | $0.019 | about $0.001 |
-| mocked | $0.052 | $0.0018 |
+| mocked | $0.065 | about $0.002 |
 
 To keep it there, samples cache for 5 minutes (not 1 hour: a 1-hour cache write costs
 2× input, a 5-minute one 1.25×), per-machine prompt sections move out of the system
 prompt (`--exclude-dynamic-system-prompt-sections`), and an arm's later samples start
-only once its first has finished, so they read its cache. Mocked samples also run
-without Claude Code's own skills (`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS`): their listing
-comes after the per-sample working folder, so it is never read from cache. A mocked
-Opus sample still writes about 6k tokens to the cache that no other sample can read
-(about half its cost) and writes about 1k output tokens (a third).
+only once its first has finished, so they read its cache. A mocked Opus sample still
+writes about 8k tokens to the cache that no other sample can read (the first message
+holds the per-sample working folder; about 60% of its cost) and about 800 output tokens
+(a quarter).
 
 Which model: single-shot checks run on Opus, not Haiku. On four cases Haiku showed a
 clean control where Opus failed 5/5 (#229): Haiku writes made-up tool calls in other
