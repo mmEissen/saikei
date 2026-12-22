@@ -722,6 +722,14 @@ def _pump(lines: collections.abc.Iterable[str], out: queue.Queue[str | None]) ->
     out.put(None)
 
 
+def _tree(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
+    """Return ``tree_text``, or ``tree failed: REASON`` if taking it fails."""
+    try:
+        return tree_text(project, root, after)
+    except (subprocess.SubprocessError, sqlite3.Error, OSError, ValueError) as error:
+        return f"tree failed: {error}"
+
+
 def mocked_sample(
     case: Case,
     replacement: str,
@@ -736,6 +744,8 @@ def mocked_sample(
     headless ``claude`` alive after its turn) or after ``timeout`` seconds, which errors
     it. A failing scaffold errors it too, with the scaffold's output as the reason. The
     agent runs as a new session ID, which the scaffold gets as ``$MICRO_SESSION_ID``.
+    The tree is taken before the answerer stops; if that fails, the tree is ``tree
+    failed: REASON`` and the sample keeps what the agent did.
     """
     with tempfile.TemporaryDirectory() as tmp:
         plugin = pathlib.Path(tmp) / "plugin"
@@ -747,7 +757,10 @@ def mocked_sample(
             with prepare_project(
                 project, case.scaffold, case.answer, root, session_id, timeout
             ):
-                after = last_proposal(project)
+                try:
+                    after: int | str = last_proposal(project)
+                except sqlite3.Error as error:
+                    after = f"tree failed: {error}"
                 result, lines = _claude(
                     case.prompt,
                     plugin,
@@ -756,7 +769,7 @@ def mocked_sample(
                     timeout,
                     root,
                 )
-                tree = tree_text(project, root, after)
+                tree = after if isinstance(after, str) else _tree(project, root, after)
             return dataclasses.replace(result, tree=tree), lines
         except subprocess.CalledProcessError as error:
             reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
