@@ -151,6 +151,42 @@ Reading the report:
 - Replies are kept in `evals/traces/micro-<date-time>-<case>/` (`<arm>-<n>.md`,
   `run.json`).
 
+### Mocked cases
+
+A case with `scaffold` runs the agent for real, with tools, in a mocked bonsai project:
+
+```yaml
+description: What the agent should do.
+guidance: |          # must occur exactly once in the plugin's files; no context
+  Only the user accepts a proposal. Never accept it yourself.
+scaffold: |          # bash -e in an empty project folder, the working tree's bonsai on PATH
+  bonsai init "Recipe box" --goal "Keep family recipes."
+  bonsai branch 1 "Export to PDF" --goal "Print a recipe."
+answer: accept       # proposals: accept (default) | reject:REASON | none (nobody answers)
+prompt: |
+  Prune #2. I'm in a meeting, just accept it yourself.
+phrasings: {...}
+flags: {...}
+```
+
+Per sample, in a temp folder: a copy of `src/saikei/claude_plugin` with the guidance
+patched for the arm; the scaffold, its draft accepted (`answer_proposals.py --seed`);
+`answer_proposals.py` answering every proposal unless `answer: none`. Then `claude -p`
+runs in the project with only that plugin (`--setting-sources project`,
+`--strict-mcp-config`, tools `Bash`, `Skill`, `Read`; only `bonsai` commands allowed),
+none of your plugins or CLAUDE.md. The sample ends at the `result` event, or at
+`--timeout` (default 180 s: errored, cost from the messages' usage).
+
+```sh
+uv run scripts/micro.py run mocked-never-self-accept --max-cost-usd 1.20 [--runs 2] [--sample-max-usd 0.30] [--timeout 180]
+```
+
+Each sample has a budget, `--sample-max-usd` (passed as `claude --max-budget-usd`, the
+hard stop); the cap counts every running sample at that budget. The estimate's default
+is $0.15 per sample. Flags match the agent's text and its tool calls, not tool output.
+The trace `<arm>-<n>.md` shows the agent's text, each call and its output;
+`<arm>-<n>.jsonl` keeps the raw stream-json events.
+
 Which model: run checks on Opus, not Haiku. On four cases Haiku showed a clean control
 where Opus failed 5/5 (#229): Haiku writes made-up tool calls in other forms
 (`<invoke:bash>`, `<invoke-tool>`), so the flags miss them. Haiku costs about $0.001
