@@ -1,6 +1,8 @@
 """Command line entrypoint, used by the agent."""
 
 import collections.abc
+import contextlib
+import importlib.metadata
 import json
 import logging
 import os
@@ -14,6 +16,7 @@ import typing
 import click
 import sqlalchemy
 
+import saikei
 from saikei import (
     core,
     db,
@@ -60,7 +63,7 @@ def main(context: click.Context, agent_id: str | None) -> None:
 @main.command()
 def version() -> None:
     """Print the saikei version."""
-    click.echo(core.version())
+    click.echo(saikei.__version__)
 
 
 @main.command()
@@ -83,13 +86,23 @@ def ui(host: str, port: int | None) -> None:
     shown_host = f"[{host}]" if ":" in host else host
     url = f"http://{shown_host}:{server.port}"
     _logger.info("starting web ui url=%s", url)
-    if not core.is_local_host(host):
+    if not web.is_local_host(host):
         _logger.warning(
             "web ui has no authentication and is reachable from the network host=%s",
             host,
         )
     click.echo(url)
-    web.serve(server, reload=core.is_dev_install())
+    web.serve(server, reload=is_dev_install())
+
+
+def is_dev_install() -> bool:
+    """Return whether saikei runs from an editable install of a checkout (``uv sync``), not
+    from a release."""
+    direct_url = importlib.metadata.distribution("saikei").read_text("direct_url.json")
+    if direct_url is None:
+        return False
+    dir_info: dict[str, object] = json.loads(direct_url).get("dir_info", {})
+    return dir_info.get("editable") is True
 
 
 def _open_project() -> sqlalchemy.Engine:
@@ -155,11 +168,8 @@ def commit_() -> None:
     proposal_id = proposals.commit(engine)
     # Claude Code stops background tasks with SIGTERM; exiting through SystemExit
     # runs await_proposal's cleanup, which withdraws the proposal.
-    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
-    try:
+    with _sigterm_exits():
         proposal = proposals.await_proposal(engine, proposal_id)
-    finally:
-        signal.signal(signal.SIGTERM, previous)
     if proposal.status is models.ProposalStatus.REJECTED:
         raise click.ClickException(
             f"Rejected: {proposal.reason}" if proposal.reason else "Rejected"
@@ -583,11 +593,8 @@ def await_(thread_id: int) -> None:
     engine = _open_project()
     # Claude Code stops background tasks with SIGTERM; exiting through SystemExit runs
     # await_reply's cleanup, which hides the waiting dot.
-    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
-    try:
+    with _sigterm_exits():
         replies = core.await_reply(engine, thread_id)
-    finally:
-        signal.signal(signal.SIGTERM, previous)
     click.echo("\n\n".join(comment.text for comment in replies))
 
 
@@ -603,16 +610,23 @@ def await_branch(branch_id: int) -> None:
             "bonsai await-branch runs inside a Claude Code session"
         )
     engine = _open_project()
-    previous = signal.signal(signal.SIGTERM, _exit_on_sigterm)
-    try:
+    with _sigterm_exits():
         line = notes.await_note(engine, session_id, branch_id)
-    finally:
-        signal.signal(signal.SIGTERM, previous)
     click.echo(line)
 
 
-def _exit_on_sigterm(signum: int, _frame: object) -> None:
-    raise SystemExit(128 + signum)
+@contextlib.contextmanager
+def _sigterm_exits() -> collections.abc.Generator[None]:
+    """Turn SIGTERM into ``SystemExit`` inside the block, so cleanup in it runs."""
+
+    def exit_on_sigterm(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, exit_on_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 @main.group()

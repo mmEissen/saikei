@@ -38,14 +38,54 @@ class Operation:
     """Replaces ``summary`` once the change ran, from the arguments and ``run``'s result."""
 
 
-def _move(engine: sqlalchemy.Engine, placement: str, **arguments: typing.Any) -> object:
-    return core.move_branch(engine, placement=core.Placement(placement), **arguments)
+def _move(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    placement: str,
+    target_id: int,
+    with_descendants: bool = False,
+) -> core.MoveResult:
+    return core.move_branches(
+        engine,
+        [branch_id],
+        core.Placement(placement),
+        target_id,
+        with_descendants=with_descendants,
+    )
+
+
+def _reparent(
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    parent_id: int,
+    confirmed: str | None = None,
+    with_descendants: bool = False,
+) -> core.Reparent:
+    return core.reparent_branches(
+        engine,
+        [branch_id],
+        parent_id,
+        confirmed=confirmed,
+        with_descendants=with_descendants,
+    )
 
 
 def _set_status(
-    engine: sqlalchemy.Engine, status: str, **arguments: typing.Any
-) -> object:
-    return core.set_status(engine, status=models.Status(status), **arguments)
+    engine: sqlalchemy.Engine,
+    branch_id: int,
+    status: str,
+    confirmed: str | None = None,
+    session_id: str | None = None,
+    agent_id: str | None = None,
+) -> core.StatusChange:
+    return core.set_status(
+        engine,
+        branch_id,
+        models.Status(status),
+        confirmed=confirmed,
+        session_id=session_id,
+        agent_id=agent_id,
+    )
 
 
 def _edit_estimate(
@@ -76,8 +116,7 @@ def _move_summary(arguments: dict[str, object]) -> str:
 
 
 def _summary_text(result: object) -> str:
-    summary = getattr(result, "summary", "")
-    return summary[:1].upper() + summary[1:] if summary else ""
+    return core.capitalized(getattr(result, "summary", ""))
 
 
 OPERATIONS: dict[str, Operation] = {
@@ -93,7 +132,7 @@ OPERATIONS: dict[str, Operation] = {
         lambda result: getattr(result, "message", None) or "",
     ),
     "reparent_branch": Operation(
-        core.reparent_branch,
+        _reparent,
         lambda a: f"Move #{a['branch_id']} under #{a['parent_id']}",
     ),
     "prune_branch": Operation(core.prune_branch, lambda a: f"Prune #{a['branch_id']}"),
@@ -290,7 +329,7 @@ def _replay(
         try:
             try:
                 result = run.run(engine, **arguments)
-            except _CONFIRMATIONS as needed:
+            except core.ConfirmationNeededError as needed:
                 if not new_tokens:
                     raise
                 savepoint.rollback()
@@ -311,21 +350,13 @@ def _replay(
     return replayed
 
 
-_CONFIRMATIONS = (
-    core.ConfirmationNeededError,
-    core.PruneConfirmationNeededError,
-    core.ReparentConfirmationNeededError,
-)
-
-
-def _confirmation(needed: Exception, summary: str) -> tuple[str, str]:
+def _confirmation(
+    needed: core.ConfirmationNeededError, summary: str
+) -> tuple[str, str]:
     """The token a confirmation error asks for, and the summary that shows its effect."""
-    if isinstance(needed, core.ConfirmationNeededError):
+    if isinstance(needed, core.StatusConfirmationNeededError):
         return needed.change.token, f"{summary}: {needed.change.summary}"
-    if isinstance(needed, core.PruneConfirmationNeededError):
-        return needed.prune.token, _summary_text(needed.prune)
-    assert isinstance(needed, core.ReparentConfirmationNeededError)
-    return needed.reparent.token, _summary_text(needed.reparent)
+    return needed.change.token, _summary_text(needed.change)
 
 
 def _get(session: sqlalchemy.orm.Session, proposal_id: int) -> models.Proposal:

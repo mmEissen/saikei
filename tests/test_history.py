@@ -36,7 +36,7 @@ def _set_status(
 ) -> core.StatusChange:
     try:
         return core.set_status(engine, branch_id, status)
-    except core.ConfirmationNeededError as error:
+    except core.StatusConfirmationNeededError as error:
         return core.set_status(engine, branch_id, status, confirmed=error.change.token)
 
 
@@ -44,7 +44,7 @@ def _prune(engine: sqlalchemy.Engine, branch_id: int) -> None:
     try:
         core.prune_branch(engine, branch_id)
     except core.PruneConfirmationNeededError as error:
-        core.prune_branch(engine, branch_id, confirmed=error.prune.token)
+        core.prune_branch(engine, branch_id, confirmed=error.change.token)
 
 
 class TestRecording:
@@ -74,7 +74,7 @@ class TestRecording:
     def test_labels(self, engine: sqlalchemy.Engine) -> None:
         core.edit_title(engine, 2, "A2")
         core.edit_goal(engine, 2, "why")
-        core.move_branch(engine, 3, core.Placement.ABOVE, 4)
+        core.move_branches(engine, [3], core.Placement.ABOVE, 4)
         _prune(engine, 3)
 
         assert [change.label for change in _changes(engine)] == [
@@ -162,7 +162,7 @@ def _rows(engine: sqlalchemy.Engine) -> list[dict[str, object]]:
 
 _ACTIONS: dict[str, collections.abc.Callable[[sqlalchemy.Engine], object]] = {
     "create": lambda engine: core.create_branch(engine, 2, "New"),
-    "move": lambda engine: core.move_branch(engine, 3, core.Placement.ABOVE, 4),
+    "move": lambda engine: core.move_branches(engine, [3], core.Placement.ABOVE, 4),
     "status": lambda engine: _set_status(engine, 4, models.Status.DOING),
     "status-demotes": lambda engine: (
         _set_status(engine, 4, models.Status.DOING),

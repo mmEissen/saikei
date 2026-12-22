@@ -118,7 +118,7 @@ def test_prune_round_trip(engine: sqlalchemy.Engine, user: sqlalchemy.Engine) ->
     proposal_id = _propose(engine, "prune_branch", {"branch_id": 2}).proposal_id
 
     assert _proposal(engine, proposal_id).summaries == ["Prunes #2 and sub-branches #4"]
-    assert needed.value.prune.summary == "prunes #2 and sub-branches #4"
+    assert needed.value.change.summary == "prunes #2 and sub-branches #4"
     assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
     assert _branch(engine, 2).pruned_at is not None
 
@@ -256,13 +256,13 @@ _Setup = collections.abc.Callable[[sqlalchemy.Engine], None]
 def _prune_b(engine: sqlalchemy.Engine) -> None:
     with pytest.raises(core.PruneConfirmationNeededError) as needed:
         core.prune_branch(engine, 3)
-    core.prune_branch(engine, 3, confirmed=needed.value.prune.token)
+    core.prune_branch(engine, 3, confirmed=needed.value.change.token)
 
 
 def _c_doing(engine: sqlalchemy.Engine) -> None:
     try:
         core.set_status(engine, 4, models.Status.DOING)
-    except core.ConfirmationNeededError as needed:
+    except core.StatusConfirmationNeededError as needed:
         core.set_status(engine, 4, models.Status.DOING, confirmed=needed.change.token)
 
 
@@ -571,7 +571,7 @@ class TestDraft:
         assert isinstance(stored, dict)
         with pytest.raises(core.PruneConfirmationNeededError) as needed:
             core.prune_branch(engine, 2)
-        assert stored["confirmed"] == needed.value.prune.token
+        assert stored["confirmed"] == needed.value.change.token
         assert proposals.accept(user, proposal_id) is models.ProposalStatus.ACCEPTED
 
 
@@ -638,7 +638,7 @@ class TestPreview:
     def test_restored_is_new(self, engine: sqlalchemy.Engine) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as needed:
             core.prune_branch(engine, 3)
-        core.prune_branch(engine, 3, confirmed=needed.value.prune.token)
+        core.prune_branch(engine, 3, confirmed=needed.value.change.token)
 
         marks = self._marks(engine, "restore_branch", {"branch_id": 3, "parent_id": 1})
 

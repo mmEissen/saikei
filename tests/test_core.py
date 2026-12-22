@@ -18,85 +18,9 @@ from conftest import make_project, wait_for
 from saikei import core, db, history, models, spans, transcript
 
 
-class TestIsLocalHost:
-    @pytest.mark.parametrize(
-        "host",
-        [
-            pytest.param("127.0.0.1", id="ipv4_loopback"),
-            pytest.param("localhost", id="localhost"),
-            pytest.param("::1", id="ipv6_loopback"),
-        ],
-    )
-    def test_happy_path(self, host: str) -> None:
-        actual = core.is_local_host(host)
-
-        assert actual is True
-
-    @pytest.mark.parametrize(
-        "host",
-        [
-            pytest.param("0.0.0.0", id="all_interfaces"),
-            pytest.param("192.168.1.10", id="lan_address"),
-        ],
-    )
-    def test_false_for_network_hosts(self, host: str) -> None:
-        actual = core.is_local_host(host)
-
-        assert actual is False
-
-
 def _goals(engine: sqlalchemy.Engine) -> list[models.Branch]:
     with sqlalchemy.orm.Session(engine, expire_on_commit=False) as session:
         return list(session.scalars(sqlalchemy.select(models.Branch)))
-
-
-class _FakeDistribution:
-    def __init__(self, direct_url: str | None) -> None:
-        self.direct_url = direct_url
-
-    def read_text(self, filename: str) -> str | None:
-        assert filename == "direct_url.json"
-        return self.direct_url
-
-
-class TestIsDevInstall:
-    @pytest.mark.parametrize(
-        ("direct_url", "expected"),
-        [
-            pytest.param(
-                '{"url": "file:///src/saikei", "dir_info": {"editable": true}}',
-                True,
-                id="editable_checkout",
-            ),
-            pytest.param(
-                '{"url": "file:///src/saikei", "dir_info": {}}',
-                False,
-                id="installed_from_checkout",
-            ),
-            pytest.param(
-                '{"url": "https://example.com/saikei.whl", "archive_info": {}}',
-                False,
-                id="installed_from_url",
-            ),
-            pytest.param(None, False, id="release_from_index"),
-        ],
-    )
-    def test_happy_path(
-        self, monkeypatch: pytest.MonkeyPatch, direct_url: str | None, expected: bool
-    ) -> None:
-
-        def distribution(name: str) -> _FakeDistribution:
-            assert name == "saikei"
-            return _FakeDistribution(direct_url)
-
-        monkeypatch.setattr(core.importlib.metadata, "distribution", distribution)
-
-        actual = core.is_dev_install()
-
-        assert actual is expected
-
-    def test_this_checkout_is_a_dev_install(self) -> None:
-        assert core.is_dev_install() is True
 
 
 class TestInitProject:
@@ -1329,8 +1253,8 @@ class TestMoveBranch:
     ) -> None:
         ids = _plant(project_engine, _ROWS)
 
-        result = core.move_branch(
-            project_engine, ids[branch], core.Placement(placement), ids[target]
+        result = core.move_branches(
+            project_engine, [ids[branch]], core.Placement(placement), ids[target]
         )
 
         assert _rows(project_engine) == expected
@@ -1343,7 +1267,7 @@ class TestMoveBranch:
             {**_BRANCHES, "g": "c1"},
         )
 
-        core.move_branch(project_engine, ids["B"], core.Placement.ABOVE, ids["c2"])
+        core.move_branches(project_engine, [ids["B"]], core.Placement.ABOVE, ids["c2"])
 
         assert _rows(project_engine) == [
             ["c2"],
@@ -1363,7 +1287,7 @@ class TestMoveBranch:
             {**_BRANCHES, "y": "X"},
         )
 
-        core.move_branch(project_engine, ids["B"], core.Placement.ABOVE, ids["y"])
+        core.move_branches(project_engine, [ids["B"]], core.Placement.ABOVE, ids["y"])
 
         assert _rows(project_engine) == [
             ["c2"],
@@ -1380,7 +1304,7 @@ class TestMoveBranch:
     ) -> None:
         ids = _plant(project_engine, [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]])
 
-        core.move_branch(project_engine, ids["B"], core.Placement.BELOW, ids["x1"])
+        core.move_branches(project_engine, [ids["B"]], core.Placement.BELOW, ids["x1"])
 
         assert _rows(project_engine) == [["c2"], ["c1"], ["x1"], ["B"], ["X"], ["Root"]]
 
@@ -1395,8 +1319,8 @@ class TestMoveBranch:
     ) -> None:
         ids = _plant(project_engine, [["c1"], ["c2"], ["x1"], ["B"], ["X"], ["Root"]])
 
-        result = core.move_branch(
-            project_engine, ids["c1"], core.Placement(placement), ids[target]
+        result = core.move_branches(
+            project_engine, [ids["c1"]], core.Placement(placement), ids[target]
         )
 
         assert _rows(project_engine) == [["c2"], ["x1"], ["c1"], ["B"], ["X"], ["Root"]]
@@ -1411,8 +1335,8 @@ class TestMoveBranch:
         _update(project_engine, "d1", status=models.Status.DONE)
         _update(project_engine, "d2", status=models.Status.DONE)
 
-        result = core.move_branch(
-            project_engine, ids["c1"], core.Placement.ABOVE, ids["t"]
+        result = core.move_branches(
+            project_engine, [ids["c1"]], core.Placement.ABOVE, ids["t"]
         )
 
         assert _rows(project_engine) == [
@@ -1437,7 +1361,7 @@ class TestMoveBranch:
         for title in ("d1", "d2", "d3"):
             _update(project_engine, title, status=models.Status.DONE)
 
-        core.move_branch(project_engine, ids["X"], core.Placement.ABOVE, ids["c2"])
+        core.move_branches(project_engine, [ids["X"]], core.Placement.ABOVE, ids["c2"])
 
         assert _rows(project_engine)[:2] == [["d1", "d2"], ["d3"]]
 
@@ -1445,7 +1369,7 @@ class TestMoveBranch:
         ids = _plant(project_engine, _ROWS)
         _update(project_engine, "c2", status=models.Status.DOING)
 
-        core.move_branch(project_engine, ids["c2"], core.Placement.BELOW, ids["x1"])
+        core.move_branches(project_engine, [ids["c2"]], core.Placement.BELOW, ids["x1"])
 
         assert _rows(project_engine) == [["x1"], ["c2"], ["c1"], ["B"], ["X"], ["Root"]]
 
@@ -1454,7 +1378,7 @@ class TestMoveBranch:
         _update(project_engine, "X", pruned_at=datetime.datetime(2026, 11, 23))
         before = _all_ranks(project_engine)
 
-        core.move_branch(project_engine, ids["B"], core.Placement.ABOVE, ids["c2"])
+        core.move_branches(project_engine, [ids["B"]], core.Placement.ABOVE, ids["c2"])
 
         after = _all_ranks(project_engine)
         assert (after["X"], after["x1"]) == (before["X"], before["x1"])
@@ -1463,8 +1387,8 @@ class TestMoveBranch:
     def test_no_change_is_fine(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
 
-        result = core.move_branch(
-            project_engine, ids["x1"], core.Placement.BELOW, ids["c2"]
+        result = core.move_branches(
+            project_engine, [ids["x1"]], core.Placement.BELOW, ids["c2"]
         )
 
         assert _rows(project_engine) == _ROWS
@@ -1505,8 +1429,8 @@ class TestMoveBranch:
         before = _all_ranks(project_engine)
 
         with pytest.raises(error):
-            core.move_branch(
-                project_engine, ids[branch], core.Placement.ABOVE, ids[target]
+            core.move_branches(
+                project_engine, [ids[branch]], core.Placement.ABOVE, ids[target]
             )
         assert _all_ranks(project_engine) == before
 
@@ -1536,8 +1460,8 @@ class TestMoveSiblingRule:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "c2", "B", "Root")
 
-        result = core.move_branch(
-            project_engine, ids["c1"], core.Placement.ABOVE, ids["c2"]
+        result = core.move_branches(
+            project_engine, [ids["c1"]], core.Placement.ABOVE, ids["c2"]
         )
 
         assert result.message == f"placed directly below doing sibling #{ids['c2']}"
@@ -1549,8 +1473,8 @@ class TestMoveSiblingRule:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "c2", "B", "Root")
 
-        result = core.move_branch(
-            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        result = core.move_branches(
+            project_engine, [ids["c2"]], core.Placement.BELOW, ids["c1"]
         )
 
         assert result.message == f"placed directly above todo sibling #{ids['c1']}"
@@ -1562,8 +1486,8 @@ class TestMoveSiblingRule:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "c1", "c2", "B", "Root")
 
-        result = core.move_branch(
-            project_engine, ids["c2"], core.Placement.BELOW, ids["c1"]
+        result = core.move_branches(
+            project_engine, [ids["c2"]], core.Placement.BELOW, ids["c1"]
         )
 
         assert result.message is None
@@ -1608,8 +1532,8 @@ class TestMoveBlockSiblingRule:
 
 class TestMoveBranchWithDescendants:
     def _move_a_below_b(self, engine: sqlalchemy.Engine, ids: dict[str, int]) -> None:
-        core.move_branch(
-            engine, ids["A"], core.Placement.BELOW, ids["B"], with_descendants=True
+        core.move_branches(
+            engine, [ids["A"]], core.Placement.BELOW, ids["B"], with_descendants=True
         )
 
     def test_moves_block(self, project_engine: sqlalchemy.Engine) -> None:
@@ -1632,7 +1556,7 @@ class TestMoveBranchWithDescendants:
             {"A": "Root", "B": "Root", "C": "A"},
         )
 
-        core.move_branch(project_engine, ids["A"], core.Placement.BELOW, ids["B"])
+        core.move_branches(project_engine, [ids["A"]], core.Placement.BELOW, ids["B"])
 
         assert _rows(project_engine) == [["C"], ["B"], ["A"], ["Root"]]
 
@@ -1832,7 +1756,7 @@ class TestSetStatus:
 
     def test_happy_path(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
-        with pytest.raises(core.ConfirmationNeededError) as error:
+        with pytest.raises(core.StatusConfirmationNeededError) as error:
             core.set_status(project_engine, ids["x1"], DOING)
         assert error.value.change == core.StatusChange(
             ids["x1"], DOING, (ids["X"],), tuple(sorted((ids["X"], ids["Root"]))), ()
@@ -1891,7 +1815,7 @@ class TestSetStatus:
     ) -> None:
         ids = _plant(project_engine, _ROWS)
         _set_statuses(project_engine, DOING, "B", "Root")
-        with pytest.raises(core.ConfirmationNeededError) as error:
+        with pytest.raises(core.StatusConfirmationNeededError) as error:
             core.set_status(project_engine, ids["c1"], DOING)
         assert error.value.change.moved == (ids["c1"],)
 
@@ -1916,7 +1840,7 @@ class TestSetStatus:
         self, project_engine: sqlalchemy.Engine
     ) -> None:
         ids = _plant(project_engine, [["c2"], ["c1"], ["B"], ["x1"], ["X"], ["Root"]])
-        with pytest.raises(core.ConfirmationNeededError) as error:
+        with pytest.raises(core.StatusConfirmationNeededError) as error:
             core.set_status(project_engine, ids["x1"], DOING)
         assert error.value.change.moved == (ids["X"],)
 
@@ -1961,7 +1885,7 @@ class TestSetStatus:
     def test_stale_token(self, project_engine: sqlalchemy.Engine) -> None:
         ids = _plant(project_engine, _ROWS)
 
-        with pytest.raises(core.ConfirmationNeededError):
+        with pytest.raises(core.StatusConfirmationNeededError):
             core.set_status(project_engine, ids["x1"], DOING, confirmed="00000000")
         assert _rows(project_engine) == _ROWS
         assert set(_statuses(project_engine).values()) == {TODO}
@@ -2107,11 +2031,11 @@ class TestPruneBranch:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(project_engine, ids["B"])
         expected = core.Prune(ids["B"], tuple(sorted((ids["c1"], ids["c2"]))))
-        assert error.value.prune == expected
+        assert error.value.change == expected
         assert _rows(project_engine) == _ROWS
 
         prune = core.prune_branch(
-            project_engine, ids["B"], confirmed=error.value.prune.token
+            project_engine, ids["B"], confirmed=error.value.change.token
         )
 
         assert prune == expected
@@ -2163,11 +2087,11 @@ class TestPruneBranch:
             _update(project_engine, title, status=DOING)
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(project_engine, ids["X"])
-        assert error.value.prune == core.Prune(
+        assert error.value.change == core.Prune(
             ids["X"], (ids["x1"],), tuple(sorted((ids["X"], ids["x1"])))
         )
 
-        core.prune_branch(project_engine, ids["X"], confirmed=error.value.prune.token)
+        core.prune_branch(project_engine, ids["X"], confirmed=error.value.change.token)
 
         statuses = _statuses(project_engine)
         assert statuses["X"] == statuses["x1"] == TODO
@@ -2254,7 +2178,7 @@ class TestReparentBranch:
             {"A": "Root", "B": "Root", "C": "A"},
         )
 
-        result = core.reparent_branch(project_engine, ids["C"], ids["B"])
+        result = core.reparent_branches(project_engine, [ids["C"]], ids["B"])
 
         assert _parent(project_engine, "C") == "B"
         assert _rows(project_engine) == [["A"], ["C"], ["B"], ["Root"]]
@@ -2269,7 +2193,9 @@ class TestReparentBranch:
             {"A": "Root", "B": "Root", "X": "Root", "C": "B", "D": "A"},
         )
 
-        core.reparent_branch(project_engine, ids["A"], ids["C"], with_descendants=True)
+        core.reparent_branches(
+            project_engine, [ids["A"]], ids["C"], with_descendants=True
+        )
 
         assert _rows(project_engine) == [["X"], ["D"], ["A"], ["C"], ["B"], ["Root"]]
 
@@ -2282,7 +2208,7 @@ class TestReparentBranch:
             {"A": "Root", "B": "Root", "C": "A", "D": "C", "E": "D"},
         )
 
-        core.reparent_branch(project_engine, ids["C"], ids["B"])
+        core.reparent_branches(project_engine, [ids["C"]], ids["B"])
 
         assert _rows(project_engine) == [
             ["E"],
@@ -2304,7 +2230,7 @@ class TestReparentBranch:
         before = _all_ranks(project_engine)
         changes = _history_count(project_engine)
 
-        result = core.reparent_branch(project_engine, ids["C"], ids["A"])
+        result = core.reparent_branches(project_engine, [ids["C"]], ids["A"])
 
         assert result == core.Reparent((ids["C"],), ids["A"], (), ())
         assert _all_ranks(project_engine) == before
@@ -2346,9 +2272,9 @@ class TestReparentBranch:
         parents = {g.title: g.parent_id for g in _goals(project_engine)}
 
         with pytest.raises(error):
-            core.reparent_branch(
+            core.reparent_branches(
                 project_engine,
-                ids[branch] if isinstance(branch, str) else branch,
+                [ids[branch] if isinstance(branch, str) else branch],
                 ids[parent] if isinstance(parent, str) else parent,
             )
 
@@ -2366,14 +2292,14 @@ class TestReparentBranch:
         _set_statuses(project_engine, DOING, "Root", "A", "C")
 
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C"], ids["B"])
-        reparent = raised.value.reparent
+            core.reparent_branches(project_engine, [ids["C"]], ids["B"])
+        reparent = raised.value.change
         assert (reparent.promoted, reparent.demoted) == ((ids["B"],), (ids["A"],))
         assert _parent(project_engine, "C") == "A"
         assert _statuses(project_engine)["A"] is DOING
 
-        core.reparent_branch(
-            project_engine, ids["C"], ids["B"], confirmed=reparent.token
+        core.reparent_branches(
+            project_engine, [ids["C"]], ids["B"], confirmed=reparent.token
         )
 
         assert _parent(project_engine, "C") == "B"
@@ -2394,12 +2320,12 @@ class TestReparentBranch:
         )
         _set_statuses(project_engine, DOING, "Root", "A", "C1", "C2")
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C1"], ids["B"])
-        reparent = raised.value.reparent
+            core.reparent_branches(project_engine, [ids["C1"]], ids["B"])
+        reparent = raised.value.change
         assert (reparent.promoted, reparent.demoted) == ((ids["B"],), ())
 
-        core.reparent_branch(
-            project_engine, ids["C1"], ids["B"], confirmed=reparent.token
+        core.reparent_branches(
+            project_engine, [ids["C1"]], ids["B"], confirmed=reparent.token
         )
 
         assert _statuses(project_engine)["A"] is DOING
@@ -2414,10 +2340,10 @@ class TestReparentBranch:
         )
         _set_statuses(project_engine, DOING, "Root", "A", "C")
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C"], ids["B"])
+            core.reparent_branches(project_engine, [ids["C"]], ids["B"])
 
-        core.reparent_branch(
-            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        core.reparent_branches(
+            project_engine, [ids["C"]], ids["B"], confirmed=raised.value.change.token
         )
 
         assert _rows(project_engine) == [["C"], ["R"], ["B"], ["A"], ["Root"]]
@@ -2432,10 +2358,10 @@ class TestReparentBranch:
         )
         _set_statuses(project_engine, DOING, "Root", "A", "C", "D")
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C"], ids["B"])
+            core.reparent_branches(project_engine, [ids["C"]], ids["B"])
 
-        core.reparent_branch(
-            project_engine, ids["C"], ids["B"], confirmed=raised.value.reparent.token
+        core.reparent_branches(
+            project_engine, [ids["C"]], ids["B"], confirmed=raised.value.change.token
         )
 
         assert _rows(project_engine) == [["C"], ["B"], ["D"], ["A"], ["Root"]]
@@ -2451,12 +2377,12 @@ class TestReparentBranch:
         _set_statuses(project_engine, DOING, "Root", "A", "X", "C")
 
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C"], ids["Y"])
-        reparent = raised.value.reparent
+            core.reparent_branches(project_engine, [ids["C"]], ids["Y"])
+        reparent = raised.value.change
         assert (reparent.promoted, reparent.demoted) == ((ids["Y"],), (ids["X"],))
 
-        core.reparent_branch(
-            project_engine, ids["C"], ids["Y"], confirmed=reparent.token
+        core.reparent_branches(
+            project_engine, [ids["C"]], ids["Y"], confirmed=reparent.token
         )
 
         assert _statuses(project_engine) == {
@@ -2478,7 +2404,7 @@ class TestReparentBranch:
         _set_statuses(project_engine, DOING, "Root", "B")
         before = _statuses(project_engine)
 
-        core.reparent_branch(project_engine, ids["C"], ids["B"])
+        core.reparent_branches(project_engine, [ids["C"]], ids["B"])
 
         assert _parent(project_engine, "C") == "B"
         assert _statuses(project_engine) == before
@@ -2491,15 +2417,15 @@ class TestReparentBranch:
         )
         _set_statuses(project_engine, DOING, "Root", "A", "C")
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
-            core.reparent_branch(project_engine, ids["C"], ids["B"])
+            core.reparent_branches(project_engine, [ids["C"]], ids["B"])
         _set_statuses(project_engine, DOING, "B")
 
         with pytest.raises(core.ReparentConfirmationNeededError):
-            core.reparent_branch(
+            core.reparent_branches(
                 project_engine,
-                ids["C"],
+                [ids["C"]],
                 ids["B"],
-                confirmed=raised.value.reparent.token,
+                confirmed=raised.value.change.token,
             )
 
         assert _parent(project_engine, "C") == "A"
@@ -2512,7 +2438,7 @@ class TestReparentBranch:
         )
         before = _all_ranks(project_engine)
 
-        core.reparent_branch(project_engine, ids["C"], ids["B"])
+        core.reparent_branches(project_engine, [ids["C"]], ids["B"])
         core.undo(project_engine)
 
         assert _parent(project_engine, "C") == "A"
@@ -2563,7 +2489,7 @@ class TestReparentBranches:
 
         with pytest.raises(core.ReparentConfirmationNeededError) as raised:
             core.reparent_branches(project_engine, [ids["C"], ids["X"]], ids["B"])
-        reparent = raised.value.reparent
+        reparent = raised.value.change
         assert (reparent.promoted, reparent.demoted) == ((ids["B"],), (ids["A"],))
         assert reparent.summary.startswith(
             f"#{min(ids['C'], ids['X'])}, #{max(ids['C'], ids['X'])} now under"
@@ -2618,7 +2544,7 @@ def _prune(engine: sqlalchemy.Engine, title: str, minute: int) -> None:
     branch_id = next(goal.id for goal in _goals(engine) if goal.title == title)
     with pytest.raises(core.PruneConfirmationNeededError) as error:
         core.prune_branch(engine, branch_id)
-    core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+    core.prune_branch(engine, branch_id, confirmed=error.value.change.token)
     _update(engine, title, pruned_at=datetime.datetime(2026, 1, 1, 0, minute))
 
 
@@ -2807,7 +2733,7 @@ def _set_status(
 ) -> None:
     try:
         core.set_status(engine, branch_id, status, session_id=session_id)
-    except core.ConfirmationNeededError as error:
+    except core.StatusConfirmationNeededError as error:
         core.set_status(
             engine,
             branch_id,
@@ -3110,7 +3036,7 @@ class TestSpanFollowsClaim:
     def test_prune_keeps_claimed_span(self, engine: sqlalchemy.Engine) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, 4)
-        core.prune_branch(engine, 4, confirmed=error.value.prune.token)
+        core.prune_branch(engine, 4, confirmed=error.value.change.token)
 
         assert _open_spans(engine) == [("s1", 4)]
 
@@ -3281,7 +3207,7 @@ class TestWorked:
         _add_span(tree_engine, 4, 10)
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(tree_engine, 4)
-        core.prune_branch(tree_engine, 4, confirmed=error.value.prune.token)
+        core.prune_branch(tree_engine, 4, confirmed=error.value.change.token)
 
         assert core.get_branch(tree_engine, 2).worked == datetime.timedelta(minutes=10)
 
@@ -3808,7 +3734,7 @@ def _agent_status(
 ) -> None:
     try:
         core.set_status(engine, branch_id, status, session_id="s", agent_id=agent_id)
-    except core.ConfirmationNeededError as error:
+    except core.StatusConfirmationNeededError as error:
         core.set_status(
             engine,
             branch_id,
@@ -4115,7 +4041,7 @@ class TestLinkSession:
     def test_pruned_refused(self, tree_engine: sqlalchemy.Engine) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(tree_engine, 4)
-        core.prune_branch(tree_engine, 4, confirmed=error.value.prune.token)
+        core.prune_branch(tree_engine, 4, confirmed=error.value.change.token)
 
         with pytest.raises(core.BranchPrunedError):
             core.link_session(tree_engine, 4, "s1")

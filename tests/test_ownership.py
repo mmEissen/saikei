@@ -81,7 +81,7 @@ def test_scope_leaves_out_pruned(engine: sqlalchemy.Engine) -> None:
     try:
         core.prune_branch(engine, 4)
     except prune as needed:
-        core.prune_branch(engine, 4, confirmed=needed.prune.token)
+        core.prune_branch(engine, 4, confirmed=needed.change.token)
 
     assert _scope(engine, S) == {2, 5}
 
@@ -443,7 +443,7 @@ def _doing(
             session_id=session_id,
             agent_id=agent_id,
         )
-    except core.ConfirmationNeededError as needed:
+    except core.StatusConfirmationNeededError as needed:
         core.set_status(
             engine,
             branch_id,
@@ -608,16 +608,8 @@ def _confirm(
 ) -> None:
     try:
         call(engine, *arguments)
-    except (
-        core.PruneConfirmationNeededError,
-        core.ReparentConfirmationNeededError,
-    ) as needed:
-        token = (
-            needed.prune.token
-            if isinstance(needed, core.PruneConfirmationNeededError)
-            else needed.reparent.token
-        )
-        call(engine, *arguments, confirmed=token)
+    except core.ConfirmationNeededError as needed:
+        call(engine, *arguments, confirmed=needed.change.token)
 
 
 def test_agent_claim_applies_while_draft_open(working: sqlalchemy.Engine) -> None:
@@ -681,7 +673,7 @@ def test_pruned_claim_is_dead(engine: sqlalchemy.Engine) -> None:
 
 def test_claim_moved_out_of_owned_tree_is_dead(engine: sqlalchemy.Engine) -> None:
     _doing(engine, 4, agent_id="a")
-    _confirm(engine, core.reparent_branch, 4, 3)
+    _confirm(engine, core.reparent_branches, [4], 3)
 
     assert _held(engine, 6) is None
     assert _scope(engine, S) == {2, 5}

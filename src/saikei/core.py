@@ -5,8 +5,6 @@ import dataclasses
 import datetime
 import enum
 import hashlib
-import importlib.metadata
-import json
 import os
 import pathlib
 import unicodedata
@@ -14,31 +12,7 @@ import unicodedata
 import sqlalchemy
 import sqlalchemy.orm
 
-import saikei
 from saikei import db, errors, history, layout, models, notes, ownership, spans
-
-
-def version() -> str:
-    """Return the installed saikei version."""
-    return saikei.__version__
-
-
-def is_dev_install() -> bool:
-    """Return whether saikei runs from an editable install of a checkout (``uv sync``), not
-    from a release."""
-    direct_url = importlib.metadata.distribution("saikei").read_text("direct_url.json")
-    if direct_url is None:
-        return False
-    dir_info: dict[str, object] = json.loads(direct_url).get("dir_info", {})
-    return dir_info.get("editable") is True
-
-
-_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-
-
-def is_local_host(host: str) -> bool:
-    """Return whether serving on ``host`` keeps the web UI reachable only from this machine."""
-    return host in _LOCAL_HOSTS
 
 
 class InvalidTitleError(ValueError):
@@ -270,20 +244,6 @@ class MoveResult:
     """None when placed as asked; otherwise why the branch ended up elsewhere."""
 
 
-def move_branch(
-    engine: sqlalchemy.Engine,
-    branch_id: int,
-    placement: Placement,
-    target_id: int,
-    *,
-    with_descendants: bool = False,
-) -> MoveResult:
-    """Move one branch relative to ``target_id``'s row; see ``move_branches``."""
-    return move_branches(
-        engine, [branch_id], placement, target_id, with_descendants=with_descendants
-    )
-
-
 def move_branches(
     engine: sqlalchemy.Engine,
     branch_ids: collections.abc.Sequence[int],
@@ -315,23 +275,10 @@ def move_branches(
         ``target_id`` is one of the moved branches.
     """
     moved = sorted(set(branch_ids))
+    if target_id in moved:
+        raise SameBranchMoveError
     with db.write_session(engine, f"move {_listed(moved)}") as session:
-        branches: list[models.Branch] = []
-        for branch_id in moved:
-            branch = session.get(models.Branch, branch_id)
-            if branch is None:
-                raise BranchNotFoundError(branch_id)
-            branches.append(branch)
-        target = session.get(models.Branch, target_id)
-        if target is None:
-            raise BranchNotFoundError(target_id)
-        if target_id in moved:
-            raise SameBranchMoveError
-        rows = _rows(session)
-        visible = {b.id for row in rows for b in row}
-        for checked in (*branches, target):
-            if checked.id not in visible:
-                raise BranchPrunedError(checked.id)
+        [*branches, target], rows = _visible_branches(session, [*moved, target_id])
         for branch in branches:
             if branch.parent_id is None:
                 raise TrunkMoveError
@@ -416,6 +363,35 @@ def move_branches(
         return MoveResult(message)
 
 
+def _visible_branches(
+    session: sqlalchemy.orm.Session, ids: collections.abc.Sequence[int]
+) -> tuple[list[models.Branch], list[list[models.Branch]]]:
+    """The branches of ``ids`` in that order, and the tree's rows.
+
+    Raises
+    ------
+    BranchNotFoundError, BranchPrunedError
+        The first id that is missing; else the first that is not visible.
+    """
+    branches: list[models.Branch] = []
+    for branch_id in ids:
+        branch = session.get(models.Branch, branch_id)
+        if branch is None:
+            raise BranchNotFoundError(branch_id)
+        branches.append(branch)
+    rows = _rows(session)
+    visible = {b.id for row in rows for b in row}
+    for branch in branches:
+        if branch.id not in visible:
+            raise BranchPrunedError(branch.id)
+    return branches, rows
+
+
+def capitalized(text: str) -> str:
+    """``text`` with its first letter upper case, e.g. a summary as a sentence."""
+    return text[:1].upper() + text[1:]
+
+
 def _listed(ids: collections.abc.Iterable[int]) -> str:
     return ", ".join(f"#{branch_id}" for branch_id in ids)
 
@@ -486,6 +462,20 @@ class SessionBusyError(errors.RefusedError):
         )
 
 
+def _token(*fields: object) -> str:
+    """Short fingerprint of a change: equal changes have equal tokens."""
+    return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+
+
+class ConfirmationNeededError(Exception):
+    """The change has side effects the caller has not confirmed with ``change.token``;
+    nothing was changed."""
+
+    def __init__(self, change: StatusChange | Prune | Reparent) -> None:
+        super().__init__(change.summary)
+        self.change = change
+
+
 @dataclasses.dataclass(frozen=True)
 class StatusChange:
     """What ``set_status`` does (or would do) to the tree."""
@@ -506,14 +496,9 @@ class StatusChange:
     @property
     def token(self) -> str:
         """Short fingerprint: equal changes have equal tokens."""
-        fields = (
-            self.branch_id,
-            self.status.value,
-            self.moved,
-            self.promoted,
-            self.demoted,
+        return _token(
+            self.branch_id, self.status.value, self.moved, self.promoted, self.demoted
         )
-        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
 
     @property
     def summary(self) -> str:
@@ -535,12 +520,10 @@ class StatusChange:
         return "; ".join(parts)
 
 
-class ConfirmationNeededError(Exception):
-    """The change has side effects the caller has not confirmed; nothing was changed."""
+class StatusConfirmationNeededError(ConfirmationNeededError):
+    """The status change moves or demotes branches."""
 
-    def __init__(self, change: StatusChange) -> None:
-        super().__init__(change.summary)
-        self.change = change
+    change: StatusChange
 
 
 def set_status(
@@ -580,7 +563,7 @@ def set_status(
 
     Raises
     ------
-    ConfirmationNeededError
+    StatusConfirmationNeededError
         The change ``needs_confirm`` and ``confirmed`` is not its ``token``.
     BranchNotFoundError, BranchPrunedError, OpenChildrenError, BranchDoneError
         Nothing is changed. Not visible counts as pruned.
@@ -706,7 +689,7 @@ def set_status(
             tuple(sorted(demoted)),
         )
         if change.needs_confirm and confirmed != change.token:
-            raise ConfirmationNeededError(change)
+            raise StatusConfirmationNeededError(change)
 
         branch.status = status
         if claim is not None and branch.session_id is None:
@@ -830,12 +813,13 @@ def _put(
     anchor: models.Branch,
     *,
     below: bool,
+    with_descendants: bool = False,
 ) -> list[list[models.Branch]]:
     """Give ``branch`` its own row directly above (or below) ``anchor``'s row; see
     ``_place``."""
     others = _without(rows, branch)
     index = next(i for i, row in enumerate(others) if anchor in row)
-    return _place(others, [[branch]], index + below)
+    return _place(others, [[branch]], index + below, with_descendants=with_descendants)
 
 
 def link_session(engine: sqlalchemy.Engine, branch_id: int, session_id: str) -> str:
@@ -888,28 +872,22 @@ class Prune:
     @property
     def token(self) -> str:
         """Short fingerprint: equal prunes have equal tokens."""
-        fields = (self.branch_id, self.descendants, self.demoted)
-        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+        return _token(self.branch_id, self.descendants, self.demoted)
 
     @property
     def summary(self) -> str:
-        def listed(ids: tuple[int, ...]) -> str:
-            return ", ".join(f"#{branch_id}" for branch_id in ids)
-
         summary = f"prunes #{self.branch_id}"
         if self.descendants:
-            summary += f" and sub-branches {listed(self.descendants)}"
+            summary += f" and sub-branches {_listed(self.descendants)}"
         if self.demoted:
-            summary += f"; {listed(self.demoted)} back to todo"
+            summary += f"; {_listed(self.demoted)} back to todo"
         return summary
 
 
-class PruneConfirmationNeededError(Exception):
-    """Pruning is not confirmed with the prune's token; nothing was changed."""
+class PruneConfirmationNeededError(ConfirmationNeededError):
+    """Every prune needs its token."""
 
-    def __init__(self, prune: Prune) -> None:
-        super().__init__(prune.summary)
-        self.prune = prune
+    change: Prune
 
 
 def prune_branch(
@@ -974,8 +952,7 @@ class Reparent:
     @property
     def token(self) -> str:
         """Short fingerprint: equal reparents have equal tokens."""
-        fields = (self.branch_ids, self.parent_id, self.promoted, self.demoted)
-        return hashlib.sha256(repr(fields).encode()).hexdigest()[:8]
+        return _token(self.branch_ids, self.parent_id, self.promoted, self.demoted)
 
     @property
     def summary(self) -> str:
@@ -987,30 +964,10 @@ class Reparent:
         return "; ".join(parts)
 
 
-class ReparentConfirmationNeededError(Exception):
-    """The reparent changes statuses and is not confirmed; nothing was changed."""
+class ReparentConfirmationNeededError(ConfirmationNeededError):
+    """The reparent changes statuses."""
 
-    def __init__(self, reparent: Reparent) -> None:
-        super().__init__(reparent.summary)
-        self.reparent = reparent
-
-
-def reparent_branch(
-    engine: sqlalchemy.Engine,
-    branch_id: int,
-    parent_id: int,
-    *,
-    confirmed: str | None = None,
-    with_descendants: bool = False,
-) -> Reparent:
-    """Make ``parent_id`` the parent of ``branch_id``; see ``reparent_branches``."""
-    return reparent_branches(
-        engine,
-        [branch_id],
-        parent_id,
-        confirmed=confirmed,
-        with_descendants=with_descendants,
-    )
+    change: Reparent
 
 
 def reparent_branches(
@@ -1047,20 +1004,8 @@ def reparent_branches(
     asked = sorted(set(branch_ids))
     label = f"reparent {_listed(asked)} → #{parent_id}"
     with db.write_session(engine, label) as session:
-        branches: list[models.Branch] = []
-        for branch_id in asked:
-            branch = session.get(models.Branch, branch_id)
-            if branch is None:
-                raise BranchNotFoundError(branch_id)
-            branches.append(branch)
-        parent = session.get(models.Branch, parent_id)
-        if parent is None:
-            raise BranchNotFoundError(parent_id)
-        rows = _rows(session)
+        [*branches, parent], rows = _visible_branches(session, [*asked, parent_id])
         visible = {b.id: b for row in rows for b in row}
-        for checked in (*branches, parent):
-            if checked.id not in visible:
-                raise BranchPrunedError(checked.id)
         for branch in branches:
             if branch.parent_id is None:
                 raise TrunkMoveError
@@ -1117,12 +1062,8 @@ def reparent_branches(
             visible[demoted_id].status = todo
         for branch in moving:
             branch.parent_id = parent_id
-            others = [
-                row for row in ([b for b in r if b is not branch] for r in rows) if row
-            ]
-            parent_row = next(i for i, row in enumerate(others) if parent in row)
-            rows = _place(
-                others, [[branch]], parent_row, with_descendants=with_descendants
+            rows = _put(
+                rows, branch, parent, below=False, with_descendants=with_descendants
             )
             sibling = _todo_sibling_above(rows, branch)
             if branch.status is doing and sibling is not None:
@@ -1170,13 +1111,7 @@ def restore_branch(engine: sqlalchemy.Engine, branch_id: int, parent_id: int) ->
 
         branch.pruned_at = None
         branch.parent_id = parent_id
-        others = [
-            row
-            for row in ([b for b in r if b is not branch] for r in _rows(session))
-            if row
-        ]
-        parent_row = next(i for i, row in enumerate(others) if parent in row)
-        _place(others, [[branch]], parent_row, with_descendants=True)
+        _put(_rows(session), branch, parent, below=False, with_descendants=True)
         session.commit()
 
 

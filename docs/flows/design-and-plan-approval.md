@@ -48,7 +48,7 @@ sequenceDiagram
 ### Core Functions
 - `cli._attach`, `cli._draft`
 - `core.attach_document`, `core.approve_document`, `core._waiting_document`
-- `core.request_changes` (no caller found in `web.py`; sending back goes through a comment)
+- Sending back goes through a comment (no request-changes state since #189)
 - `notes.await_note`, `notes._take`, `notes._decisions`, `notes._set_awaiting`, `notes.mark_seen`, `notes.document_seen`, `notes._documents_now`
 - `db.data_version`, `db.wait_for_commit`
 - `web.create_app.shown_document`

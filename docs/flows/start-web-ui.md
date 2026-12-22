@@ -21,7 +21,7 @@ sequenceDiagram
         CLI-->>Agent: PortInUseError
     end
     CLI-->>Agent: http://127.0.0.1:PORT (warning if not local host)
-    CLI->>Server: web.serve(reload = core.is_dev_install())
+    CLI->>Server: web.serve(reload = cli.is_dev_install())
     Note over Server: dev: reloader child serves on the parent's socket (WERKZEUG_SERVER_FD)
 
     User->>Server: GET /
@@ -47,7 +47,7 @@ sequenceDiagram
 ### Core Functions
 - `cli._open_project`, `db.find_database`
 - `web.bind`, `web._listen`, `web._answers`, `web.serve`, `web.create_app`
-- `web._guard_request`, `web._is_local_or_ip`, `core.is_local_host`, `core.is_dev_install`
+- `web._guard_request`, `web._is_local_or_ip`, `web.is_local_host`, `cli.is_dev_install`
 - `web.create_app.render_context`, `web.create_app.proposal_state`
 - `core.tree_nodes`, `core.layout_nodes`, `layout.layout_tree`, `proposals.pending`, `proposals.preview`
 - `web._change_events`

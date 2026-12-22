@@ -23,6 +23,7 @@ import werkzeug.serving
 import werkzeug.utils
 from werkzeug import _reloader
 
+import saikei
 from saikei import core, db, errors, history, layout, markdown, models, proposals
 
 POLL_SECONDS = 0.5
@@ -74,7 +75,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             "tree": layout.layout_tree(nodes),
             "preview": preview is not None,
             "root_title": root_title,
-            "version": core.version(),
+            "version": saikei.__version__,
         }
 
     @app.get("/")
@@ -422,11 +423,11 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return (
                 flask.render_template(
                     "move_confirm.html",
-                    reparent=error.reparent,
+                    reparent=error.change,
                     branch_id=branch_id,
                     values={
                         "parent": parent_id,
-                        "confirm": error.reparent.token,
+                        "confirm": error.change.token,
                         **({"with_children": "1"} if with_children else {}),
                         **(
                             {"selected": [str(i) for i in branch_ids[1:]]}
@@ -451,7 +452,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
         confirmed = flask.request.form.get("confirm")
         try:
             change = core.set_status(engine, branch_id, status, confirmed=confirmed)
-        except core.ConfirmationNeededError as error:
+        except core.StatusConfirmationNeededError as error:
             return flask.make_response(
                 flask.render_template(
                     "branch.html",
@@ -481,7 +482,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
                 flask.render_template(
                     "branch.html",
                     branch=core.get_branch(engine, branch_id),
-                    prune=error.prune,
+                    prune=error.change,
                 ),
                 409,
             )
@@ -508,7 +509,7 @@ def create_app(database: pathlib.Path) -> flask.Flask:
             return flask.render_template("save_status.html", message=nothing), 200
         except history.StepRefusedError as error:
             return flask.render_template("save_status.html", error=str(error)), 422
-        message = summary[0].upper() + summary[1:]
+        message = core.capitalized(summary)
         return flask.render_template("save_status.html", message=message), 200
 
     @app.post("/branches/<int:branch_id>/estimate")
@@ -667,6 +668,14 @@ def _change_line(operation: str, summary: str) -> ChangeLine:
         if summary.startswith(f"{verb} "):
             return ChangeLine(glyph, verb, summary[len(verb) + 1 :])
     return ChangeLine(glyph, glyph.glyph, summary)
+
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_local_host(host: str) -> bool:
+    """Return whether serving on ``host`` keeps the web UI reachable only from this machine."""
+    return host in _LOCAL_HOSTS
 
 
 def _is_local_or_ip(hostname: str) -> bool:

@@ -65,7 +65,7 @@ sequenceDiagram
 - `POST /proposals/<id>/reject` (`src/saikei/web.py` `reject_proposal`)
 
 ### Core Functions
-- `cli._draft`, `cli._holder`, `cli._exit_on_sigterm`
+- `cli._draft`, `cli._holder`, `cli._sigterm_exits`
 - `proposals.draft_if_needed`
 - `proposals.asks_first`
 - `proposals._apply_owned`, `proposals.covers`

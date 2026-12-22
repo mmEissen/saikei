@@ -69,7 +69,7 @@ class TestNote:
     def test_rank_move_not_reported(
         self, linked: sqlalchemy.Engine, user: sqlalchemy.Engine
     ) -> None:
-        core.move_branch(user, 3, core.Placement.ABOVE, 4)
+        core.move_branches(user, [3], core.Placement.ABOVE, 4)
 
         assert notes.note(linked, "s1") is None
 
@@ -107,7 +107,7 @@ class TestNote:
     ) -> None:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(user, 4)
-        core.prune_branch(user, 4, confirmed=error.value.prune.token)
+        core.prune_branch(user, 4, confirmed=error.value.change.token)
 
         assert notes.note(linked, "s1") == _line("child #4 pruned")
 

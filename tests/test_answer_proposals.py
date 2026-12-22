@@ -150,7 +150,7 @@ def test_seed_fails_when_draft_breaks(tmp_path: pathlib.Path) -> None:
     engine = db.open_database(database, actor=models.Actor.USER)
     with pytest.raises(core.PruneConfirmationNeededError) as needed:
         core.prune_branch(engine, 2)
-    core.prune_branch(engine, 2, confirmed=needed.value.prune.token)
+    core.prune_branch(engine, 2, confirmed=needed.value.change.token)
     engine.dispose()
 
     result = subprocess.run(

@@ -48,5 +48,5 @@ sequenceDiagram
 ### Core Functions
 - `cli._draft`, `cli.commit_`
 - `proposals.draft_if_needed`, `proposals.asks_first`, `proposals._check`, `proposals._replay`, `proposals.commit`, `proposals.await_proposal`, `proposals.accept`, `proposals.reject`, `proposals.preview`
-- `core.create_branch`, `core.edit_title`, `core.edit_goal`, `core.edit_details`, `core.edit_estimate`, `core.move_branch`, `core.move_branches`, `core.reparent_branches`, `core._place`
+- `core.create_branch`, `core.edit_title`, `core.edit_goal`, `core.edit_details`, `core.edit_estimate`, `core.move_branches`, `core.reparent_branches`, `core._place`
 - `core.list_branches`, `core.get_branch`
