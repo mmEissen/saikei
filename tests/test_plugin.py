@@ -169,6 +169,21 @@ class TestSessionStartOutput:
         assert "## Changes to the tree" not in skill
         assert "## Which skill to use" not in skill
 
+    def test_plugin_dir_override(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        make_project(tmp_path)
+        override = tmp_path / "copy"
+        (override / "hooks").mkdir(parents=True)
+        (override / "hooks" / "session-start.md").write_text(
+            "Patched.\n\n{focus}\n\nEnd."
+        )
+        monkeypatch.setenv("SAIKEI_PLUGIN_DIR", str(override))
+
+        context = _context(tmp_path)
+
+        assert context == "Patched.\n\nEnd."
+
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
         output = plugin.session_start_output(tmp_path, None)
 

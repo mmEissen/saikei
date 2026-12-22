@@ -3,6 +3,7 @@
 import collections.abc
 import json
 import logging
+import os
 import pathlib
 import shutil
 import subprocess
@@ -52,13 +53,15 @@ def session_start_output(cwd: pathlib.Path, session_id: str | None) -> str | Non
     The context is short: an intro, the branch ``session_id`` works on if it holds one, the
     rules on what the agent may change and which skill to use, and a pointer to load
     using-bonsai for the rest. A database that cannot be read leaves out the branch; the
-    hook never fails.
+    hook never fails. ``$SAIKEI_PLUGIN_DIR``, when set, is the plugin folder the template is
+    read from (micro-tests point it at a patched copy).
     """
     try:
         database = db.find_database(cwd)
     except db.ProjectNotFoundError:
         return None
-    template = (PLUGIN_DIR / "hooks" / "session-start.md").read_text()
+    plugin_dir = pathlib.Path(os.environ.get("SAIKEI_PLUGIN_DIR", PLUGIN_DIR))
+    template = (plugin_dir / "hooks" / "session-start.md").read_text()
     branch_line = None if session_id is None else _branch_line(database, session_id)
     if branch_line is None:
         context = template.replace("{focus}\n\n", "")

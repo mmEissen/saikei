@@ -614,7 +614,7 @@ def _claude(
     process = subprocess.Popen(
         mocked_command(plugin, model, budget_usd),
         cwd=project,
-        env=tool_env(root),
+        env={**tool_env(root), "SAIKEI_PLUGIN_DIR": str(plugin)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

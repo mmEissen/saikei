@@ -701,6 +701,7 @@ class TestMockedSample:
         assert fake.kwargs["start_new_session"] is True
         env = typing.cast("dict[str, str]", fake.kwargs["env"])
         assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
+        assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
 
     def test_timeout_is_errored(
         self,
