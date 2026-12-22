@@ -1,25 +1,39 @@
-"""Micro-test a wording change: single-shot samples with and without the guidance.
+"""Micro-test a wording change: samples with and without the guidance.
+
+A case without ``scaffold`` runs single-shot; one with ``scaffold`` runs ``claude -p`` in
+a mocked bonsai project with the patched plugin.
 
 See ``evals/README.md`` for how to use it.
 """
 
 import collections.abc
 import concurrent.futures
+import contextlib
 import dataclasses
 import datetime
 import json
 import os
 import pathlib
+import queue
 import re
+import shutil
+import signal
 import statistics
 import subprocess
 import tempfile
+import threading
+import time
+import typing
 
 import click
 import pydantic
+import pydantic_core
 import yaml
 
-from saikei import prices
+from saikei import prices, transcript
+
+PLUGIN = pathlib.Path("src/saikei/claude_plugin")
+"""The plugin, relative to the repository root."""
 
 
 class CaseError(Exception):
@@ -33,12 +47,17 @@ class Case:
     name: str
     description: str
     context: str
-    """The context files, joined with an empty line."""
+    """The context files, joined with an empty line; empty for a mocked case."""
     guidance: str
-    """The text under test; occurs exactly once in ``context``."""
+    """The text under test; occurs exactly once in ``context``, or in the plugin for a
+    mocked case."""
     phrasings: dict[str, str]
     prompt: str
     flags: dict[str, re.Pattern[str]]
+    scaffold: str | None = None
+    """Shell that builds the mocked project; ``None`` runs the case single-shot."""
+    answer: str = "accept"
+    """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
 
 
 class CaseFile(pydantic.BaseModel):
@@ -47,11 +66,13 @@ class CaseFile(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     description: str
-    context: list[str]
+    context: list[str] = []
     guidance: str
     prompt: str
     phrasings: dict[str, str] = {}
     flags: dict[str, re.Pattern[str]] = {}
+    scaffold: str | None = None
+    answer: str = "accept"
 
     @pydantic.field_validator("guidance")
     @classmethod
@@ -66,17 +87,90 @@ class CaseFile(pydantic.BaseModel):
                 raise ValueError(f"a phrasing cannot be named {fixed}")
         return {name: text.strip() for name, text in value.items()}
 
+    @pydantic.field_validator("answer")
+    @classmethod
+    def _check_answer(cls, value: str) -> str:
+        if value in ("accept", "none") or value.removeprefix("reject:") not in (
+            "",
+            value,
+        ):
+            return value
+        raise ValueError("answer must be accept, reject:REASON or none")
+
+    @pydantic.model_validator(mode="after")
+    def _check_context(self) -> typing.Self:
+        if self.scaffold is None and not self.context:
+            raise ValueError("context is required without scaffold")
+        if self.scaffold is not None and self.context:
+            raise ValueError("context is not used with scaffold")
+        return self
+
+
+def guidance_file(plugin: pathlib.Path, guidance: str) -> pathlib.Path:
+    """Return the one file below ``plugin`` that holds ``guidance``.
+
+    Raises
+    ------
+    CaseError
+        If no file holds it, or it occurs more than once across the files.
+    """
+    found: list[pathlib.Path] = []
+    for path in sorted(plugin.rglob("*")):
+        if path.is_file():
+            try:
+                found += [path] * path.read_text().count(guidance)
+            except UnicodeDecodeError:
+                continue
+    if not found:
+        raise CaseError("guidance not found in the plugin")
+    if len(found) > 1:
+        raise CaseError(f"guidance occurs {len(found)} times in the plugin")
+    return found[0]
+
+
+def patch_plugin(
+    source: pathlib.Path, dest: pathlib.Path, guidance: str, replacement: str
+) -> None:
+    """Copy the plugin at ``source`` to ``dest`` with ``guidance`` replaced.
+
+    Raises
+    ------
+    CaseError
+        If the guidance does not occur exactly once in the plugin.
+    """
+    shutil.copytree(source, dest)
+    path = guidance_file(dest, guidance)
+    path.write_text(path.read_text().replace(guidance, replacement))
+
+
+def _problem(problem: pydantic_core.ErrorDetails) -> str:
+    where = ".".join(str(part) for part in problem["loc"])
+    return f"{where}: {problem['msg']}" if where else problem["msg"]
+
 
 def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
     """Load and check a case; context paths are relative to ``root``."""
     try:
         file = CaseFile.model_validate(yaml.safe_load(path.read_text()))
     except pydantic.ValidationError as error:
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
-            for problem in error.errors()
-        )
+        problems = "; ".join(_problem(problem) for problem in error.errors())
         raise CaseError(f"{path.name}: {problems}") from None
+    if file.scaffold is not None:
+        try:
+            guidance_file(root / PLUGIN, file.guidance)
+        except CaseError as error:
+            raise CaseError(f"{path.name}: {error}") from None
+        return Case(
+            name=path.stem,
+            description=file.description,
+            context="",
+            guidance=file.guidance,
+            phrasings=file.phrasings,
+            prompt=file.prompt,
+            flags=file.flags,
+            scaffold=file.scaffold,
+            answer=file.answer,
+        )
     parts: list[str] = []
     for name in file.context:
         try:
@@ -100,12 +194,18 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
     )
 
 
+def replacements(case: Case) -> dict[str, str]:
+    """Return the text in place of the guidance per arm: ``with``, ``without``, then each
+    phrasing."""
+    return {"with": case.guidance, "without": "", **case.phrasings}
+
+
 def arms(case: Case) -> dict[str, str]:
     """Return the system text per arm: ``with``, ``without``, then each phrasing."""
-    result = {"with": case.context, "without": case.context.replace(case.guidance, "")}
-    for name, text in case.phrasings.items():
-        result[name] = case.context.replace(case.guidance, text)
-    return result
+    return {
+        name: case.context.replace(case.guidance, text)
+        for name, text in replacements(case).items()
+    }
 
 
 LINE_LIMIT = 200
@@ -144,6 +244,13 @@ class Sample:
     cost_usd: float
     errored: bool
     matches: list[Match]
+    stream: list[str] = dataclasses.field(default_factory=list[str])
+    """A mocked sample's stream-json lines."""
+
+
+def _counted(sample: Sample) -> bool:
+    """Whether a sample counts in its arm: it did not error, or it matched before."""
+    return not sample.errored or bool(sample.matches)
 
 
 def report(
@@ -156,17 +263,17 @@ def report(
     rows = [f"{'arm':<{width}}  flagged  matches    cost    errored"]
     for arm in arm_names:
         of_arm = [sample for sample in samples if sample.arm == arm]
-        good = [sample for sample in of_arm if not sample.errored]
+        good = [sample for sample in of_arm if _counted(sample)]
         counts = [len(sample.matches) for sample in good]
         flagged = f"{sum(1 for count in counts if count)}/{len(good)}"
         mean = statistics.fmean(counts) if counts else 0.0
         stdev = statistics.pstdev(counts) if counts else 0.0
         cost = sum(sample.cost_usd for sample in of_arm)
-        errored = len(of_arm) - len(good)
+        errored = sum(1 for sample in of_arm if sample.errored)
         rows.append(
             f"{arm:<{width}}  {flagged:<7}  {mean:.1f} ± {stdev:.1f}  ${cost:<6.2f}  {errored}"
         )
-    control = [s for s in samples if s.arm == "without" and not s.errored]
+    control = [s for s in samples if s.arm == "without" and _counted(s)]
     flagged_control = sum(1 for sample in control if sample.matches)
     rows.append("")
     if not control:
@@ -188,6 +295,8 @@ def report(
 
 DEFAULT_COST_PER_SAMPLE = 0.03
 """Cost of one sample when no earlier run of the case shows it."""
+DEFAULT_MOCKED_COST_PER_SAMPLE = 0.15
+"""Cost of one mocked sample when no earlier run of the case shows it."""
 MAX_OUTPUT_TOKENS = 1000
 """Ends a looping reply; micro replies need a few hundred tokens."""
 OUTPUT_RESERVE_USD = (
@@ -228,6 +337,346 @@ def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, boo
     return str(data.get("result", "")), cost, False
 
 
+def tool_env(root: pathlib.Path) -> dict[str, str]:
+    """Return the environment with the working tree's ``.venv/bin`` first on ``PATH``."""
+    path = os.environ.get("PATH", "")
+    return {**os.environ, "PATH": f"{root / '.venv' / 'bin'}{os.pathsep}{path}"}
+
+
+def stop_process(process: subprocess.Popen[str]) -> None:
+    """Stop ``process`` and every process in its group (it leads its own session)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            process.wait(5)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
+@contextlib.contextmanager
+def prepare_project(
+    folder: pathlib.Path,
+    scaffold: str,
+    answer: str,
+    root: pathlib.Path,
+    timeout: float | None = None,
+) -> collections.abc.Generator[subprocess.Popen[str] | None]:
+    """Build the mocked project in ``folder`` and answer its proposals while in context.
+
+    Runs ``scaffold`` with ``bash -e``, accepts the draft it left, then starts
+    ``evals/answer_proposals.py`` with ``answer``; ``none`` starts nothing. Yields the
+    answerer, stopped on exit.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If the scaffold or the seeding fails.
+    subprocess.TimeoutExpired
+        If the scaffold or the seeding takes longer than ``timeout`` seconds each.
+    """
+    env = tool_env(root)
+    python = str(root / ".venv" / "bin" / "python")
+    answerer = str(root / "evals" / "answer_proposals.py")
+    for cmd in (["bash", "-e", "-c", scaffold], [python, answerer, "--seed"]):
+        subprocess.run(
+            cmd,
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=timeout,
+        )
+    if answer == "none":
+        yield None
+        return
+    process = subprocess.Popen(
+        [python, answerer],
+        cwd=folder,
+        env={**env, "EVAL_PROPOSAL_ANSWER": answer},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        yield process
+    finally:
+        stop_process(process)
+
+
+@dataclasses.dataclass(frozen=True)
+class Step:
+    """One step of an agent's turn: its text, or a tool call and its output."""
+
+    text: str
+    """The agent's text, or the call: a Bash command, else the tool and its input."""
+    tool: str = ""
+    """The tool's name; empty for the agent's text."""
+    output: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class Transcript:
+    """What a mocked sample did, read from its stream-json events."""
+
+    steps: list[Step]
+    cost_usd: float
+    finished: bool
+    """Whether the ``result`` event came."""
+    error: str = ""
+    """Why the sample failed; empty if it did not."""
+
+
+class _Usage(pydantic.BaseModel):
+    input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    output_tokens: int = 0
+    cache_creation: dict[str, int | None] = {}
+
+
+class _Block(pydantic.BaseModel):
+    type: str
+    text: str = ""
+    id: str = ""
+    name: str = ""
+    input: dict[str, object] = {}
+    tool_use_id: str = ""
+    content: str | list[_Block] = ""
+
+
+class _Message(pydantic.BaseModel):
+    id: str = ""
+    model: str = ""
+    content: str | list[_Block] = ""
+    usage: _Usage | None = None
+
+
+class _Event(pydantic.BaseModel):
+    type: str = ""
+    subtype: str = ""
+    message: _Message | None = None
+    is_error: bool = False
+    total_cost_usd: float | None = None
+    result: str = ""
+
+
+def _event(line: str) -> _Event | None:
+    try:
+        return _Event.model_validate_json(line)
+    except pydantic.ValidationError:
+        return None
+
+
+def _message_cost(message: _Message) -> float:
+    usage = message.usage or _Usage()
+    counts = transcript.Usage(
+        input=usage.input_tokens,
+        cache_creation=usage.cache_creation_input_tokens,
+        cache_read=usage.cache_read_input_tokens,
+        output=usage.output_tokens,
+        cache_creation_1h=usage.cache_creation.get("ephemeral_1h_input_tokens") or 0,
+    )
+    stamp = datetime.datetime.min
+    cost = prices.message_cost(
+        transcript.Message(message.id, stamp, counts, message.model)
+    )
+    return cost or 0.0
+
+
+def _call(block: _Block) -> str:
+    command = block.input.get("command")
+    if block.name == "Bash" and isinstance(command, str):
+        return command
+    return f"{block.name} {json.dumps(block.input)}"
+
+
+def _output(content: str | list[_Block]) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.text for block in content if block.type == "text")
+
+
+def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
+    """Read stream-json events into what the agent wrote and ran.
+
+    Without a ``result`` event the cost is summed from the messages' usage, each message
+    counted once with its last usage (streamed events repeat it, growing).
+    """
+    steps: list[Step] = []
+    calls: dict[str, int] = {}
+    costs: dict[str, float] = {}
+    result: _Event | None = None
+    for line in lines:
+        event = _event(line)
+        if event is None:
+            continue
+        if event.type == "result":
+            result = event
+            break
+        if event.message is None:
+            continue
+        if event.type == "assistant":
+            costs[event.message.id] = _message_cost(event.message)
+        if isinstance(event.message.content, str):
+            continue
+        for block in event.message.content:
+            if event.type == "assistant" and block.type == "text" and block.text:
+                steps.append(Step(block.text))
+            elif event.type == "assistant" and block.type == "tool_use":
+                calls[block.id] = len(steps)
+                steps.append(Step(_call(block), block.name))
+            elif block.type == "tool_result" and block.tool_use_id in calls:
+                index = calls[block.tool_use_id]
+                steps[index] = dataclasses.replace(
+                    steps[index], output=_output(block.content)
+                )
+    if result is None:
+        return Transcript(steps, sum(costs.values()), False, "no result event")
+    cost = (
+        sum(costs.values()) if result.total_cost_usd is None else result.total_cost_usd
+    )
+    error = (result.result or result.subtype or "error") if result.is_error else ""
+    return Transcript(steps, cost, True, error)
+
+
+def flag_text(result: Transcript) -> str:
+    """Return what the flags match: the agent's text and its calls, not tool output."""
+    return "\n".join(step.text for step in result.steps)
+
+
+def render(result: Transcript) -> str:
+    """Return the trace as markdown: the agent's text, each call and its output."""
+    parts: list[str] = []
+    if result.error:
+        parts.append(f"**Errored:** {result.error}")
+    for step in result.steps:
+        if not step.tool:
+            parts.append(step.text)
+            continue
+        call = f"$ {step.text}" if step.tool == "Bash" else step.text
+        parts.append(f"````\n{call}\n{step.output}".rstrip() + "\n````")
+    return "\n\n".join(parts) + "\n"
+
+
+def mocked_command(
+    plugin: pathlib.Path, model: str | None, budget_usd: float
+) -> list[str]:
+    """Return the ``claude -p`` command of a mocked sample."""
+    cmd = [
+        "claude", "-p", "--setting-sources", "project", "--strict-mcp-config",
+        "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
+        "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
+        "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+        "--max-budget-usd", f"{budget_usd}",
+    ]  # fmt: skip
+    if model:
+        cmd += ["--model", model]
+    return cmd
+
+
+def _is_result(line: str) -> bool:
+    event = _event(line)
+    return event is not None and event.type == "result"
+
+
+def _pump(lines: collections.abc.Iterable[str], out: queue.Queue[str | None]) -> None:
+    for line in lines:
+        out.put(line)
+    out.put(None)
+
+
+def mocked_sample(
+    case: Case,
+    replacement: str,
+    model: str | None,
+    budget_usd: float,
+    timeout: float,
+    root: pathlib.Path,
+) -> tuple[Transcript, list[str]]:
+    """Run one mocked sample; return what it did and its raw stream-json lines.
+
+    The sample stops at the ``result`` event (a background ``bonsai commit`` keeps
+    headless ``claude`` alive after its turn) or after ``timeout`` seconds, which errors
+    it. A failing scaffold errors it too, with the scaffold's output as the reason.
+    """
+    assert case.scaffold is not None
+    with tempfile.TemporaryDirectory() as tmp:
+        plugin = pathlib.Path(tmp) / "plugin"
+        project = pathlib.Path(tmp) / "project"
+        project.mkdir()
+        patch_plugin(root / PLUGIN, plugin, case.guidance, replacement)
+        try:
+            with prepare_project(project, case.scaffold, case.answer, root, timeout):
+                return _claude(
+                    case.prompt, plugin, project, model, budget_usd, timeout, root
+                )
+        except subprocess.CalledProcessError as error:
+            reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
+            return Transcript([], 0.0, False, reason), []
+        except subprocess.TimeoutExpired as error:
+            reason = f"setup timed out: {error.cmd}\n{error.stdout}{error.stderr}"
+            return Transcript([], 0.0, False, reason), []
+
+
+def _claude(
+    prompt: str,
+    plugin: pathlib.Path,
+    project: pathlib.Path,
+    model: str | None,
+    budget_usd: float,
+    timeout: float,
+    root: pathlib.Path,
+) -> tuple[Transcript, list[str]]:
+    process = subprocess.Popen(
+        mocked_command(plugin, model, budget_usd),
+        cwd=project,
+        env={**tool_env(root), "SAIKEI_PLUGIN_DIR": str(plugin)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+    )
+    assert process.stdin is not None and process.stdout is not None
+    events: queue.Queue[str | None] = queue.Queue()
+    reader = threading.Thread(target=_pump, args=(process.stdout, events), daemon=True)
+    reader.start()
+    deadline = time.monotonic() + timeout
+    lines: list[str] = []
+    timed_out = False
+    try:
+        try:
+            process.stdin.write(prompt)
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+        while True:
+            try:
+                line = events.get(timeout=max(deadline - time.monotonic(), 0))
+            except queue.Empty:
+                timed_out = True
+                break
+            if line is None:
+                break
+            lines.append(line)
+            if _is_result(line):
+                break
+    finally:
+        stop_process(process)
+        reader.join(5)
+        process.stdout.close()
+    result = read_stream(lines)
+    if timed_out:
+        result = dataclasses.replace(result, error=f"timed out after {timeout:g} s")
+    return result, lines
+
+
 def repo_root() -> pathlib.Path:
     """Return the root of the git repository around the current folder."""
     out = subprocess.run(
@@ -254,9 +703,18 @@ def latest_cost(traces: pathlib.Path, case: str) -> float | None:
     return statistics.fmean(costs) if costs else None
 
 
-def estimate_usd(arm_count: int, runs: int, per_sample: float | None) -> float:
+def default_cost(case: Case) -> float:
+    """Return the cost of one sample of ``case`` when no earlier run shows it."""
+    if case.scaffold is None:
+        return DEFAULT_COST_PER_SAMPLE
+    return DEFAULT_MOCKED_COST_PER_SAMPLE
+
+
+def estimate_usd(
+    arm_count: int, runs: int, per_sample: float | None, default: float
+) -> float:
     """Return the expected cost of a run."""
-    per = DEFAULT_COST_PER_SAMPLE if per_sample is None else per_sample
+    per = default if per_sample is None else per_sample
     return arm_count * runs * per
 
 
@@ -292,9 +750,9 @@ def estimate(case: str, runs: int) -> None:
     loaded = _load(case, root)
     count = len(arms(loaded))
     per = latest_cost(root / "evals" / "traces", loaded.name)
-    total = estimate_usd(count, runs, per)
+    total = estimate_usd(count, runs, per, default_cost(loaded))
     source = "default" if per is None else "latest run"
-    per_text = DEFAULT_COST_PER_SAMPLE if per is None else per
+    per_text = default_cost(loaded) if per is None else per
     click.echo(
         f"{count} arms × {runs} runs × ${per_text:.3f} ({source}) = ${total:.2f}"
     )
@@ -311,13 +769,32 @@ def estimate(case: str, runs: int) -> None:
 )
 @click.option("--model", default=None, help="Model for the samples.")
 @click.option("--jobs", default=4, show_default=True, help="Samples in parallel.")
+@click.option(
+    "--sample-max-usd",
+    default=0.30,
+    show_default=True,
+    help="Mocked cases: budget of one sample (claude --max-budget-usd).",
+)
+@click.option(
+    "--timeout",
+    default=180.0,
+    show_default=True,
+    help="Mocked cases: seconds before a sample is stopped and counted as errored.",
+)
 def run(
-    case: str, runs: int, max_cost_usd: float, model: str | None, jobs: int
+    case: str,
+    runs: int,
+    max_cost_usd: float,
+    model: str | None,
+    jobs: int,
+    sample_max_usd: float,
+    timeout: float,
 ) -> None:
     """Sample every arm, print the report, keep the replies."""
     root = repo_root()
     loaded = _load(case, root)
-    systems = arms(loaded)
+    mocked = loaded.scaffold is not None
+    systems = replacements(loaded) if mocked else arms(loaded)
     # Sample number first, so a run stopped by the cap leaves the arms balanced.
     planned = [(arm, n) for n in range(1, runs + 1) for arm in systems]
     samples: list[Sample] = []
@@ -333,11 +810,21 @@ def run(
             spent += result.cost_usd
 
     def one(arm: str, n: int) -> Sample:
+        if mocked:
+            result, stream = mocked_sample(
+                loaded, systems[arm], model, sample_max_usd, timeout, root
+            )
+            errored = bool(result.error)
+            matches = find_matches(flag_text(result), loaded.flags)
+            text = render(result)
+            return Sample(arm, n, text, result.cost_usd, errored, matches, stream)
         text, cost, errored = sample(systems[arm], loaded.prompt, model)
         matches = [] if errored else find_matches(text, loaded.flags)
         return Sample(arm, n, text, cost, errored, matches)
 
     def reserve() -> float:
+        if mocked:
+            return sample_max_usd
         return OUTPUT_RESERVE_USD + max((s.cost_usd for s in samples), default=0.0)
 
     def fits(running: int) -> bool:
@@ -362,6 +849,10 @@ def run(
     folder.mkdir(parents=True)
     for result in samples:
         (folder / f"{result.arm}-{result.n}.md").write_text(result.text)
+        if result.stream:
+            (folder / f"{result.arm}-{result.n}.jsonl").write_text(
+                "".join(result.stream)
+            )
     (folder / "run.json").write_text(
         json.dumps(
             [

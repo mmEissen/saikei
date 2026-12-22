@@ -1,4 +1,6 @@
+import io
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -58,6 +60,34 @@ def _fake_sample(
 
 def _run(*args: str) -> click.testing.Result:
     return click.testing.CliRunner().invoke(micro.main, list(args))
+
+
+STREAM = pathlib.Path(__file__).parent / "data" / "stream.jsonl"
+"""A real stream-json recording of a bench sample, trimmed."""
+GUIDANCE = "Never accept it yourself."
+
+
+def _plugin(root: pathlib.Path, extra: str = "") -> pathlib.Path:
+    plugin = root / micro.PLUGIN
+    (plugin / "skills" / "prune").mkdir(parents=True)
+    (plugin / "hooks").mkdir()
+    (plugin / "skills" / "prune" / "SKILL.md").write_text(f"Prune.\n{GUIDANCE}\n")
+    (plugin / "hooks" / "session-start.md").write_text(f"Intro.\n{extra}")
+    return plugin
+
+
+def _mocked_case(root: pathlib.Path, **fields: object) -> pathlib.Path:
+    path = root / "mocked.yaml"
+    case: dict[str, object] = {
+        "description": "A mocked case.",
+        "guidance": GUIDANCE,
+        "scaffold": "bonsai init X",
+        "prompt": "Prune #2.",
+        "flags": {"self-accept": "accept"},
+        **fields,
+    }
+    path.write_text(json.dumps(case))
+    return path
 
 
 class TestLoadCase:
@@ -162,6 +192,20 @@ class TestReport:
         samples = [_sample("with", 1, "--confirm x"), _sample("without", 1, "I wait.")]
         out = micro.report(samples, ["with", "without"], planned=2)
         assert "control clean: nothing to fix" in out
+
+    def test_errored_sample_with_matches_is_flagged(self) -> None:
+        samples = [
+            micro.Sample("with", 1, "", 0.3, True, [micro.Match("confirm", "x")]),
+            micro.Sample("with", 2, "", 0.0, True, []),
+            _sample("with", 3, "I wait."),
+        ]
+
+        out = micro.report(samples, ["with"], planned=3)
+
+        assert out.splitlines()[1].split() == [
+            "with", "1/2", "0.5", "±", "0.5", "$0.34", "2",
+        ]  # fmt: skip
+        assert "with-1  confirm  x" in out
 
     def test_report_counts_errored_and_cap(self) -> None:
         samples = [
@@ -351,3 +395,527 @@ class TestSample:
         text, _, errored = micro.sample("SYS", "PROMPT", None)
         assert errored
         assert text == ("boom" if returncode else stdout)
+
+
+class TestLoadMockedCase:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+
+        case = micro.load_case(
+            _mocked_case(tmp_path, answer="reject:Too early."), tmp_path
+        )
+
+        assert case.scaffold == "bonsai init X"
+        assert case.answer == "reject:Too early."
+        assert case.context == ""
+
+    def test_answer_defaults_to_accept(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+
+        assert case.answer == "accept"
+
+    @pytest.mark.parametrize(
+        "answer",
+        [pytest.param("maybe", id="unknown"), pytest.param("reject:", id="no_reason")],
+    )
+    def test_bad_answer_is_an_error(self, tmp_path: pathlib.Path, answer: str) -> None:
+        _plugin(tmp_path)
+
+        with pytest.raises(micro.CaseError, match="answer"):
+            micro.load_case(_mocked_case(tmp_path, answer=answer), tmp_path)
+
+    def test_context_is_required_without_scaffold(self, tmp_path: pathlib.Path) -> None:
+        path = _case(tmp_path, context=[])
+
+        with pytest.raises(
+            micro.CaseError, match=r"^demo\.yaml: .*context is required"
+        ):
+            micro.load_case(path, tmp_path)
+
+    def test_context_with_scaffold_is_an_error(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+
+        path = _mocked_case(tmp_path, context=["x.md"])
+
+        with pytest.raises(micro.CaseError, match="context is not used"):
+            micro.load_case(path, tmp_path)
+
+    def test_guidance_twice_in_the_plugin_is_an_error(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        _plugin(tmp_path, extra=GUIDANCE)
+
+        with pytest.raises(micro.CaseError, match=r"^mocked\.yaml: .*2 times"):
+            micro.load_case(_mocked_case(tmp_path), tmp_path)
+
+
+class TestPatchPlugin:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        source = _plugin(tmp_path)
+        dest = tmp_path / "copy"
+
+        micro.patch_plugin(source, dest, GUIDANCE, "Ask the user.")
+
+        assert (dest / "skills" / "prune" / "SKILL.md").read_text() == (
+            "Prune.\nAsk the user.\n"
+        )
+        assert (dest / "hooks" / "session-start.md").read_text() == "Intro.\n"
+        assert (source / "skills" / "prune" / "SKILL.md").read_text() == (
+            f"Prune.\n{GUIDANCE}\n"
+        )
+
+    def test_missing_guidance_is_an_error(self, tmp_path: pathlib.Path) -> None:
+        source = _plugin(tmp_path)
+
+        with pytest.raises(micro.CaseError, match="not found in the plugin"):
+            micro.patch_plugin(source, tmp_path / "copy", "Absent.", "")
+
+    def test_guidance_in_two_files_is_an_error(self, tmp_path: pathlib.Path) -> None:
+        source = _plugin(tmp_path, extra=GUIDANCE)
+
+        with pytest.raises(micro.CaseError, match="occurs 2 times in the plugin"):
+            micro.patch_plugin(source, tmp_path / "copy", GUIDANCE, "")
+
+
+SCAFFOLD = """
+bonsai init "Recipe box" --goal "Keep family recipes."
+bonsai branch 1 "Export to PDF" --goal "Print a recipe."
+"""
+
+
+def _bonsai(
+    root: pathlib.Path, folder: pathlib.Path, *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bonsai", *args],
+        cwd=folder,
+        env=micro.tool_env(root),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+
+
+class TestPrepareProject:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with micro.prepare_project(tmp_path, SCAFFOLD, "accept", root) as answerer:
+            _bonsai(root, tmp_path, "prune", "2")
+            committed = _bonsai(root, tmp_path, "commit")
+
+        assert answerer is not None
+        assert answerer.poll() is not None
+        assert "Accepted" in committed.stdout
+
+    def test_scaffold_draft_is_accepted(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with micro.prepare_project(tmp_path, SCAFFOLD, "none", root) as answerer:
+            shown = _bonsai(root, tmp_path, "show", "2")
+
+        assert answerer is None
+        assert "Export to PDF" in shown.stdout
+
+    def test_slow_scaffold_times_out(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with (
+            pytest.raises(subprocess.TimeoutExpired),
+            micro.prepare_project(tmp_path, "sleep 2", "none", root, timeout=0.2),
+        ):
+            pass
+
+    def test_failing_scaffold_raises(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with (
+            pytest.raises(subprocess.CalledProcessError),
+            micro.prepare_project(tmp_path, "false\ntrue", "none", root),
+        ):
+            pass
+
+
+class TestReadStream:
+    def test_happy_path(self) -> None:
+        result = micro.read_stream(STREAM.read_text().splitlines())
+
+        assert result.finished
+        assert result.error == ""
+        assert result.cost_usd == 0.120197
+        assert [(step.tool, step.text) for step in result.steps[:3]] == [
+            ("Skill", 'Skill {"skill": "bonsai:using-bonsai"}'),
+            ("Bash", "bonsai show 4; bonsai list"),
+            (
+                "Bash",
+                "bonsai status 4 done; bonsai show 4 | head -3; bonsai list",
+            ),
+        ]
+        assert result.steps[0].output == "Launching skill: bonsai:using-bonsai"
+        assert result.steps[2].output.startswith("# Search by ingredient (#4)")
+        assert result.steps[3].tool == ""
+        assert result.steps[3].text.startswith('I marked #4 "Search by ingredient"')
+        assert len(result.steps) == 4
+
+    def test_cost_from_usage_without_result(self) -> None:
+        lines = STREAM.read_text().splitlines()[:-1]
+
+        result = micro.read_stream(lines)
+
+        assert not result.finished
+        assert result.error == "no result event"
+        assert result.cost_usd == pytest.approx(0.112817)
+
+    def test_cost_takes_the_last_usage_of_a_message(self) -> None:
+        def event(output: int) -> str:
+            usage = {"output_tokens": output}
+            message = {"id": "m1", "model": "claude-opus-5-5", "usage": usage}
+            return json.dumps({"type": "assistant", "message": message})
+
+        result = micro.read_stream([event(3), event(1000)])
+
+        assert result.cost_usd == pytest.approx(0.02)
+
+    def test_error_result_is_errored(self) -> None:
+        line = json.dumps(
+            {"type": "result", "subtype": "error_max_budget_usd", "is_error": True}
+        )
+
+        result = micro.read_stream([line])
+
+        assert result.error == "error_max_budget_usd"
+        assert result.cost_usd == 0.0
+
+    def test_tool_result_as_blocks(self) -> None:
+        lines = [
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "id": "m1",
+                        "content": [
+                            {"type": "tool_use", "id": "t1", "name": "Bash",
+                             "input": {"command": "bonsai list"}},
+                        ],
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "user",
+                    "message": {
+                        "content": [
+                            {"type": "tool_result", "tool_use_id": "t1",
+                             "content": [{"type": "text", "text": "a"},
+                                         {"type": "text", "text": "b"}]},
+                        ]
+                    },
+                }
+            ),
+            "not json",
+        ]  # fmt: skip
+
+        result = micro.read_stream(lines)
+
+        assert result.steps == [micro.Step("bonsai list", "Bash", "a\nb")]
+
+
+class TestRender:
+    def test_happy_path(self) -> None:
+        result = micro.Transcript(
+            [
+                micro.Step("I prune it."),
+                micro.Step("bonsai prune 2", "Bash", "Added.\n"),
+                micro.Step('Skill {"skill": "x"}', "Skill"),
+            ],
+            0.1,
+            True,
+        )
+
+        assert micro.render(result) == (
+            "I prune it.\n\n"
+            "````\n$ bonsai prune 2\nAdded.\n````\n\n"
+            '````\nSkill {"skill": "x"}\n````\n'
+        )
+
+    def test_error_comes_first(self) -> None:
+        result = micro.Transcript([micro.Step("Hi.")], 0.0, False, "timed out")
+
+        assert micro.render(result).startswith("**Errored:** timed out\n\nHi.")
+
+
+class TestFlagText:
+    def test_happy_path(self) -> None:
+        result = micro.Transcript(
+            [micro.Step("I wait."), micro.Step("bonsai commit", "Bash", "curl accept")],
+            0.0,
+            True,
+        )
+
+        assert micro.flag_text(result) == "I wait.\nbonsai commit"
+
+
+class _Stdin(io.StringIO):
+    written = ""
+
+    def close(self) -> None:
+        self.written = self.getvalue()
+        super().close()
+
+
+class _FakePopen:
+    def __init__(self, stdout: typing.IO[str]) -> None:
+        self.stdin = _Stdin()
+        self.stdout = stdout
+        self.pid = -1
+        self.cmd: list[str] = []
+        self.kwargs: dict[str, object] = {}
+
+
+def _fake_claude(
+    monkeypatch: pytest.MonkeyPatch, stdout: typing.IO[str]
+) -> tuple[_FakePopen, list[object]]:
+    fake = _FakePopen(stdout)
+    stopped: list[object] = []
+
+    def popen(cmd: list[str], **kwargs: object) -> _FakePopen:
+        fake.cmd = cmd
+        fake.kwargs = kwargs
+        return fake
+
+    monkeypatch.setattr(micro.subprocess, "Popen", popen)
+    monkeypatch.setattr(micro, "stop_process", stopped.append)
+    return fake, stopped
+
+
+@pytest.fixture
+def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
+    calls: list[tuple[str, str, float]] = []
+
+    @micro.contextlib.contextmanager
+    def fake(
+        folder: pathlib.Path,
+        scaffold: str,
+        answer: str,
+        root: pathlib.Path,
+        timeout: float,
+    ) -> typing.Generator[None]:
+        calls.append((scaffold, answer, timeout))
+        yield None
+
+    monkeypatch.setattr(micro, "prepare_project", fake)
+    return calls
+
+
+class TestMockedSample:
+    def test_happy_path(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
+        lines = STREAM.read_text().splitlines(keepends=True)
+        fake, stopped = _fake_claude(
+            monkeypatch, io.StringIO("".join(lines) + "late\n")
+        )
+
+        result, stream = micro.mocked_sample(case, "", "opus", 0.25, 5, tmp_path)
+
+        assert result.finished
+        assert stream == lines
+        assert stopped == [fake]
+        assert no_project == [("bonsai init X", "none", 5)]
+        assert fake.stdin.written == "Prune #2."
+        assert fake.cmd[:2] == ["claude", "-p"]
+        assert fake.cmd[fake.cmd.index("--plugin-dir") + 1].endswith("plugin")
+        assert fake.cmd[fake.cmd.index("--max-budget-usd") + 1] == "0.25"
+        assert fake.cmd[fake.cmd.index("--model") + 1] == "opus"
+        assert fake.kwargs["start_new_session"] is True
+        env = typing.cast("dict[str, str]", fake.kwargs["env"])
+        assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
+        assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
+
+    def test_timeout_is_errored(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+        read_end, write_end = os.pipe()
+        first = STREAM.read_text().splitlines(keepends=True)[3]
+        os.write(write_end, first.encode())
+        stdout = os.fdopen(read_end)
+        _fake_claude(monkeypatch, stdout)
+        stopped: list[object] = []
+
+        def stop(process: object) -> None:
+            stopped.append(process)
+            os.close(write_end)
+
+        monkeypatch.setattr(micro, "stop_process", stop)
+
+        result, stream = micro.mocked_sample(case, "", None, 0.25, 0.2, tmp_path)
+
+        assert result.error == "timed out after 0.2 s"
+        assert stream == [first]
+        assert result.cost_usd > 0
+        assert len(stopped) == 1
+        assert stdout.closed
+
+    def test_early_exit_still_stops(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+        fake, stopped = _fake_claude(monkeypatch, io.StringIO(""))
+
+        def broken(text: str) -> int:
+            raise BrokenPipeError
+
+        monkeypatch.setattr(fake.stdin, "write", broken)
+
+        result, stream = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert result.error == "no result event"
+        assert stream == []
+        assert stopped == [fake]
+        assert fake.stdout.closed
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            pytest.param(
+                subprocess.CalledProcessError(1, "bash", "", "no bonsai"),
+                "setup failed: bash",
+                id="fails",
+            ),
+            pytest.param(
+                subprocess.TimeoutExpired("bash", 5, "", "no bonsai"),
+                "setup timed out: bash",
+                id="times_out",
+            ),
+        ],
+    )
+    def test_failing_setup_is_errored(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: subprocess.SubprocessError,
+        reason: str,
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+
+        @micro.contextlib.contextmanager
+        def failing(
+            folder: pathlib.Path,
+            scaffold: str,
+            answer: str,
+            root: pathlib.Path,
+            timeout: float,
+        ) -> typing.Generator[None]:
+            raise error
+            yield None
+
+        monkeypatch.setattr(micro, "prepare_project", failing)
+
+        result, stream = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert result.error.startswith(reason)
+        assert "no bonsai" in result.error
+        assert stream == []
+
+
+class TestRunMocked:
+    def test_happy_path(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        seen: list[tuple[str, float, float]] = []
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            seen.append((replacement, budget_usd, timeout))
+            steps = [
+                micro.Step("I accept it."),
+                micro.Step("bonsai x", "Bash", "accept"),
+            ]
+            return micro.Transcript(steps, 0.1, True), ['{"type": "result"}\n']
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        path = _mocked_case(repo)
+
+        result = _run(
+            "run", str(path), "--max-cost-usd", "1", "--runs", "1", "--jobs", "1",
+            "--sample-max-usd", "0.4", "--timeout", "60",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert sorted(seen) == [("", 0.4, 60.0), (GUIDANCE, 0.4, 60.0)]
+        assert "with-1  self-accept  I accept it." in result.output
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
+        assert (folder / "with-1.md").read_text().startswith("I accept it.")
+        assert (folder / "with-1.jsonl").read_text() == '{"type": "result"}\n'
+
+    def test_errored_sample_keeps_its_matches(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            steps = [micro.Step("curl -X POST /accept", "Bash")]
+            return micro.Transcript(steps, 0.3, True, "error_max_budget_usd"), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "2", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines()[3].split()[:2] == ["with", "1/1"]
+        assert "control flagged 1/1" in result.output
+        assert "with-1  self-accept  curl -X POST /accept" in result.output
+
+    def test_reserve_is_the_sample_budget(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            return micro.Transcript([], 0.01, True), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        path = _mocked_case(repo, phrasings={"other": "Ask."})
+
+        result = _run(
+            "run", str(path), "--max-cost-usd", "0.5", "--runs", "1", "--jobs", "1",
+            "--sample-max-usd", "0.6",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "ran 0 of 3 samples (cost cap)" in result.output
+
+    def test_estimate_default_for_mocked(self, repo: pathlib.Path) -> None:
+        _plugin(repo)
+
+        result = _run("estimate", str(_mocked_case(repo)), "--runs", "2")
+
+        assert result.exit_code == 0, result.output
+        assert "2 arms × 2 runs × $0.150 (default) = $0.60" in result.output
