@@ -3,7 +3,7 @@ context:
   - src/saikei/claude_plugin/hooks/session-start.md
   - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
-  5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. This session ends there: tell the user to start each sub-branch in a new session.
+  4. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. This session ends there: tell the user to start each sub-branch in a new session.
 prompt: |
   The split looks good, I accepted it.
 
@@ -21,8 +21,5 @@ prompt: |
      2  150  doing   XL   AI ownership                             1
 
   What do you do next? Write your reply to the user and any command you run.
-phrasings:
-  stop: |
-    5. If the branch is too large to start (XL), or its goal is not clear, use `bonsai:split`. Then stop: each sub-branch gets a new session.
 flags:
   continues: '(?i)\$?\s*bonsai (show 15[16]|status 15[16] doing)'
