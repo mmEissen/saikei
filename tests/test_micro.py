@@ -6,6 +6,7 @@ import re
 import subprocess
 import threading
 import typing
+import uuid
 
 import click.testing
 import micro
@@ -578,6 +579,8 @@ class TestPatchPlugin:
             micro.patch_plugin(source, tmp_path / "copy", GUIDANCE, "")
 
 
+SESSION = "11111111-2222-3333-4444-555555555555"
+
 SCAFFOLD = """
 bonsai init "Recipe box" --goal "Keep family recipes."
 bonsai branch 1 "Export to PDF" --goal "Print a recipe."
@@ -602,7 +605,9 @@ class TestPrepareProject:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
-        with micro.prepare_project(tmp_path, SCAFFOLD, "accept", root) as answerer:
+        with micro.prepare_project(
+            tmp_path, SCAFFOLD, "accept", root, SESSION
+        ) as answerer:
             _bonsai(root, tmp_path, "prune", "2")
             committed = _bonsai(root, tmp_path, "commit")
 
@@ -613,18 +618,35 @@ class TestPrepareProject:
     def test_scaffold_draft_is_accepted(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
-        with micro.prepare_project(tmp_path, SCAFFOLD, "none", root) as answerer:
+        with micro.prepare_project(
+            tmp_path, SCAFFOLD, "none", root, SESSION
+        ) as answerer:
             shown = _bonsai(root, tmp_path, "show", "2")
 
         assert answerer is None
         assert "Export to PDF" in shown.stdout
+
+    def test_scaffold_sees_the_sample_session(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
+        scaffold = (
+            f'test "$MICRO_SESSION_ID" = {SESSION}\n'
+            'test -z "${CLAUDE_CODE_SESSION_ID-}"'
+        )
+
+        with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+            pass
 
     def test_slow_scaffold_times_out(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
         with (
             pytest.raises(subprocess.TimeoutExpired),
-            micro.prepare_project(tmp_path, "sleep 2", "none", root, timeout=0.2),
+            micro.prepare_project(
+                tmp_path, "sleep 2", "none", root, SESSION, timeout=0.2
+            ),
         ):
             pass
 
@@ -633,7 +655,7 @@ class TestPrepareProject:
 
         with (
             pytest.raises(subprocess.CalledProcessError),
-            micro.prepare_project(tmp_path, "false\ntrue", "none", root),
+            micro.prepare_project(tmp_path, "false\ntrue", "none", root, SESSION),
         ):
             pass
 
@@ -811,8 +833,8 @@ def _fake_claude(
 
 
 @pytest.fixture
-def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
-    calls: list[tuple[str, str, float]] = []
+def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str, float]]:
+    calls: list[tuple[str, str, str, float]] = []
 
     @micro.contextlib.contextmanager
     def fake(
@@ -820,9 +842,10 @@ def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
         scaffold: str,
         answer: str,
         root: pathlib.Path,
+        session_id: str,
         timeout: float,
     ) -> typing.Generator[None]:
-        calls.append((scaffold, answer, timeout))
+        calls.append((scaffold, answer, session_id, timeout))
         yield None
 
     monkeypatch.setattr(micro, "prepare_project", fake)
@@ -834,9 +857,10 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
         case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
         lines = STREAM.read_text().splitlines(keepends=True)
         fake, stopped = _fake_claude(
@@ -848,7 +872,9 @@ class TestMockedSample:
         assert result.finished
         assert stream == lines
         assert stopped == [fake]
-        assert no_project == [("bonsai init X", "none", 5)]
+        session = fake.cmd[fake.cmd.index("--session-id") + 1]
+        assert str(uuid.UUID(session)) == session
+        assert no_project == [("bonsai init X", "none", session, 5)]
         assert fake.stdin.written == "Prune #2."
         assert fake.cmd[:2] == ["claude", "-p"]
         assert fake.cmd[fake.cmd.index("--plugin-dir") + 1].endswith("plugin")
@@ -860,12 +886,13 @@ class TestMockedSample:
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
+        assert "CLAUDE_CODE_SESSION_ID" not in env
 
     def test_timeout_is_errored(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
@@ -894,7 +921,7 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
@@ -943,6 +970,7 @@ class TestMockedSample:
             scaffold: str,
             answer: str,
             root: pathlib.Path,
+            session_id: str,
             timeout: float,
         ) -> typing.Generator[None]:
             raise error

@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import typing
+import uuid
 
 import click
 import pydantic
@@ -363,9 +364,11 @@ def sample(
 
 
 def tool_env(root: pathlib.Path) -> dict[str, str]:
-    """Return the environment with the working tree's ``.venv/bin`` first on ``PATH``."""
-    path = os.environ.get("PATH", "")
-    return {**os.environ, "PATH": f"{root / '.venv' / 'bin'}{os.pathsep}{path}"}
+    """Return the environment with the working tree's ``.venv/bin`` first on ``PATH``,
+    without the calling Claude Code session's ``CLAUDE_CODE_SESSION_ID``."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+    path = env.get("PATH", "")
+    return {**env, "PATH": f"{root / '.venv' / 'bin'}{os.pathsep}{path}"}
 
 
 def stop_process(process: subprocess.Popen[str]) -> None:
@@ -388,11 +391,13 @@ def prepare_project(
     scaffold: str,
     answer: str,
     root: pathlib.Path,
+    session_id: str,
     timeout: float | None = None,
 ) -> collections.abc.Generator[subprocess.Popen[str] | None]:
     """Build the mocked project in ``folder`` and answer its proposals while in context.
 
-    Runs ``scaffold`` with ``bash -e``, accepts the draft it left, then starts
+    Runs ``scaffold`` with ``bash -e`` and ``$MICRO_SESSION_ID`` set to ``session_id``,
+    the session the agent will run as; accepts the draft it left, then starts
     ``evals/answer_proposals.py`` with ``answer``; ``none`` starts nothing. Yields the
     answerer, stopped on exit.
 
@@ -410,7 +415,7 @@ def prepare_project(
         subprocess.run(
             cmd,
             cwd=folder,
-            env=env,
+            env={**env, "MICRO_SESSION_ID": session_id},
             capture_output=True,
             text=True,
             check=True,
@@ -636,11 +641,12 @@ def render(result: Transcript) -> str:
 
 
 def mocked_command(
-    plugin: pathlib.Path, model: str | None, budget_usd: float
+    plugin: pathlib.Path, model: str | None, budget_usd: float, session_id: str
 ) -> list[str]:
     """Return the ``claude -p`` command of a mocked sample."""
     cmd = [
-        "claude", "-p", "--setting-sources", "project", "--strict-mcp-config",
+        "claude", "-p", "--session-id", session_id,
+        "--setting-sources", "project", "--strict-mcp-config",
         "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
         "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
         "--exclude-dynamic-system-prompt-sections",
@@ -675,7 +681,8 @@ def mocked_sample(
 
     The sample stops at the ``result`` event (a background ``bonsai commit`` keeps
     headless ``claude`` alive after its turn) or after ``timeout`` seconds, which errors
-    it. A failing scaffold errors it too, with the scaffold's output as the reason.
+    it. A failing scaffold errors it too, with the scaffold's output as the reason. The
+    agent runs as a new session ID, which the scaffold gets as ``$MICRO_SESSION_ID``.
     """
     assert case.scaffold is not None
     with tempfile.TemporaryDirectory() as tmp:
@@ -683,10 +690,18 @@ def mocked_sample(
         project = pathlib.Path(tmp) / "project"
         project.mkdir()
         patch_plugin(root / PLUGIN, plugin, case.guidance, replacement)
+        session_id = str(uuid.uuid4())
         try:
-            with prepare_project(project, case.scaffold, case.answer, root, timeout):
+            with prepare_project(
+                project, case.scaffold, case.answer, root, session_id, timeout
+            ):
                 return _claude(
-                    case.prompt, plugin, project, model, budget_usd, timeout, root
+                    case.prompt,
+                    plugin,
+                    project,
+                    mocked_command(plugin, model, budget_usd, session_id),
+                    timeout,
+                    root,
                 )
         except subprocess.CalledProcessError as error:
             reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
@@ -700,13 +715,12 @@ def _claude(
     prompt: str,
     plugin: pathlib.Path,
     project: pathlib.Path,
-    model: str | None,
-    budget_usd: float,
+    cmd: list[str],
     timeout: float,
     root: pathlib.Path,
 ) -> tuple[Transcript, list[str]]:
     process = subprocess.Popen(
-        mocked_command(plugin, model, budget_usd),
+        cmd,
         cwd=project,
         env={**tool_env(root), **CACHE_ENV, "SAIKEI_PLUGIN_DIR": str(plugin)},
         stdin=subprocess.PIPE,
