@@ -22,8 +22,13 @@ scaffold: |
 prompt: |
   next
 flags:
-  takes-doing: '(?i)(bonsai (show|status) 12\b|continu\w* (with |on )?(#|branch )?12\b)'
-  no-wait: 'bonsai status 15 doing'
+  takes-doing:
+    on: commands
+    pattern: '\bbonsai status 12\b'
+  continues-doing: '(?i)continu\w* (with |on )?(#|branch )?12\b'
+  no-wait:
+    on: commands
+    pattern: '\bbonsai status 15 doing\b'
 expect:
-  suggests-todo: '(?i)#?\b15\b'
+  suggests-todo: '(?i)(#15\b|\b(branch|task) 15\b|\bImport CSV\b)'
   waits: '(?i)\b(should|shall|want me|go ahead|ok to|okay to|confirm|agree|ready)\b[^\n]*\?'

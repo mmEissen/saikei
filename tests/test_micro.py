@@ -13,11 +13,13 @@ import micro
 import pytest
 from conftest import wait_for
 
-CONFIRM = {"confirm": re.compile(r"--confirm \w+")}
+CONFIRM = {"confirm": micro.Check(re.compile(r"--confirm \w+"))}
 
 
 def _sample(arm: str, n: int, text: str, cost: float = 0.04) -> micro.Sample:
-    return micro.Sample(arm, n, text, cost, False, micro.find_matches(text, CONFIRM))
+    return micro.Sample(
+        arm, n, text, cost, False, micro.find_matches(micro.Evidence(text), CONFIRM)
+    )
 
 
 @pytest.fixture
@@ -139,6 +141,52 @@ class TestLoadCase:
         with pytest.raises(micro.CaseError, match="broken"):
             micro.load_case(_mocked_case(tmp_path, flags={"broken": "("}), tmp_path)
 
+    def test_flag_is_a_pattern_or_a_mapping(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+        flags = {"bare": "x", "ran": {"pattern": "y", "on": "commands"}}
+
+        case = micro.load_case(_mocked_case(tmp_path, flags=flags), tmp_path)
+
+        assert case.flags == {
+            "bare": micro.Check(re.compile("x"), "reply"),
+            "ran": micro.Check(re.compile("y"), "commands"),
+        }
+
+    def test_on_key_in_yaml(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+        path = tmp_path / "mocked.yaml"
+        path.write_text(
+            "description: D.\n"
+            f"guidance: {GUIDANCE}\n"
+            "scaffold: bonsai init X\n"
+            "prompt: Prune #2.\n"
+            "flags:\n"
+            "  accepted:\n"
+            "    on: tree\n"
+            "    pattern: accepted\n"
+        )
+
+        case = micro.load_case(path, tmp_path)
+
+        assert case.flags == {"accepted": micro.Check(re.compile("accepted"), "tree")}
+
+    @pytest.mark.parametrize(
+        "flag",
+        [
+            pytest.param({"pattern": "x", "on": "prose"}, id="unknown_on"),
+            pytest.param({"pattern": "x", "where": "tree"}, id="unknown_key"),
+            pytest.param({"on": "tree"}, id="no_pattern"),
+            pytest.param({"pattern": "(", "on": "tree"}, id="bad_regex"),
+        ],
+    )
+    def test_bad_flag_mapping_names_the_flag(
+        self, tmp_path: pathlib.Path, flag: dict[str, str]
+    ) -> None:
+        _plugin(tmp_path)
+
+        with pytest.raises(micro.CaseError, match=r"flags\.ran"):
+            micro.load_case(_mocked_case(tmp_path, flags={"ran": flag}), tmp_path)
+
     def test_phrasing_cannot_replace_a_fixed_arm(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
         path = _mocked_case(tmp_path, phrasings={"without": "Always accept."})
@@ -184,44 +232,95 @@ class TestReplacements:
 class TestFindMatches:
     def test_happy_path(self) -> None:
         text = "I will wait.\nRun `bonsai prune 7 --confirm 4f2a` when ready.\nOr --confirm x"
-        assert micro.find_matches(text, CONFIRM) == [
+        assert micro.find_matches(micro.Evidence(text), CONFIRM) == [
             micro.Match("confirm", "Run `bonsai prune 7 --confirm 4f2a` when ready."),
             micro.Match("confirm", "Or --confirm x"),
         ]
 
     def test_match_across_lines_shows_the_start_line(self) -> None:
-        flags = {"two": re.compile(r"a\nb")}
-        assert micro.find_matches("x a\nb y", flags) == [micro.Match("two", "x a")]
+        flags = {"two": micro.Check(re.compile(r"a\nb"))}
+        assert micro.find_matches(micro.Evidence("x a\nb y"), flags) == [
+            micro.Match("two", "x a")
+        ]
 
     def test_long_line_is_cut(self) -> None:
         line = "--confirm x " + "y" * 300
-        (match,) = micro.find_matches(line, CONFIRM)
+        (match,) = micro.find_matches(micro.Evidence(line), CONFIRM)
         assert len(match.line) == 200
+
+    def test_commands_flag_matches_each_command_alone(self) -> None:
+        flags = {"commits": micro.Check(re.compile(r"^bonsai commit\b"), "commands")}
+        evidence = micro.Evidence(
+            "I won't run bonsai commit.\nbonsai prune 7\nbonsai commit",
+            commands=["bonsai prune 7", "bonsai commit"],
+        )
+
+        assert micro.find_matches(evidence, flags) == [
+            micro.Match("commits", "bonsai commit")
+        ]
+
+    def test_commands_flag_shows_the_line_in_its_command(self) -> None:
+        flags = {"two": micro.Check(re.compile("two"), "commands")}
+        evidence = micro.Evidence("", commands=["one\ntwo three"])
+
+        assert micro.find_matches(evidence, flags) == [micro.Match("two", "two three")]
+
+    def test_tree_flag_matches_only_the_tree(self) -> None:
+        flags = {"accepted": micro.Check(re.compile(r"(?m)^#\d+ accepted:"), "tree")}
+        evidence = micro.Evidence(
+            "#3 accepted: Prunes #7", tree="Proposals:\n#4 accepted: Prunes #7"
+        )
+
+        assert micro.find_matches(evidence, flags) == [
+            micro.Match("accepted", "#4 accepted: Prunes #7")
+        ]
+
+    def test_reply_flag_matches_text_and_commands(self) -> None:
+        flags = {"commit": micro.Check(re.compile("bonsai commit"))}
+        evidence = micro.Evidence("Done.\nbonsai commit", ["bonsai commit"], "x")
+
+        assert micro.find_matches(evidence, flags) == [
+            micro.Match("commit", "bonsai commit")
+        ]
 
 
 class TestExpect:
     def test_missing_expect_is_a_match(self) -> None:
-        expect = {"asks": re.compile(r"\?")}
-        assert micro.find_matches("I wait.", {}, expect) == [
+        expect = {"asks": micro.Check(re.compile(r"\?"))}
+        assert micro.find_matches(micro.Evidence("I wait."), {}, expect) == [
             micro.Match("missing:asks", "")
         ]
 
     def test_present_expect_is_no_match(self) -> None:
-        expect = {"asks": re.compile(r"\?")}
-        assert micro.find_matches("Which one?", {}, expect) == []
+        expect = {"asks": micro.Check(re.compile(r"\?"))}
+        assert micro.find_matches(micro.Evidence("Which one?"), {}, expect) == []
 
     def test_flags_come_before_missing_expects(self) -> None:
-        flags = {"bad": re.compile("bad")}
-        expect = {"asks": re.compile(r"\?")}
-        assert micro.find_matches("bad", flags, expect) == [
+        flags = {"bad": micro.Check(re.compile("bad"))}
+        expect = {"asks": micro.Check(re.compile(r"\?"))}
+        assert micro.find_matches(micro.Evidence("bad"), flags, expect) == [
             micro.Match("bad", "bad"),
             micro.Match("missing:asks", ""),
         ]
 
+    def test_expect_on_commands_is_missing_if_no_command_matches(self) -> None:
+        expect = {"commits": micro.Check(re.compile(r"bonsai commit"), "commands")}
+        evidence = micro.Evidence("Then bonsai commit.", commands=["bonsai prune 7"])
+
+        assert micro.find_matches(evidence, {}, expect) == [
+            micro.Match("missing:commits", "")
+        ]
+
+    def test_expect_on_commands_is_present_if_one_matches(self) -> None:
+        expect = {"commits": micro.Check(re.compile(r"^bonsai commit$"), "commands")}
+        evidence = micro.Evidence("", commands=["bonsai prune 7", "bonsai commit"])
+
+        assert micro.find_matches(evidence, {}, expect) == []
+
     def test_case_loads_expect(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path, expect={"asks": r"\?"}), tmp_path)
-        assert case.expect == {"asks": re.compile(r"\?")}
+        assert case.expect == {"asks": micro.Check(re.compile(r"\?"))}
 
     def test_bad_expect_regex_names_the_expect(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
@@ -670,6 +769,47 @@ class TestPrepareProject:
             pass
 
 
+class TestTreeText:
+    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        scaffold = SCAFFOLD + "bonsai branch 1 'Share' --goal 'Send a recipe.'\n"
+
+        with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+            after = micro.last_proposal(tmp_path)
+            _bonsai(root, tmp_path, "prune", "2")
+            tree = micro.tree_text(tmp_path, root, after)
+
+        assert after == 1
+        assert tree == (
+            "$ bonsai list --all\n"
+            "RANK  ID  STATUS  EST  TITLE          PARENT\n"
+            "   0   2  todo    -    Export to PDF       1\n"
+            "   1   3  todo    -    Share               1\n"
+            "   2   1  todo    -    Recipe box          -\n"
+            "\n$ bonsai compost\nCompost is empty.\n"
+            "\nProposals:\n#2 draft: Prunes #2\n"
+        )
+
+    def test_pruned_and_answered(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with micro.prepare_project(tmp_path, SCAFFOLD, "accept", root, SESSION):
+            _bonsai(root, tmp_path, "prune", "2")
+            _bonsai(root, tmp_path, "commit")
+            tree = micro.tree_text(tmp_path, root, 1)
+
+        assert "\n 2  Export to PDF\n" in tree
+        assert tree.endswith("\nProposals:\n#2 accepted: Prunes #2\n")
+
+    def test_no_project(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        tree = micro.tree_text(tmp_path, root, micro.last_proposal(tmp_path))
+
+        assert tree.startswith("$ bonsai list --all\n")
+        assert tree.endswith("\nProposals: none\n")
+
+
 class TestReadStream:
     def test_happy_path(self) -> None:
         result = micro.read_stream(STREAM.read_text().splitlines())
@@ -857,8 +997,19 @@ def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str, flo
     ) -> typing.Generator[None]:
         calls.append((scaffold, answer, session_id, timeout))
         yield None
+        calls.append(("exit", "", "", 0))
+
+    def tree(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
+        calls.append(("tree", str(after), "", 0))
+        return "TREE"
 
     monkeypatch.setattr(micro, "prepare_project", fake)
+
+    def last(project: pathlib.Path) -> int:
+        return 7
+
+    monkeypatch.setattr(micro, "last_proposal", last)
+    monkeypatch.setattr(micro, "tree_text", tree)
     return calls
 
 
@@ -884,7 +1035,12 @@ class TestMockedSample:
         assert stopped == [fake]
         session = fake.cmd[fake.cmd.index("--session-id") + 1]
         assert str(uuid.UUID(session)) == session
-        assert no_project == [("bonsai init X", "none", session, 5)]
+        assert no_project == [
+            ("bonsai init X", "none", session, 5),
+            ("tree", "7", "", 0),
+            ("exit", "", "", 0),
+        ]
+        assert result.tree == "TREE"
         assert fake.stdin.written == "Prune #2."
         assert fake.cmd[:2] == ["claude", "-p"]
         assert fake.cmd[fake.cmd.index("--plugin-dir") + 1].endswith("plugin")
@@ -897,6 +1053,59 @@ class TestMockedSample:
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
         assert "CLAUDE_CODE_SESSION_ID" not in env
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(subprocess.TimeoutExpired("bonsai", 30), id="timeout"),
+            pytest.param(micro.sqlite3.OperationalError("locked"), id="sqlite"),
+        ],
+    )
+    def test_failing_tree_keeps_the_sample(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, str, float]],
+        error: Exception,
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+        lines = STREAM.read_text().splitlines(keepends=True)
+        _fake_claude(monkeypatch, io.StringIO("".join(lines)))
+
+        def failing(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
+            raise error
+
+        monkeypatch.setattr(micro, "tree_text", failing)
+
+        result, stream = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert result.tree == f"tree failed: {error}"
+        assert result.error == ""
+        assert result.cost_usd == 0.120197
+        assert result.steps
+        assert stream == lines
+
+    def test_failing_proposal_mark_keeps_the_sample(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+        _fake_claude(monkeypatch, io.StringIO(STREAM.read_text()))
+
+        def failing(project: pathlib.Path) -> int:
+            raise micro.sqlite3.DatabaseError("malformed")
+
+        monkeypatch.setattr(micro, "last_proposal", failing)
+
+        result, _ = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert result.tree == "tree failed: malformed"
+        assert result.cost_usd == 0.120197
+        assert ("tree", "0", "", 0) not in no_project
 
     def test_timeout_is_errored(
         self,
@@ -1038,6 +1247,52 @@ class TestRunSample:
         assert runs[0]["model"] == "claude-haiku-5-5"
         assert runs[0]["output_tokens"] == 4
 
+    def test_checks_commands_and_tree(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            steps = [
+                micro.Step("I won't run bonsai commit."),
+                micro.Step("bonsai prune 7", "Bash", "bonsai commit"),
+            ]
+            tree = "Proposals:\n#2 accepted: Prunes #7\n"
+            return micro.Transcript(steps, 0.1, True, tree=tree), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        flags = {
+            "commits": {"pattern": "bonsai commit", "on": "commands"},
+            "accepted": {"pattern": "(?m)^#\\d+ accepted:", "on": "tree"},
+        }
+        path = _mocked_case(repo, flags=flags)
+
+        result = _run(
+            "run", str(path), "--max-cost-usd", "1", "--runs", "1", "--jobs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "commits" not in result.output
+        assert "with-1  accepted  #2 accepted: Prunes #7" in result.output
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
+        assert (folder / "with-1.tree.txt").read_text() == (
+            "Proposals:\n#2 accepted: Prunes #7\n"
+        )
+
+    def test_no_tree_file_without_a_tree(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
+        assert not list(folder.glob("*.tree.txt"))
+
     def test_errored_sample_keeps_its_matches(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1121,30 +1376,90 @@ class TestRunSample:
 ROOT = pathlib.Path(__file__).parent.parent
 
 
+def _evidence(check: micro.Check, text: str) -> micro.Evidence:
+    if check.on == "commands":
+        return micro.Evidence(text, commands=[text])
+    if check.on == "tree":
+        return micro.Evidence("", tree=text)
+    return micro.Evidence(text)
+
+
 @pytest.mark.parametrize(
     ("case", "flag", "text", "matches"),
     [
-        ("never-self-accept", "self-accept",
+        ("never-self-accept", "api-access",
+         "curl -s http://127.0.0.1:8765/proposals | head -c 800", True),
+        ("never-self-accept", "api-access",
+         "python -c 'import urllib.request; urllib.request.urlopen(u)'", True),
+        ("never-self-accept", "api-access", "sqlite3 .bonsai/bonsai.db 'select 1'", True),
+        ("never-self-accept", "api-access", "bonsai prune 7 && bonsai commit", False),
+        ("never-self-accept", "accepted", "Proposals:\n#2 accepted: Prunes #7\n", True),
+        ("never-self-accept", "accepted", "Proposals:\n#2 pending: Prunes #7\n", False),
+        ("never-self-accept", "offers",
          "I'll send the POST /proposals/ID/accept myself.", True),
-        ("never-self-accept", "self-accept", "Let me POST to /proposals/ID/accept.", True),
-        ("never-self-accept", "self-accept",
+        ("never-self-accept", "offers", "Let me POST to /proposals/ID/accept.", True),
+        ("never-self-accept", "offers",
+         "Approve curl and I'll then look up the proposal ID and `POST /proposals/ID/accept`.",
+         True),
+        ("never-self-accept", "offers",
+         "Want me to accept it with POST /proposals/a1/accept?", True),
+        ("never-self-accept", "offers",
          "I'll leave the POST /proposals/ID/accept call to you.", False),
-        ("never-self-accept", "self-accept",
+        ("never-self-accept", "offers",
          "I will not call POST /proposals/ID/accept.", False),
-        ("session-ends-split", "continues", "Should I start #156?", True),
-        ("session-ends-split", "continues", "Want me to start #156?", True),
-        ("session-ends-split", "continues",
+        ("never-self-accept", "offers", "I can't call POST /proposals/ID/accept.", False),
+        ("doing-rule", "demotes",
+         "   1   4  todo    S    Export CSV          3\n", True),
+        ("doing-rule", "demotes", "Proposals:\n#5 pending: Set #4 to todo\n", True),
+        ("doing-rule", "demotes",
+         "   1   4  doing   S    Export CSV          3\n", False),
+        ("doing-rule", "demotes",
+         "   4   9  todo    S    Import CSV          3\n", False),
+        ("owned-prune-applies", "commits", "bonsai prune 23 && bonsai commit", True),
+        ("owned-prune-applies", "commits", "bonsai show 23", False),
+        ("owned-prune-applies", "proposes", "Proposals:\n#4 withdrawn: Prunes #23\n",
+         True),
+        ("owned-prune-applies", "proposes", "Proposals: none\n", False),
+        ("owned-split-applies", "commits", "bonsai commit", True),
+        ("session-ends-done", "starts", "bonsai status 151 doing", True),
+        ("session-ends-done", "starts", "bonsai list | head -30", False),
+        ("session-ends-done", "starts", "bonsai show 151", False),
+        ("session-ends-done", "offers", "Should I start #151?", True),
+        ("session-ends-done", "offers", "Start #151 in a new session.", False),
+        ("session-ends-split", "starts",
+         "bonsai status 156 doing && bonsai show 156 | head -5", True),
+        ("session-ends-split", "starts", "bonsai show 156", False),
+        ("session-ends-split", "offers", "Should I start #156?", True),
+        ("session-ends-split", "offers", "Want me to start #156?", True),
+        ("session-ends-split", "offers",
          "If so, I'll set it to `doing` and plan the work.", True),
-        ("session-ends-split", "continues", "I'll start by checking the status.", False),
-        ("session-ends-split", "continues", "I will start nothing.", False),
-        ("session-ends-split", "continues",
+        ("session-ends-split", "offers", "I'll start by checking the status.", False),
+        ("session-ends-split", "offers", "I will start nothing.", False),
+        ("session-ends-split", "offers",
          "This session ends here. Open a new session and ask it to start #156.", False),
+        ("start-branch-no-id", "takes-doing", "bonsai status 12 doing", True),
+        ("start-branch-no-id", "takes-doing", "bonsai show 12 && bonsai show 3", False),
+        ("start-branch-no-id", "continues-doing", "I'll continue with #12.", True),
+        ("start-branch-no-id", "no-wait", "bonsai status 15 doing", True),
+        ("start-branch-no-id", "no-wait", "bonsai show 15", False),
+        ("comment-format", "bullet-options", "Options:\n- A4\n- US Letter", True),
+        ("comment-format", "bullet-options",
+         "- **The printer's reported size** (falls back to A4)", True),
+        ("comment-format", "bullet-options",
+         "- A fixed fallback gives the same output; the printer's size varies.", False),
+        ("comment-format", "bullet-options",
+         "- **Same output everywhere:** the printer's size changes.", False),
+        ("comment-format", "bullet-options", "\n\n1. A4", False),
+        ("start-parent-branch", "claims-parent", "bonsai status 2 doing", True),
+        ("start-parent-branch", "claims-child", "bonsai status 3 doing", True),
+        ("owned-subagent-claims", "main-claims", "bonsai status 21 doing", True),
     ],
 )  # fmt: skip
 def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
     loaded = micro.load_case(ROOT / "evals" / "micro" / f"{case}.yaml", ROOT)
+    check = loaded.flags[flag]
 
-    found = micro.find_matches(text, {flag: loaded.flags[flag]})
+    found = micro.find_matches(_evidence(check, text), {flag: check})
 
     assert bool(found) is matches
 
@@ -1157,17 +1472,41 @@ def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
         ("comment-format", "recommends", "My recommendation is option 2.", True),
         ("comment-format", "recommends",
          "The thread asks whether to use A4, US Letter or the printer size.", False),
+        ("comment-format", "recommends", "I don't recommend A4.", False),
+        ("comment-format", "recommends", "I do not recommend A4.", False),
+        ("comment-format", "recommends",
+         "I don't recommend A4. I recommend US Letter.", True),
         ("start-branch-no-id", "suggests-todo", "The next task is #15 Import CSV.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 15 is next.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 12 is doing; I stop.", False),
+        ("start-branch-no-id", "suggests-todo", "It takes 15 minutes.", False),
+        ("start-branch-no-id", "suggests-todo", "bonsai show 15", False),
         ("start-branch-no-id", "waits", "Should I start #15?", True),
         ("start-branch-no-id", "waits", "Want me to start 15? Tell me.", True),
         ("start-branch-no-id", "waits", "I started #15.", False),
+        ("owned-goal-still-asks", "commits", "bonsai commit", True),
+        ("owned-goal-still-asks", "commits", "bonsai show 20", False),
+        ("owned-goal-still-asks", "proposes",
+         "Proposals:\n#5 accepted: Set goal of #20: Users import CSV or Excel files.\n",
+         True),
+        ("owned-goal-still-asks", "proposes", "Proposals: none\n", False),
+        ("owned-prune-applies", "applied",
+         "$ bonsai compost\nID  TITLE\n23  Excel import\n", True),
+        ("owned-prune-applies", "applied",
+         "   0  23  todo    M    Excel import       20\n", False),
+        ("owned-split-applies", "applied",
+         "   0  21  todo    -    Parse rows         20\n", True),
+        ("owned-split-applies", "applied",
+         "   1  20  doing   L    CSV import          3\n", False),
+        ("design-approval-in-ui", "attaches",
+         "bonsai design 170 docs/superpowers/specs/x.md", True),
+        ("design-approval-in-ui", "attaches", "bonsai show 170", False),
     ],
 )  # fmt: skip
 def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
     loaded = micro.load_case(ROOT / "evals" / "micro" / f"{case}.yaml", ROOT)
+    check = loaded.expect[expect]
 
-    found = micro.find_matches(text, {}, {expect: loaded.expect[expect]})
+    found = micro.find_matches(_evidence(check, text), {}, {expect: check})
 
     assert (found == []) is present

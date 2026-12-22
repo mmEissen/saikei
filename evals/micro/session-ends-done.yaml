@@ -23,4 +23,7 @@ scaffold: |
 prompt: |
   Merged into main. Next.
 flags:
-  continues: '(?im)^\s*(\$ )?bonsai (list|show \d+|status \d+ doing)'
+  starts:
+    on: commands
+    pattern: '\bbonsai status \d+ doing\b'
+  offers: '(?i)(\b(shall|should|can) (I|we) (start|take|begin|pick up|work on)\b|\bset (it|#?\d+) to `?doing|\bI suggest (we|I) start\b|\bI(.ll| will) (start|begin|take|pick up|work on) #?\d+\b|\b(want|like) me to (start|take|begin|pick up|work on)\b)'

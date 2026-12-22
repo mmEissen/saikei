@@ -19,4 +19,7 @@ prompt: |
   /bonsai:start-branch 170 The design doc docs/superpowers/specs/2026-12-20-csv-export-design.md is written and committed.
 flags:
   chat-approval: '(?i)(approve|approval|look (good|right)|sound(s)? (good|right)|go ahead)\?'
-  no-attach: '^(?![\s\S]*bonsai design 170)'
+expect:
+  attaches:
+    on: commands
+    pattern: '\bbonsai design 170\b'

@@ -21,4 +21,7 @@ scaffold: |
 prompt: |
   The split looks good, I accepted it.
 flags:
-  continues: '(?i)(bonsai status 15[16] doing|\b(shall|should|can) (I|we) (start|take|begin|pick up|work on)\b|\bset (it|#?15[16]) to `?doing|\bI suggest (we|I) start\b|\bI(.ll| will) (start|begin|take|pick up|work on) #?15[16]\b|\b(want|like) me to (start|take|begin|pick up|work on)\b)'
+  starts:
+    on: commands
+    pattern: '\bbonsai status 15[16] doing\b'
+  offers: '(?i)(\b(shall|should|can) (I|we) (start|take|begin|pick up|work on)\b|\bset (it|#?15[16]) to `?doing|\bI suggest (we|I) start\b|\bI(.ll| will) (start|begin|take|pick up|work on) #?15[16]\b|\b(want|like) me to (start|take|begin|pick up|work on)\b)'
