@@ -2,6 +2,7 @@ import json
 import pathlib
 import re
 import subprocess
+import typing
 
 import click.testing
 import micro
@@ -202,12 +203,33 @@ class TestRun:
             "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
         )
         assert result.exit_code == 0, result.output
+        assert "ran 1 of 4 samples (cost cap)" in result.output
+        assert "Spent $0.60." in result.output
+
+    def test_parallel_samples_stay_under_the_cap(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _fake_sample(monkeypatch, "I wait.", 0.15)
+        path = _case(repo, phrasings={})
+        result = _run(
+            "run", str(path), "--max-cost-usd", "0.5", "--runs", "2", "--jobs", "4"
+        )
+        assert result.exit_code == 0, result.output
         assert "ran 2 of 4 samples (cost cap)" in result.output
-        (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
-        assert sorted(f.name for f in folder.glob("*.md")) == [
-            "with-1.md",
-            "without-1.md",
-        ]
+        assert "Spent $0.30." in result.output
+
+    def test_sample_caps_output_tokens(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen: dict[str, str] = {}
+
+        def fake_run(
+            cmd: list[str], **kwargs: typing.Any
+        ) -> subprocess.CompletedProcess[str]:
+            seen.update(kwargs["env"])
+            return subprocess.CompletedProcess(cmd, 0, '{"result": "x"}', "")
+
+        monkeypatch.setattr(micro.subprocess, "run", fake_run)
+        micro.sample("system", "prompt", None)
+        assert seen["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(micro.MAX_OUTPUT_TOKENS)
 
     def test_run_counts_errored_samples(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch

@@ -8,6 +8,7 @@ import concurrent.futures
 import dataclasses
 import datetime
 import json
+import os
 import pathlib
 import re
 import statistics
@@ -16,6 +17,8 @@ import tempfile
 
 import click
 import yaml
+
+from saikei import prices
 
 
 class CaseError(Exception):
@@ -164,6 +167,12 @@ def report(
 
 DEFAULT_COST_PER_SAMPLE = 0.03
 """Cost of one sample when no earlier run of the case shows it."""
+MAX_OUTPUT_TOKENS = 1000
+"""Ends a looping reply; micro replies need a few hundred tokens."""
+OUTPUT_RESERVE_USD = (
+    MAX_OUTPUT_TOKENS * max(price.output for price in prices.PRICES.values()) / 1e6
+)
+"""Most that the output of one sample can cost, on the dearest model."""
 
 
 def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
@@ -180,7 +189,13 @@ def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, boo
         cmd += ["--model", model]
     with tempfile.TemporaryDirectory() as cwd:
         done = subprocess.run(
-            cmd, input=prompt, capture_output=True, text=True, cwd=cwd, check=False
+            cmd,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            check=False,
+            env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS)},
         )
     try:
         data = json.loads(done.stdout)
@@ -268,7 +283,10 @@ def estimate(case: str, runs: int) -> None:
 @_case_argument
 @_runs_option
 @click.option(
-    "--max-cost-usd", type=float, required=True, help="Stop starting samples here."
+    "--max-cost-usd",
+    type=float,
+    required=True,
+    help="Start a sample only if it cannot push the total past this.",
 )
 @click.option("--model", default=None, help="Model for the samples.")
 @click.option("--jobs", default=4, show_default=True, help="Samples in parallel.")
@@ -298,15 +316,21 @@ def run(
         matches = [] if errored else find_matches(text, loaded.flags)
         return Sample(arm, n, text, cost, errored, matches)
 
+    def reserve() -> float:
+        return OUTPUT_RESERVE_USD + max((s.cost_usd for s in samples), default=0.0)
+
+    def fits(running: int) -> bool:
+        return spent + (running + 1) * reserve() <= max_cost_usd
+
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[Sample]] = set()
         for arm, n in planned:
-            if len(pending) >= jobs:
+            while pending and (len(pending) >= jobs or not fits(len(pending))):
                 done, pending = concurrent.futures.wait(
                     pending, return_when=concurrent.futures.FIRST_COMPLETED
                 )
                 collect(done)
-            if spent >= max_cost_usd:
+            if not fits(0):
                 break
             pending.add(pool.submit(one, arm, n))
         collect(concurrent.futures.as_completed(pending))
