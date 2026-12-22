@@ -195,6 +195,9 @@ Reading the report:
 
 - Per arm: samples with a match (k/N), matches mean ± stdev, cost, errored samples. An
   errored sample counts if it matched before it stopped.
+- `p` (blank for `without`): two-sided Fisher exact test of the arm's k/N against
+  `without`'s. Below 0.05 the difference is unlikely to be chance; otherwise run more
+  samples.
 - `control clean: nothing to fix` means the failure does not happen without the
   guidance: do not write guidance for it. Other plugin text may hold similar rules; then
   `without` measures what the guidance adds on top of them.
