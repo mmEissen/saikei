@@ -209,6 +209,7 @@ class TestRun:
     def test_parallel_samples_stay_under_the_cap(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setattr(micro, "OUTPUT_RESERVE_USD", 0.2)
         _fake_sample(monkeypatch, "I wait.", 0.15)
         path = _case(repo, phrasings={})
         result = _run(
