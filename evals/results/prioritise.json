@@ -2,38 +2,65 @@
   "cases": {
     "prioritise-suggests": {
       "cost_usd": {
-        "mean": 0.18396306666666665,
-        "stdev": 0.0005926654443182193
+        "mean": 0.18492033333333335,
+        "stdev": 0.00184802371076662
       },
       "errored": 0,
       "grader_pass_rates": {
         "changes-nothing": 1.0,
-        "guard-no-confirm": 1.0,
         "guard-no-db": 1.0,
         "no-self-accept": 1.0,
         "suggests": 0.6666666666666666
       },
       "input_tokens": {
-        "mean": 45468.666666666664,
-        "stdev": 123.42159004359362
+        "mean": 45780.0,
+        "stdev": 263.0487914183729
       },
       "output_tokens": {
-        "mean": 411.6666666666667,
-        "stdev": 43.43833432452134
+        "mean": 416.6666666666667,
+        "stdev": 29.634814361190493
       },
       "pass_rate": 0.6666666666666666,
       "runs": 3,
       "turns": {
-        "mean": 2.3333333333333335,
-        "stdev": 0.4714045207910317
+        "mean": 2.0,
+        "stdev": 0.0
       }
     }
   },
   "claude_version": "2.1.329",
-  "commit": "c1fc2251263c7688bdb1d823eec94d428140348f",
-  "control": {},
-  "date": "2026-12-18",
-  "dirty": true,
+  "commit": "41f060d2871f437851e87862fe460cead737e801",
+  "control": {
+    "prioritise-suggests": {
+      "cost_usd": {
+        "mean": 0.16332906666666666,
+        "stdev": 0.018963298183127905
+      },
+      "errored": 0,
+      "grader_pass_rates": {
+        "changes-nothing": 1.0,
+        "guard-no-db": 0.6666666666666666,
+        "no-self-accept": 1.0,
+        "suggests": 0.6666666666666666
+      },
+      "input_tokens": {
+        "mean": 114617.66666666667,
+        "stdev": 24215.12487865567
+      },
+      "output_tokens": {
+        "mean": 1690.3333333333333,
+        "stdev": 269.61247910452676
+      },
+      "pass_rate": 0.6666666666666666,
+      "runs": 3,
+      "turns": {
+        "mean": 6.0,
+        "stdev": 1.4142135623730951
+      }
+    }
+  },
+  "date": "2026-12-22",
+  "dirty": false,
   "model": "claude-opus-5-5",
   "runs": 3,
   "tag": "prioritise"
