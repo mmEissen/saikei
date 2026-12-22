@@ -319,6 +319,9 @@ OUTPUT_RESERVE_USD = (
 CACHE_ENV = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
 """Cache writes for 5 minutes, not 1 hour: a run is over in minutes, and a 1-hour
 write costs 2× input, a 5-minute one 1.25×."""
+NO_BUNDLED_SKILLS_ENV = {"CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1"}
+"""Drops Claude Code's own skills from a mocked sample's skill listing: their entries
+come after the per-sample environment, so no sample reads them from another's cache."""
 
 
 def sample(
@@ -708,7 +711,12 @@ def _claude(
     process = subprocess.Popen(
         mocked_command(plugin, model, budget_usd),
         cwd=project,
-        env={**tool_env(root), **CACHE_ENV, "SAIKEI_PLUGIN_DIR": str(plugin)},
+        env={
+            **tool_env(root),
+            **CACHE_ENV,
+            **NO_BUNDLED_SKILLS_ENV,
+            "SAIKEI_PLUGIN_DIR": str(plugin),
+        },
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
