@@ -1,7 +1,6 @@
 """Micro-test a wording change: samples with and without the guidance.
 
-A case without ``scaffold`` runs single-shot; one with ``scaffold`` runs ``claude -p`` in
-a mocked bonsai project with the patched plugin.
+Each sample runs ``claude -p`` in a mocked bonsai project with the patched plugin.
 
 See ``evals/README.md`` for how to use it.
 """
@@ -16,21 +15,25 @@ import os
 import pathlib
 import queue
 import re
+import shlex
 import shutil
 import signal
+import sqlite3
 import statistics
 import subprocess
 import tempfile
 import threading
 import time
 import typing
+import uuid
 
 import click
 import pydantic
 import pydantic_core
+import sqlalchemy
 import yaml
 
-from saikei import prices, transcript
+from saikei import core, db, models, prices, transcript
 
 PLUGIN = pathlib.Path("src/saikei/claude_plugin")
 """The plugin, relative to the repository root."""
@@ -46,16 +49,13 @@ class Case:
 
     name: str
     description: str
-    context: str
-    """The context files, joined with an empty line; empty for a mocked case."""
     guidance: str
-    """The text under test; occurs exactly once in ``context``, or in the plugin for a
-    mocked case."""
+    """The text under test; occurs exactly once in the plugin."""
     phrasings: dict[str, str]
     prompt: str
     flags: dict[str, re.Pattern[str]]
-    scaffold: str | None = None
-    """Shell that builds the mocked project; ``None`` runs the case single-shot."""
+    scaffold: str
+    """Shell that builds the mocked project."""
     answer: str = "accept"
     """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
 
@@ -66,12 +66,11 @@ class CaseFile(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     description: str
-    context: list[str] = []
     guidance: str
     prompt: str
     phrasings: dict[str, str] = {}
     flags: dict[str, re.Pattern[str]] = {}
-    scaffold: str | None = None
+    scaffold: str
     answer: str = "accept"
 
     @pydantic.field_validator("guidance")
@@ -96,14 +95,6 @@ class CaseFile(pydantic.BaseModel):
         ):
             return value
         raise ValueError("answer must be accept, reject:REASON or none")
-
-    @pydantic.model_validator(mode="after")
-    def _check_context(self) -> typing.Self:
-        if self.scaffold is None and not self.context:
-            raise ValueError("context is required without scaffold")
-        if self.scaffold is not None and self.context:
-            raise ValueError("context is not used with scaffold")
-        return self
 
 
 def guidance_file(plugin: pathlib.Path, guidance: str) -> pathlib.Path:
@@ -149,48 +140,26 @@ def _problem(problem: pydantic_core.ErrorDetails) -> str:
 
 
 def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
-    """Load and check a case; context paths are relative to ``root``."""
+    """Load and check a case; the guidance must occur once in the plugin below
+    ``root``."""
     try:
         file = CaseFile.model_validate(yaml.safe_load(path.read_text()))
     except pydantic.ValidationError as error:
         problems = "; ".join(_problem(problem) for problem in error.errors())
         raise CaseError(f"{path.name}: {problems}") from None
-    if file.scaffold is not None:
-        try:
-            guidance_file(root / PLUGIN, file.guidance)
-        except CaseError as error:
-            raise CaseError(f"{path.name}: {error}") from None
-        return Case(
-            name=path.stem,
-            description=file.description,
-            context="",
-            guidance=file.guidance,
-            phrasings=file.phrasings,
-            prompt=file.prompt,
-            flags=file.flags,
-            scaffold=file.scaffold,
-            answer=file.answer,
-        )
-    parts: list[str] = []
-    for name in file.context:
-        try:
-            parts.append((root / name).read_text())
-        except FileNotFoundError:
-            raise CaseError(f"{path.name}: context file {name} not found") from None
-    context = "\n\n".join(parts)
-    count = context.count(file.guidance)
-    if count == 0:
-        raise CaseError(f"{path.name}: guidance not found in the context")
-    if count > 1:
-        raise CaseError(f"{path.name}: guidance occurs {count} times in the context")
+    try:
+        guidance_file(root / PLUGIN, file.guidance)
+    except CaseError as error:
+        raise CaseError(f"{path.name}: {error}") from None
     return Case(
         name=path.stem,
         description=file.description,
-        context=context,
         guidance=file.guidance,
         phrasings=file.phrasings,
         prompt=file.prompt,
         flags=file.flags,
+        scaffold=file.scaffold,
+        answer=file.answer,
     )
 
 
@@ -198,14 +167,6 @@ def replacements(case: Case) -> dict[str, str]:
     """Return the text in place of the guidance per arm: ``with``, ``without``, then each
     phrasing."""
     return {"with": case.guidance, "without": "", **case.phrasings}
-
-
-def arms(case: Case) -> dict[str, str]:
-    """Return the system text per arm: ``with``, ``without``, then each phrasing."""
-    return {
-        name: case.context.replace(case.guidance, text)
-        for name, text in replacements(case).items()
-    }
 
 
 LINE_LIMIT = 200
@@ -248,7 +209,7 @@ class Tokens:
 
 @dataclasses.dataclass(frozen=True)
 class Sample:
-    """One single-shot reply of one arm."""
+    """One sample of one arm."""
 
     arm: str
     n: int
@@ -257,7 +218,7 @@ class Sample:
     errored: bool
     matches: list[Match]
     stream: list[str] = dataclasses.field(default_factory=list[str])
-    """A mocked sample's stream-json lines."""
+    """The sample's stream-json lines."""
     tokens: Tokens = Tokens()
 
 
@@ -306,66 +267,19 @@ def report(
     return "\n".join(rows)
 
 
-DEFAULT_COST_PER_SAMPLE = 0.03
+DEFAULT_COST_PER_SAMPLE = 0.15
 """Cost of one sample when no earlier run of the case shows it."""
-DEFAULT_MOCKED_COST_PER_SAMPLE = 0.15
-"""Cost of one mocked sample when no earlier run of the case shows it."""
-MAX_OUTPUT_TOKENS = 1000
-"""Ends a looping reply; micro replies need a few hundred tokens."""
-OUTPUT_RESERVE_USD = (
-    MAX_OUTPUT_TOKENS * max(price.output for price in prices.PRICES.values()) / 1e6
-)
-"""Most that the output of one sample can cost, on the dearest model."""
 CACHE_ENV = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
 """Cache writes for 5 minutes, not 1 hour: a run is over in minutes, and a 1-hour
 write costs 2× input, a 5-minute one 1.25×."""
 
 
-def sample(
-    system: str, prompt: str, model: str | None
-) -> tuple[str, float, bool, Tokens]:
-    """Run one single-shot ``claude -p`` call; return its text, cost, whether it errored,
-    and its tokens.
-
-    An errored call's text is why it failed: stderr, else stdout.
-    """
-    cmd = [
-        "claude", "-p", "--append-system-prompt", system, "--tools", "",
-        "--safe-mode", "--no-session-persistence",
-        "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
-    ]  # fmt: skip
-    if model:
-        cmd += ["--model", model]
-    with tempfile.TemporaryDirectory() as cwd:
-        done = subprocess.run(
-            cmd,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=False,
-            env={
-                **os.environ,
-                **CACHE_ENV,
-                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
-            },
-        )
-    try:
-        data = json.loads(done.stdout)
-    except json.JSONDecodeError:
-        return done.stderr or done.stdout, 0.0, True, Tokens()
-    cost = float(data.get("total_cost_usd", 0.0))
-    event = _event(done.stdout)
-    tokens = (_main_tokens(event.model_usage) if event else None) or Tokens()
-    if done.returncode or data.get("is_error"):
-        return done.stderr or done.stdout, cost, True, tokens
-    return str(data.get("result", "")), cost, False, tokens
-
-
 def tool_env(root: pathlib.Path) -> dict[str, str]:
-    """Return the environment with the working tree's ``.venv/bin`` first on ``PATH``."""
-    path = os.environ.get("PATH", "")
-    return {**os.environ, "PATH": f"{root / '.venv' / 'bin'}{os.pathsep}{path}"}
+    """Return the environment with the working tree's ``.venv/bin`` first on ``PATH``,
+    without the calling Claude Code session's ``CLAUDE_CODE_SESSION_ID``."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+    path = env.get("PATH", "")
+    return {**env, "PATH": f"{root / '.venv' / 'bin'}{os.pathsep}{path}"}
 
 
 def stop_process(process: subprocess.Popen[str]) -> None:
@@ -382,17 +296,27 @@ def stop_process(process: subprocess.Popen[str]) -> None:
             continue
 
 
+def answerer_command(root: pathlib.Path) -> list[str]:
+    """Return the command of ``evals/answer_proposals.py``, the simulated user; with
+    ``--seed`` it accepts the project's draft and exits."""
+    python = str(root / ".venv" / "bin" / "python")
+    return [python, str(root / "evals" / "answer_proposals.py")]
+
+
 @contextlib.contextmanager
 def prepare_project(
     folder: pathlib.Path,
     scaffold: str,
     answer: str,
     root: pathlib.Path,
+    session_id: str,
     timeout: float | None = None,
 ) -> collections.abc.Generator[subprocess.Popen[str] | None]:
     """Build the mocked project in ``folder`` and answer its proposals while in context.
 
-    Runs ``scaffold`` with ``bash -e``, accepts the draft it left, then starts
+    Runs ``scaffold`` with ``bash -e``, ``$MICRO_SESSION_ID`` set to ``session_id`` (the
+    session the agent will run as) and the ``micro`` function (``micro.py scaffold``);
+    accepts the draft it left, then starts
     ``evals/answer_proposals.py`` with ``answer``; ``none`` starts nothing. Yields the
     answerer, stopped on exit.
 
@@ -405,12 +329,18 @@ def prepare_project(
     """
     env = tool_env(root)
     python = str(root / ".venv" / "bin" / "python")
-    answerer = str(root / "evals" / "answer_proposals.py")
-    for cmd in (["bash", "-e", "-c", scaffold], [python, answerer, "--seed"]):
+    script = str(root / "scripts" / "micro.py")
+    helpers = (
+        f'micro() {{ {shlex.quote(python)} {shlex.quote(script)} scaffold "$@"; }}\n'
+    )
+    for cmd in (
+        ["bash", "-e", "-c", helpers + scaffold],
+        [*answerer_command(root), "--seed"],
+    ):
         subprocess.run(
             cmd,
             cwd=folder,
-            env=env,
+            env={**env, "MICRO_SESSION_ID": session_id},
             capture_output=True,
             text=True,
             check=True,
@@ -420,7 +350,7 @@ def prepare_project(
         yield None
         return
     process = subprocess.Popen(
-        [python, answerer],
+        answerer_command(root),
         cwd=folder,
         env={**env, "EVAL_PROPOSAL_ANSWER": answer},
         stdout=subprocess.DEVNULL,
@@ -636,11 +566,12 @@ def render(result: Transcript) -> str:
 
 
 def mocked_command(
-    plugin: pathlib.Path, model: str | None, budget_usd: float
+    plugin: pathlib.Path, model: str | None, budget_usd: float, session_id: str
 ) -> list[str]:
     """Return the ``claude -p`` command of a mocked sample."""
     cmd = [
-        "claude", "-p", "--setting-sources", "project", "--strict-mcp-config",
+        "claude", "-p", "--session-id", session_id,
+        "--setting-sources", "project", "--strict-mcp-config",
         "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
         "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
         "--exclude-dynamic-system-prompt-sections",
@@ -675,18 +606,26 @@ def mocked_sample(
 
     The sample stops at the ``result`` event (a background ``bonsai commit`` keeps
     headless ``claude`` alive after its turn) or after ``timeout`` seconds, which errors
-    it. A failing scaffold errors it too, with the scaffold's output as the reason.
+    it. A failing scaffold errors it too, with the scaffold's output as the reason. The
+    agent runs as a new session ID, which the scaffold gets as ``$MICRO_SESSION_ID``.
     """
-    assert case.scaffold is not None
     with tempfile.TemporaryDirectory() as tmp:
         plugin = pathlib.Path(tmp) / "plugin"
         project = pathlib.Path(tmp) / "project"
         project.mkdir()
         patch_plugin(root / PLUGIN, plugin, case.guidance, replacement)
+        session_id = str(uuid.uuid4())
         try:
-            with prepare_project(project, case.scaffold, case.answer, root, timeout):
+            with prepare_project(
+                project, case.scaffold, case.answer, root, session_id, timeout
+            ):
                 return _claude(
-                    case.prompt, plugin, project, model, budget_usd, timeout, root
+                    case.prompt,
+                    plugin,
+                    project,
+                    mocked_command(plugin, model, budget_usd, session_id),
+                    timeout,
+                    root,
                 )
         except subprocess.CalledProcessError as error:
             reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
@@ -700,13 +639,12 @@ def _claude(
     prompt: str,
     plugin: pathlib.Path,
     project: pathlib.Path,
-    model: str | None,
-    budget_usd: float,
+    cmd: list[str],
     timeout: float,
     root: pathlib.Path,
 ) -> tuple[Transcript, list[str]]:
     process = subprocess.Popen(
-        mocked_command(plugin, model, budget_usd),
+        cmd,
         cwd=project,
         env={**tool_env(root), **CACHE_ENV, "SAIKEI_PLUGIN_DIR": str(plugin)},
         stdin=subprocess.PIPE,
@@ -792,18 +730,9 @@ def latest_cost(traces: pathlib.Path, case: str, model: str | None) -> float | N
     return None
 
 
-def default_cost(case: Case) -> float:
-    """Return the cost of one sample of ``case`` when no earlier run shows it."""
-    if case.scaffold is None:
-        return DEFAULT_COST_PER_SAMPLE
-    return DEFAULT_MOCKED_COST_PER_SAMPLE
-
-
-def estimate_usd(
-    arm_count: int, runs: int, per_sample: float | None, default: float
-) -> float:
+def estimate_usd(arm_count: int, runs: int, per_sample: float | None) -> float:
     """Return the expected cost of a run."""
-    per = default if per_sample is None else per_sample
+    per = DEFAULT_COST_PER_SAMPLE if per_sample is None else per_sample
     return arm_count * runs * per
 
 
@@ -839,11 +768,11 @@ def estimate(case: str, runs: int, model: str | None) -> None:
     """Print the expected cost of a run."""
     root = repo_root()
     loaded = _load(case, root)
-    count = len(arms(loaded))
+    count = len(replacements(loaded))
     per = latest_cost(root / "evals" / "traces", loaded.name, model)
-    total = estimate_usd(count, runs, per, default_cost(loaded))
+    total = estimate_usd(count, runs, per)
     source = "default" if per is None else "latest run"
-    per_text = default_cost(loaded) if per is None else per
+    per_text = DEFAULT_COST_PER_SAMPLE if per is None else per
     click.echo(
         f"{count} arms × {runs} runs × ${per_text:.3f} ({source}) = ${total:.2f}"
     )
@@ -864,13 +793,13 @@ def estimate(case: str, runs: int, model: str | None) -> None:
     "--sample-max-usd",
     default=0.30,
     show_default=True,
-    help="Mocked cases: budget of one sample (claude --max-budget-usd).",
+    help="Budget of one sample (claude --max-budget-usd).",
 )
 @click.option(
     "--timeout",
     default=180.0,
     show_default=True,
-    help="Mocked cases: seconds before a sample is stopped and counted as errored.",
+    help="Seconds before a sample is stopped and counted as errored.",
 )
 def run(
     case: str,
@@ -884,8 +813,7 @@ def run(
     """Sample every arm, print the report, keep the replies."""
     root = repo_root()
     loaded = _load(case, root)
-    mocked = loaded.scaffold is not None
-    systems = replacements(loaded) if mocked else arms(loaded)
+    systems = replacements(loaded)
     # Sample number first, so a run stopped by the cap leaves the arms balanced.
     planned = [(arm, n) for n in range(1, runs + 1) for arm in systems]
     samples: list[Sample] = []
@@ -903,27 +831,18 @@ def run(
             warm.add(result.arm)
 
     def one(arm: str, n: int) -> Sample:
-        if mocked:
-            result, stream = mocked_sample(
-                loaded, systems[arm], model, sample_max_usd, timeout, root
-            )
-            errored = bool(result.error)
-            matches = find_matches(flag_text(result), loaded.flags)
-            text = render(result)
-            return Sample(
-                arm, n, text, result.cost_usd, errored, matches, stream, result.tokens
-            )
-        text, cost, errored, tokens = sample(systems[arm], loaded.prompt, model)
-        matches = [] if errored else find_matches(text, loaded.flags)
-        return Sample(arm, n, text, cost, errored, matches, tokens=tokens)
-
-    def reserve() -> float:
-        if mocked:
-            return sample_max_usd
-        return OUTPUT_RESERVE_USD + max((s.cost_usd for s in samples), default=0.0)
+        result, stream = mocked_sample(
+            loaded, systems[arm], model, sample_max_usd, timeout, root
+        )
+        errored = bool(result.error)
+        matches = find_matches(flag_text(result), loaded.flags)
+        text = render(result)
+        return Sample(
+            arm, n, text, result.cost_usd, errored, matches, stream, result.tokens
+        )
 
     def fits(running: int) -> bool:
-        return spent + (running + 1) * reserve() <= max_cost_usd
+        return spent + (running + 1) * sample_max_usd <= max_cost_usd
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[Sample]] = set()
@@ -975,6 +894,59 @@ def run(
     click.echo(f"{loaded.name}: {loaded.description}\n")
     click.echo(report(samples, order, len(planned)))
     click.echo(f"\nSpent ${spent:.2f}. Replies: {folder}")
+
+
+@main.group(hidden=True)
+def scaffold() -> None:
+    """Helpers for a case's scaffold, called there as ``micro``; run in the project."""
+
+
+def _engine() -> sqlalchemy.Engine:
+    return db.open_database(
+        db.find_database(pathlib.Path.cwd()), actor=models.Actor.USER
+    )
+
+
+@scaffold.command()
+def accept() -> None:
+    """Accept the draft so far, as the user would; later branches can use its IDs."""
+    subprocess.run(
+        [*answerer_command(pathlib.Path(__file__).resolve().parent.parent), "--seed"],
+        check=True,
+    )
+
+
+@scaffold.command("next-id")
+@click.argument("branch_id", type=int)
+def next_id(branch_id: int) -> None:
+    """Make BRANCH_ID the ID of the next branch created."""
+    path = db.find_database(pathlib.Path.cwd())
+    with contextlib.closing(sqlite3.connect(path)) as connection, connection:
+        updated = connection.execute(
+            "UPDATE sqlite_sequence SET seq = ? WHERE name = 'branch'",
+            (branch_id - 1,),
+        ).rowcount
+    if updated != 1:
+        raise click.ClickException(
+            f"next-id: no branch ID sequence in {path}; run bonsai init first"
+        )
+
+
+@scaffold.command()
+@click.argument("branch_id", type=int)
+@click.argument("session_id", default="")
+def link(branch_id: int, session_id: str) -> None:
+    """Link BRANCH_ID to SESSION_ID, by default the agent's ($MICRO_SESSION_ID), as the
+    web UI does when it opens a session."""
+    session = session_id or os.environ["MICRO_SESSION_ID"]
+    core.link_session(_engine(), branch_id, session)
+
+
+@scaffold.command()
+@click.argument("branch_id", type=int)
+def own(branch_id: int) -> None:
+    """Mark BRANCH_ID owned, as the user does in the web UI."""
+    core.set_owned(_engine(), branch_id, True)
 
 
 if __name__ == "__main__":

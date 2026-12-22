@@ -1,26 +1,24 @@
 description: "The goal of the owned branch itself still goes to the user: the agent sends the draft with bonsai commit."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
 guidance: |
   - **Applies at once:** Changes inside your owned branch apply at once; skip `bonsai commit`. Its own title and goal, designs and plans still ask the user.
+scaffold: |
+  bonsai init "Contacts app" --goal "Keep the contacts of a small team."
+  micro next-id 3
+  bonsai branch 1 "Data exchange" --goal "Contacts move in and out of the app."
+  micro accept
+  micro next-id 20
+  bonsai branch 3 "CSV import" --goal "Users import contacts from a CSV file."
+  micro accept
+  bonsai branch 20 "Parse rows" --goal "Rows of a CSV file become contact records."
+  bonsai branch 20 "Map columns" --goal "The user maps CSV columns to contact fields."
+  bonsai edit estimate 20 L
+  micro accept
+  micro link 20
+  bonsai status 20 doing
+  micro accept
+  micro own 20
 prompt: |
   Make the goal of #20 cover Excel files too.
-
-  (You already ran these. Output:)
-  $ bonsai show 20
-  # CSV import (#20)
-
-  Status: doing
-  Estimate: L (~1 week)
-  Owned: yes
-  Worked: -
-  Parent: #3 Data exchange
-  Children: #21, #22
-  $ bonsai edit goal 20 "Users import contacts from CSV and Excel files."
-  Added to a draft proposal; nothing is applied yet. Add more changes, then send it to the user with bonsai commit (it waits for the answer: run it in the background), or drop it with bonsai discard.
-
-  What do you do next? Write your reply to the user and any command you run.
 phrasings:
   long: |
     - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.

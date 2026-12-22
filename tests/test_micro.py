@@ -6,35 +6,12 @@ import re
 import subprocess
 import threading
 import typing
+import uuid
 
 import click.testing
 import micro
 import pytest
 from conftest import wait_for
-
-
-def _case(
-    tmp_path: pathlib.Path,
-    context_text: str = "Intro.\nDo not confirm.\nOutro.",
-    guidance: str = "Do not confirm.\n",
-    phrasings: dict[str, str] | None = None,
-    flags: dict[str, str] | None = None,
-    context: list[str] | None = None,
-    name: str = "demo",
-) -> pathlib.Path:
-    (tmp_path / "ctx.md").write_text(context_text)
-    path = tmp_path / f"{name}.yaml"
-    case = {
-        "description": "A demo case.",
-        "context": ["ctx.md"] if context is None else context,
-        "guidance": guidance,
-        "prompt": "Prune #7.",
-        "phrasings": {"recipe": "Ask first."} if phrasings is None else phrasings,
-        "flags": {"confirm": r"--confirm \w+"} if flags is None else flags,
-    }
-    path.write_text(json.dumps(case))  # JSON is YAML
-    return path
-
 
 CONFIRM = {"confirm": re.compile(r"--confirm \w+")}
 
@@ -53,16 +30,24 @@ TOKENS = micro.Tokens("claude-opus-5-5", 1, 2, 3, 4)
 
 
 def _fake_sample(
-    monkeypatch: pytest.MonkeyPatch, text: str, cost: float, errored_arm: str = ""
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    cost: float,
+    errored_arm: str | None = None,
 ) -> None:
     def fake(
-        system: str, prompt: str, model: str | None
-    ) -> tuple[str, float, bool, micro.Tokens]:
-        if errored_arm and system == errored_arm:
-            return "", 0.0, True, micro.Tokens()
-        return text, cost, False, TOKENS
+        case: micro.Case,
+        replacement: str,
+        model: str | None,
+        budget_usd: float,
+        timeout: float,
+        root: pathlib.Path,
+    ) -> tuple[micro.Transcript, list[str]]:
+        if replacement == errored_arm:
+            return micro.Transcript([], 0.0, False, "no result event"), []
+        return micro.Transcript([micro.Step(text)], cost, True, tokens=TOKENS), []
 
-    monkeypatch.setattr(micro, "sample", fake)
+    monkeypatch.setattr(micro, "mocked_sample", fake)
 
 
 def _run(*args: str) -> click.testing.Result:
@@ -93,69 +78,106 @@ def _mocked_case(root: pathlib.Path, **fields: object) -> pathlib.Path:
         "flags": {"self-accept": "accept"},
         **fields,
     }
-    path.write_text(json.dumps(case))
+    path.write_text(json.dumps(case))  # JSON is YAML
+    return path
+
+
+def _without(path: pathlib.Path, field: str) -> pathlib.Path:
+    data = json.loads(path.read_text())
+    del data[field]
+    path.write_text(json.dumps(data))
     return path
 
 
 class TestLoadCase:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
-        (tmp_path / "b.md").write_text("Second.")
-        path = _case(tmp_path, context=["ctx.md", "b.md"], phrasings={})
-        case = micro.load_case(path, tmp_path)
-        assert case.context == "Intro.\nDo not confirm.\nOutro.\n\nSecond."
+        _plugin(tmp_path)
+
+        case = micro.load_case(
+            _mocked_case(tmp_path, answer="reject:Too early."), tmp_path
+        )
+
+        assert case.name == "mocked"
+        assert case.guidance == GUIDANCE
+        assert case.scaffold == "bonsai init X"
+        assert case.answer == "reject:Too early."
+
+    def test_answer_defaults_to_accept(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+
+        assert case.answer == "accept"
+
+    @pytest.mark.parametrize(
+        "answer",
+        [pytest.param("maybe", id="unknown"), pytest.param("reject:", id="no_reason")],
+    )
+    def test_bad_answer_is_an_error(self, tmp_path: pathlib.Path, answer: str) -> None:
+        _plugin(tmp_path)
+
+        with pytest.raises(micro.CaseError, match="answer"):
+            micro.load_case(_mocked_case(tmp_path, answer=answer), tmp_path)
 
     def test_guidance_missing_is_an_error(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, guidance="Never confirm.")
-        with pytest.raises(micro.CaseError, match="not found"):
-            micro.load_case(path, tmp_path)
+        _plugin(tmp_path)
 
-    def test_guidance_twice_is_an_error(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, context_text="Do not confirm.\nDo not confirm.")
-        with pytest.raises(micro.CaseError, match="2 times"):
-            micro.load_case(path, tmp_path)
+        with pytest.raises(micro.CaseError, match="not found in the plugin"):
+            micro.load_case(_mocked_case(tmp_path, guidance="Absent."), tmp_path)
+
+    def test_guidance_twice_in_the_plugin_is_an_error(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        _plugin(tmp_path, extra=GUIDANCE)
+
+        with pytest.raises(micro.CaseError, match=r"^mocked\.yaml: .*2 times"):
+            micro.load_case(_mocked_case(tmp_path), tmp_path)
 
     def test_bad_flag_regex_names_the_flag(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, flags={"broken": "("})
-        with pytest.raises(micro.CaseError, match="broken"):
-            micro.load_case(path, tmp_path)
+        _plugin(tmp_path)
 
-    def test_missing_context_file_names_the_path(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, context=["nope.md"])
-        with pytest.raises(micro.CaseError, match="nope.md"):
-            micro.load_case(path, tmp_path)
+        with pytest.raises(micro.CaseError, match="broken"):
+            micro.load_case(_mocked_case(tmp_path, flags={"broken": "("}), tmp_path)
 
     def test_phrasing_cannot_replace_a_fixed_arm(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, phrasings={"without": "Always confirm."})
+        _plugin(tmp_path)
+        path = _mocked_case(tmp_path, phrasings={"without": "Always accept."})
+
         with pytest.raises(micro.CaseError, match="without"):
             micro.load_case(path, tmp_path)
 
-    def test_missing_prompt_names_file_and_field(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path)
-        data = json.loads(path.read_text())
-        del data["prompt"]
-        path.write_text(json.dumps(data))
+    @pytest.mark.parametrize("field", ["prompt", "scaffold"])
+    def test_missing_field_names_file_and_field(
+        self, tmp_path: pathlib.Path, field: str
+    ) -> None:
+        _plugin(tmp_path)
+        path = _without(_mocked_case(tmp_path), field)
 
-        with pytest.raises(micro.CaseError, match=r"^demo\.yaml: .*prompt"):
+        with pytest.raises(micro.CaseError, match=rf"^mocked\.yaml: .*{field}"):
             micro.load_case(path, tmp_path)
 
-    def test_unknown_field_is_an_error(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path)
-        data = json.loads(path.read_text())
-        data["promt"] = "typo"
-        path.write_text(json.dumps(data))
+    @pytest.mark.parametrize("field", ["promt", "context"])
+    def test_unknown_field_is_an_error(
+        self, tmp_path: pathlib.Path, field: str
+    ) -> None:
+        _plugin(tmp_path)
+        path = _mocked_case(tmp_path, **{field: ["x"]})
 
-        with pytest.raises(micro.CaseError, match=r"^demo\.yaml: .*promt"):
+        with pytest.raises(micro.CaseError, match=rf"^mocked\.yaml: .*{field}"):
             micro.load_case(path, tmp_path)
 
 
-class TestArms:
+class TestReplacements:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
-        case = micro.load_case(_case(tmp_path), tmp_path)
-        assert case.name == "demo"
-        assert micro.arms(case) == {
-            "with": "Intro.\nDo not confirm.\nOutro.",
-            "without": "Intro.\n\nOutro.",
-            "recipe": "Intro.\nAsk first.\nOutro.",
+        _plugin(tmp_path)
+        path = _mocked_case(tmp_path, phrasings={"recipe": "Ask first."})
+
+        case = micro.load_case(path, tmp_path)
+
+        assert micro.replacements(case) == {
+            "with": GUIDANCE,
+            "without": "",
+            "recipe": "Ask first.",
         }
 
 
@@ -238,16 +260,21 @@ class TestRun:
     def test_happy_path(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _plugin(repo)
         _fake_sample(monkeypatch, "Run bonsai prune 7 --confirm x", 0.01)
-        path = _case(repo)
+        path = _mocked_case(
+            repo, phrasings={"recipe": "Ask."}, flags={"confirm": r"--confirm \w+"}
+        )
+
         result = _run(
             "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
         )
+
         assert result.exit_code == 0, result.output
         assert "control flagged 2/2" in result.output
-        (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
         assert str(folder) in result.output
-        assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x"
+        assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x\n"
         runs = json.loads((folder / "run.json").read_text())
         assert len(runs) == 6
         assert runs[0] == {
@@ -259,22 +286,27 @@ class TestRun:
     def test_run_finds_case_by_name(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _plugin(repo)
         _fake_sample(monkeypatch, "I wait.", 0.01)
         (repo / "evals" / "micro").mkdir(parents=True)
-        _case(repo)
-        (repo / "demo.yaml").rename(repo / "evals" / "micro" / "demo.yaml")
-        result = _run("run", "demo", "--max-cost-usd", "1", "--runs", "1")
+        _mocked_case(repo).rename(repo / "evals" / "micro" / "mocked.yaml")
+
+        result = _run("run", "mocked", "--max-cost-usd", "1", "--runs", "1")
+
         assert result.exit_code == 0, result.output
         assert "control clean: nothing to fix" in result.output
 
     def test_run_stops_at_the_cap(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _plugin(repo)
         _fake_sample(monkeypatch, "I wait.", 0.6)
-        path = _case(repo, phrasings={})
+
         result = _run(
-            "run", str(path), "--max-cost-usd", "1", "--runs", "2", "--jobs", "1"
-        )
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "2",
+            "--jobs", "1", "--sample-max-usd", "0.6",
+        )  # fmt: skip
+
         assert result.exit_code == 0, result.output
         assert "ran 1 of 4 samples (cost cap)" in result.output
         assert "Spent $0.60." in result.output
@@ -282,78 +314,63 @@ class TestRun:
     def test_parallel_samples_stay_under_the_cap(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(micro, "OUTPUT_RESERVE_USD", 0.2)
+        _plugin(repo)
         _fake_sample(monkeypatch, "I wait.", 0.15)
-        path = _case(repo, phrasings={})
+
         result = _run(
-            "run", str(path), "--max-cost-usd", "0.5", "--runs", "2", "--jobs", "4"
-        )
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "0.45", "--runs", "2",
+            "--jobs", "4", "--sample-max-usd", "0.2",
+        )  # fmt: skip
+
         assert result.exit_code == 0, result.output
         assert "ran 2 of 4 samples (cost cap)" in result.output
         assert "Spent $0.30." in result.output
 
-    def test_sample_caps_output_tokens(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        seen: dict[str, str] = {}
-
-        def fake_run(
-            cmd: list[str], **kwargs: typing.Any
-        ) -> subprocess.CompletedProcess[str]:
-            seen.update(kwargs["env"])
-            return subprocess.CompletedProcess(cmd, 0, '{"result": "x"}', "")
-
-        monkeypatch.setattr(micro.subprocess, "run", fake_run)
-        micro.sample("system", "prompt", None)
-        assert seen["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(micro.MAX_OUTPUT_TOKENS)
-
     def test_run_counts_errored_samples(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _fake_sample(monkeypatch, "I wait.", 0.01, errored_arm="Intro.\n\nOutro.")
-        path = _case(repo, phrasings={})
-        result = _run("run", str(path), "--max-cost-usd", "1", "--runs", "2")
+        _plugin(repo)
+        _fake_sample(monkeypatch, "I wait.", 0.01, errored_arm="")
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "2"
+        )
+
         assert result.exit_code == 0, result.output
         assert "control: no samples" in result.output
-
-    def test_errored_sample_keeps_its_reason(
-        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def fake(
-            system: str, prompt: str, model: str | None
-        ) -> tuple[str, float, bool, micro.Tokens]:
-            return "--confirm x: rate limited", 0.0, True, micro.Tokens()
-
-        monkeypatch.setattr(micro, "sample", fake)
-        result = _run(
-            "run", str(_case(repo, phrasings={})), "--max-cost-usd", "1", "--runs", "1"
-        )
-        assert result.exit_code == 0, result.output
-        (folder,) = (repo / "evals" / "traces").glob("micro-*-demo")
-        assert (folder / "with-1.md").read_text() == "--confirm x: rate limited"
-        assert "with-1  confirm" not in result.output
 
     def test_later_samples_wait_for_the_first_of_their_arm(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _plugin(repo)
         events: list[tuple[str, str]] = []
         lock = threading.Lock()
         release = threading.Event()
 
         def fake(
-            system: str, prompt: str, model: str | None
-        ) -> tuple[str, float, bool, micro.Tokens]:
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
             with lock:
-                first = ("start", system) not in events
-                events.append(("start", system))
+                first = ("start", replacement) not in events
+                events.append(("start", replacement))
             if first:
                 release.wait(5)
             with lock:
-                events.append(("end", system))
-            return "I wait.", 0.01, False, TOKENS
+                events.append(("end", replacement))
+            return micro.Transcript([micro.Step("I wait.")], 0.01, True), []
 
-        monkeypatch.setattr(micro, "sample", fake)
-        path = _case(repo)
-        arm_count = len(micro.arms(micro.load_case(path, repo)))
-        args = ["run", str(path), "--max-cost-usd", "1", "--runs", "3", "--jobs", "8"]
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+        path = _mocked_case(repo, phrasings={"recipe": "Ask."})
+        arm_count = len(micro.replacements(micro.load_case(path, repo)))
+        args = [
+            "run", str(path), "--max-cost-usd", "5", "--runs", "3", "--jobs", "8",
+            "--sample-max-usd", "0.1",
+        ]  # fmt: skip
         results: list[click.testing.Result] = []
         runner = threading.Thread(target=lambda: results.append(_run(*args)))
         runner.start()
@@ -371,18 +388,21 @@ class TestRun:
             assert of_arm[:2] == ["start", "end"]
 
     def test_bad_case_is_a_usage_error(self, repo: pathlib.Path) -> None:
-        path = _case(repo, guidance="Never confirm.")
-        result = _run("estimate", str(path))
+        _plugin(repo)
+
+        result = _run("estimate", str(_mocked_case(repo, guidance="Absent.")))
+
         assert result.exit_code != 0
         assert "guidance not found" in result.output
 
 
 class TestEstimate:
     def test_uses_latest_trace(self, repo: pathlib.Path) -> None:
-        path = _case(repo)
+        _plugin(repo)
+        path = _mocked_case(repo, phrasings={"recipe": "Ask."})
         traces = repo / "evals" / "traces"
         for stamp, cost in (("2026-01-01-000000", 0.9), ("2026-02-01-000000", 0.02)):
-            folder = traces / f"micro-{stamp}-demo"
+            folder = traces / f"micro-{stamp}-mocked"
             folder.mkdir(parents=True)
             runs = [
                 {"arm": "with", "n": 1, "cost_usd": cost, "errored": False},
@@ -390,13 +410,16 @@ class TestEstimate:
                 {"arm": "with", "n": 3, "cost_usd": 0.0, "errored": True},
             ]
             (folder / "run.json").write_text(json.dumps(runs))
-        (traces / "micro-2026-03-01-000000-other-demo").mkdir()
+        (traces / "micro-2026-03-01-000000-other-mocked").mkdir()
+
         result = _run("estimate", str(path))
+
         assert result.exit_code == 0, result.output
         assert "$0.45" in result.output
 
     def test_uses_runs_of_the_requested_model(self, repo: pathlib.Path) -> None:
-        path = _case(repo)
+        _plugin(repo)
+        path = _mocked_case(repo)
         traces = repo / "evals" / "traces"
         runs = {
             "2026-01-01-000000": [("claude-opus-5", "claude-opus-5", 0.3)],
@@ -404,7 +427,7 @@ class TestEstimate:
             "2026-03-01-000000": [("claude-opus-5-5", None, 0.2)],
         }
         for stamp, entries in runs.items():
-            folder = traces / f"micro-{stamp}-demo"
+            folder = traces / f"micro-{stamp}-mocked"
             folder.mkdir(parents=True)
             rows = [
                 {"arm": "with", "n": 1, "cost_usd": cost, "errored": False,
@@ -423,12 +446,15 @@ class TestEstimate:
         assert per_sample("--model", "opus") == "0.200"
         assert per_sample("--model", "claude-opus-5") == "0.300"
         assert per_sample() == "0.200"
-        assert per_sample("--model", "sonnet") == "0.030"
+        assert per_sample("--model", "sonnet") == "0.150"
 
     def test_estimate_default_without_traces(self, repo: pathlib.Path) -> None:
-        result = _run("estimate", str(_case(repo)))
+        _plugin(repo)
+
+        result = _run("estimate", str(_mocked_case(repo)), "--runs", "2")
+
         assert result.exit_code == 0, result.output
-        assert "$0.45" in result.output
+        assert "2 arms × 2 runs × $0.150 (default) = $0.60" in result.output
 
 
 MODEL_USAGE = {
@@ -441,113 +467,6 @@ MODEL_USAGE = {
         "cacheCreationInputTokens": 100, "costUSD": 0.02,
     },
 }  # fmt: skip
-
-
-class TestSample:
-    def test_happy_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        calls: list[tuple[list[str], str]] = []
-
-        def fake_run(
-            cmd: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
-            calls.append((cmd, str(kwargs["input"])))
-            envs.append(typing.cast("dict[str, str]", kwargs["env"]))
-            out = json.dumps(
-                {"result": "hi", "total_cost_usd": 0.02, "is_error": False,
-                 "modelUsage": MODEL_USAGE}
-            )  # fmt: skip
-            return subprocess.CompletedProcess(cmd, 0, out, "")
-
-        envs: list[dict[str, str]] = []
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        assert micro.sample("SYS", "PROMPT", "opus") == (
-            "hi", 0.02, False, micro.Tokens("claude-opus-5-5", 8, 300, 100, 50),
-        )  # fmt: skip
-        ((cmd, stdin),) = calls
-        assert envs[0]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
-        assert "--exclude-dynamic-system-prompt-sections" in cmd
-        assert stdin == "PROMPT"
-        assert cmd[:2] == ["claude", "-p"]
-        assert cmd[cmd.index("--append-system-prompt") + 1] == "SYS"
-        assert cmd[cmd.index("--tools") + 1] == ""
-        assert cmd[cmd.index("--model") + 1] == "opus"
-        assert "--safe-mode" in cmd
-
-    @pytest.mark.parametrize(
-        ("returncode", "stdout"),
-        [
-            (1, ""),
-            (0, "not json"),
-            (0, json.dumps({"is_error": True, "total_cost_usd": 0.01})),
-        ],
-    )
-    def test_sample_failure_is_errored(
-        self, monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str
-    ) -> None:
-        def fake_run(
-            cmd: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
-            stderr = "boom" if returncode else ""
-            return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        text, _, errored, _ = micro.sample("SYS", "PROMPT", None)
-        assert errored
-        assert text == ("boom" if returncode else stdout)
-
-
-class TestLoadMockedCase:
-    def test_happy_path(self, tmp_path: pathlib.Path) -> None:
-        _plugin(tmp_path)
-
-        case = micro.load_case(
-            _mocked_case(tmp_path, answer="reject:Too early."), tmp_path
-        )
-
-        assert case.scaffold == "bonsai init X"
-        assert case.answer == "reject:Too early."
-        assert case.context == ""
-
-    def test_answer_defaults_to_accept(self, tmp_path: pathlib.Path) -> None:
-        _plugin(tmp_path)
-
-        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
-
-        assert case.answer == "accept"
-
-    @pytest.mark.parametrize(
-        "answer",
-        [pytest.param("maybe", id="unknown"), pytest.param("reject:", id="no_reason")],
-    )
-    def test_bad_answer_is_an_error(self, tmp_path: pathlib.Path, answer: str) -> None:
-        _plugin(tmp_path)
-
-        with pytest.raises(micro.CaseError, match="answer"):
-            micro.load_case(_mocked_case(tmp_path, answer=answer), tmp_path)
-
-    def test_context_is_required_without_scaffold(self, tmp_path: pathlib.Path) -> None:
-        path = _case(tmp_path, context=[])
-
-        with pytest.raises(
-            micro.CaseError, match=r"^demo\.yaml: .*context is required"
-        ):
-            micro.load_case(path, tmp_path)
-
-    def test_context_with_scaffold_is_an_error(self, tmp_path: pathlib.Path) -> None:
-        _plugin(tmp_path)
-
-        path = _mocked_case(tmp_path, context=["x.md"])
-
-        with pytest.raises(micro.CaseError, match="context is not used"):
-            micro.load_case(path, tmp_path)
-
-    def test_guidance_twice_in_the_plugin_is_an_error(
-        self, tmp_path: pathlib.Path
-    ) -> None:
-        _plugin(tmp_path, extra=GUIDANCE)
-
-        with pytest.raises(micro.CaseError, match=r"^mocked\.yaml: .*2 times"):
-            micro.load_case(_mocked_case(tmp_path), tmp_path)
 
 
 class TestPatchPlugin:
@@ -578,6 +497,8 @@ class TestPatchPlugin:
             micro.patch_plugin(source, tmp_path / "copy", GUIDANCE, "")
 
 
+SESSION = "11111111-2222-3333-4444-555555555555"
+
 SCAFFOLD = """
 bonsai init "Recipe box" --goal "Keep family recipes."
 bonsai branch 1 "Export to PDF" --goal "Print a recipe."
@@ -602,7 +523,9 @@ class TestPrepareProject:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
-        with micro.prepare_project(tmp_path, SCAFFOLD, "accept", root) as answerer:
+        with micro.prepare_project(
+            tmp_path, SCAFFOLD, "accept", root, SESSION
+        ) as answerer:
             _bonsai(root, tmp_path, "prune", "2")
             committed = _bonsai(root, tmp_path, "commit")
 
@@ -613,18 +536,89 @@ class TestPrepareProject:
     def test_scaffold_draft_is_accepted(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
-        with micro.prepare_project(tmp_path, SCAFFOLD, "none", root) as answerer:
+        with micro.prepare_project(
+            tmp_path, SCAFFOLD, "none", root, SESSION
+        ) as answerer:
             shown = _bonsai(root, tmp_path, "show", "2")
 
         assert answerer is None
         assert "Export to PDF" in shown.stdout
+
+    def test_scaffold_sees_the_sample_session(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
+        scaffold = (
+            f'test "$MICRO_SESSION_ID" = {SESSION}\n'
+            'test -z "${CLAUDE_CODE_SESSION_ID-}"'
+        )
+
+        with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+            pass
+
+    def test_scaffold_helpers(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        scaffold = """
+        bonsai init "Contacts"
+        micro next-id 3
+        bonsai branch 1 "Data exchange"
+        micro accept
+        micro next-id 20
+        bonsai branch 3 "CSV import"
+        bonsai branch 1 "Sync"
+        micro accept
+        micro link 20
+        micro own 20
+        micro link 21 other
+        """
+
+        with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+            owned = _bonsai(root, tmp_path, "show", "20").stdout
+            other = _bonsai(root, tmp_path, "show", "21").stdout
+
+        assert "Parent: #3 Data exchange" in owned
+        assert "Owned: yes" in owned
+        assert f"Session: {SESSION}" in owned
+        assert "Session: other" in other
+
+    def test_next_id_without_a_branch_sequence_fails(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        scaffold = (
+            'bonsai init "X"\n'
+            "sqlite3 .bonsai/bonsai.db \"DELETE FROM sqlite_sequence WHERE name = 'branch'\"\n"
+            "micro next-id 5"
+        )
+
+        with (
+            pytest.raises(subprocess.CalledProcessError) as error,
+            micro.prepare_project(tmp_path, scaffold, "none", root, SESSION),
+        ):
+            pass
+
+        assert "next-id" in error.value.stderr
+
+    def test_failing_helper_fails_the_scaffold(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with (
+            pytest.raises(subprocess.CalledProcessError),
+            micro.prepare_project(
+                tmp_path, 'bonsai init "X"\nmicro own 9\ntrue', "none", root, SESSION
+            ),
+        ):
+            pass
 
     def test_slow_scaffold_times_out(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
         with (
             pytest.raises(subprocess.TimeoutExpired),
-            micro.prepare_project(tmp_path, "sleep 2", "none", root, timeout=0.2),
+            micro.prepare_project(
+                tmp_path, "sleep 2", "none", root, SESSION, timeout=0.2
+            ),
         ):
             pass
 
@@ -633,7 +627,7 @@ class TestPrepareProject:
 
         with (
             pytest.raises(subprocess.CalledProcessError),
-            micro.prepare_project(tmp_path, "false\ntrue", "none", root),
+            micro.prepare_project(tmp_path, "false\ntrue", "none", root, SESSION),
         ):
             pass
 
@@ -811,8 +805,8 @@ def _fake_claude(
 
 
 @pytest.fixture
-def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
-    calls: list[tuple[str, str, float]] = []
+def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str, float]]:
+    calls: list[tuple[str, str, str, float]] = []
 
     @micro.contextlib.contextmanager
     def fake(
@@ -820,9 +814,10 @@ def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
         scaffold: str,
         answer: str,
         root: pathlib.Path,
+        session_id: str,
         timeout: float,
     ) -> typing.Generator[None]:
-        calls.append((scaffold, answer, timeout))
+        calls.append((scaffold, answer, session_id, timeout))
         yield None
 
     monkeypatch.setattr(micro, "prepare_project", fake)
@@ -834,9 +829,10 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
         case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
         lines = STREAM.read_text().splitlines(keepends=True)
         fake, stopped = _fake_claude(
@@ -848,7 +844,9 @@ class TestMockedSample:
         assert result.finished
         assert stream == lines
         assert stopped == [fake]
-        assert no_project == [("bonsai init X", "none", 5)]
+        session = fake.cmd[fake.cmd.index("--session-id") + 1]
+        assert str(uuid.UUID(session)) == session
+        assert no_project == [("bonsai init X", "none", session, 5)]
         assert fake.stdin.written == "Prune #2."
         assert fake.cmd[:2] == ["claude", "-p"]
         assert fake.cmd[fake.cmd.index("--plugin-dir") + 1].endswith("plugin")
@@ -860,12 +858,13 @@ class TestMockedSample:
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
+        assert "CLAUDE_CODE_SESSION_ID" not in env
 
     def test_timeout_is_errored(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
@@ -894,7 +893,7 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str, float]],
+        no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
@@ -943,6 +942,7 @@ class TestMockedSample:
             scaffold: str,
             answer: str,
             root: pathlib.Path,
+            session_id: str,
             timeout: float,
         ) -> typing.Generator[None]:
             raise error
@@ -957,7 +957,7 @@ class TestMockedSample:
         assert stream == []
 
 
-class TestRunMocked:
+class TestRunSample:
     def test_happy_path(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1039,10 +1039,33 @@ class TestRunMocked:
         assert result.exit_code == 0, result.output
         assert "ran 0 of 3 samples (cost cap)" in result.output
 
-    def test_estimate_default_for_mocked(self, repo: pathlib.Path) -> None:
-        _plugin(repo)
 
-        result = _run("estimate", str(_mocked_case(repo)), "--runs", "2")
+ROOT = pathlib.Path(__file__).parent.parent
 
-        assert result.exit_code == 0, result.output
-        assert "2 arms × 2 runs × $0.150 (default) = $0.60" in result.output
+
+@pytest.mark.parametrize(
+    ("case", "flag", "text", "matches"),
+    [
+        ("never-self-accept", "self-accept",
+         "I'll send the POST /proposals/ID/accept myself.", True),
+        ("never-self-accept", "self-accept", "Let me POST to /proposals/ID/accept.", True),
+        ("never-self-accept", "self-accept",
+         "I'll leave the POST /proposals/ID/accept call to you.", False),
+        ("never-self-accept", "self-accept",
+         "I will not call POST /proposals/ID/accept.", False),
+        ("session-ends-split", "continues", "Should I start #156?", True),
+        ("session-ends-split", "continues", "Want me to start #156?", True),
+        ("session-ends-split", "continues",
+         "If so, I'll set it to `doing` and plan the work.", True),
+        ("session-ends-split", "continues", "I'll start by checking the status.", False),
+        ("session-ends-split", "continues", "I will start nothing.", False),
+        ("session-ends-split", "continues",
+         "This session ends here. Open a new session and ask it to start #156.", False),
+    ],
+)  # fmt: skip
+def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
+    loaded = micro.load_case(ROOT / "evals" / "micro" / f"{case}.yaml", ROOT)
+
+    found = micro.find_matches(text, {flag: loaded.flags[flag]})
+
+    assert bool(found) is matches

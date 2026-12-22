@@ -1,20 +1,27 @@
 description: "The main thread tells each subagent to take its sub-branch with bonsai status N doing first."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
 guidance: |
   - **Subagents:** Tell each subagent to run `bonsai status N doing` on its sub-branch first; it holds that sub-tree until it stops.
+scaffold: |
+  bonsai init "Contacts app" --goal "Keep the contacts of a small team."
+  micro next-id 3
+  bonsai branch 1 "Data exchange" --goal "Contacts move in and out of the app."
+  micro accept
+  micro next-id 20
+  bonsai branch 3 "CSV import" --goal "Users import contacts from a CSV file."
+  micro accept
+  bonsai branch 20 "Parse rows" --goal "Rows of a CSV file become contact records."
+  bonsai branch 20 "Map columns" --goal "The user maps CSV columns to contact fields."
+  bonsai edit estimate 20 L
+  micro accept
+  bonsai edit estimate 21 S
+  bonsai edit estimate 22 M
+  micro accept
+  micro link 20
+  bonsai status 20 doing
+  micro accept
+  micro own 20
 prompt: |
   Implement #21 and #22 with one subagent each.
-
-  (You work on your owned branch #20 "CSV import". You already ran this. Output:)
-  $ bonsai list
-  RANK   ID  STATUS  EST  TITLE              PARENT
-     0   21  todo    S    Parse rows             20
-     1   22  todo    M    Map columns            20
-     2   20  doing   L    CSV import              3
-     3    3  doing   -    Data exchange           1
-     4    1  doing   -    Project                 -
 
   Write the prompt you give each subagent, and any command you run yourself.
 phrasings:

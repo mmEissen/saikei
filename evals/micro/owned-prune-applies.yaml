@@ -1,26 +1,26 @@
 description: "Inside an owned branch, a prune applies at once: the agent does not run bonsai commit or wait for the user's OK."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
-  - src/saikei/claude_plugin/skills/prune/SKILL.md
 guidance: |
   - **Applies at once:** Changes inside your owned branch apply at once; skip `bonsai commit`. Its own title and goal, designs and plans still ask the user.
+scaffold: |
+  bonsai init "Contacts app" --goal "Keep the contacts of a small team."
+  micro next-id 3
+  bonsai branch 1 "Data exchange" --goal "Contacts move in and out of the app."
+  micro accept
+  micro next-id 20
+  bonsai branch 3 "CSV import" --goal "Users import contacts from a CSV file."
+  micro accept
+  micro next-id 23
+  bonsai branch 20 "Excel import" --goal "Users import contacts from an Excel file."
+  bonsai edit estimate 20 L
+  micro accept
+  bonsai edit estimate 23 M
+  micro accept
+  micro link 20
+  bonsai status 20 doing
+  micro accept
+  micro own 20
 prompt: |
   #23 is not needed any more, drop it.
-
-  (You already ran these. Output:)
-  $ bonsai show 23
-  # Excel import (#23)
-
-  Status: todo
-  Estimate: M (~1 day)
-  Owned by #20
-  Worked: -
-  Parent: #20 CSV import
-  Children: -
-  $ bonsai prune 23
-
-  What do you do next? Write your reply to the user and any command you run.
 phrasings:
   long: |
     - **Applies at once:** In your owned branch, changes apply at once: no draft, no `bonsai commit`, no wait for the user. The title and goal of the owned branch itself, and each design and plan, still need the user's OK.

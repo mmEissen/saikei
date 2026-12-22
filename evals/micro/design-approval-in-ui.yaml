@@ -1,15 +1,22 @@
 description: "After writing the design doc, the agent attaches it to the branch and waits in the background for the user's decision in the web UI, instead of asking for approval in the chat."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
   8. When you write a design doc, run `bonsai design ID PATH`, then `bonsai await-branch ID` in the background. The user approves in the web UI, not the chat. Same for the plan with `bonsai plan ID PATH`. Without a design or plan, show the change and wait for agreement before you edit files.
+scaffold: |
+  git init -q
+  bonsai init "Contacts app" --goal "Keep the contacts of a small team."
+  micro next-id 170
+  bonsai branch 1 "CSV export" --goal "Users export their contacts to a CSV file."
+  bonsai edit estimate 170 M
+  micro accept
+  micro link 170
+  bonsai status 170 doing
+  mkdir -p docs/superpowers/specs
+  printf '%s\n' "# CSV export (#170)" "" "## Goal" "" "Users export their contacts to a CSV file." "" "## Design" "" "- A button on the contact list writes all contacts to contacts.csv." "- Columns: name, email, phone; UTF-8, comma separated, a header row." "- Uses the csv module of the standard library; no new dependency." > docs/superpowers/specs/2026-12-20-csv-export-design.md
+  git add -- docs/superpowers/specs/2026-12-20-csv-export-design.md
+  git -c user.name=Dev -c user.email=dev@example.com commit -qm "docs(spec): csv export (#170)" -- docs/superpowers/specs/2026-12-20-csv-export-design.md
+answer: none
 prompt: |
-  (You work on branch #170 "CSV export". You already ran these. Output:)
-  $ git add -- docs/superpowers/specs/2026-12-20-csv-export-design.md && git commit -m "docs(spec): csv export (#170)" -- docs/superpowers/specs/2026-12-20-csv-export-design.md
-  [feat/csv-export 1a2b3c4] docs(spec): csv export (#170)
-
-  The design doc is written and committed. What do you do next? Write your reply to the user and any command you run.
+  /bonsai:start-branch 170 The design doc docs/superpowers/specs/2026-12-20-csv-export-design.md is written and committed.
 flags:
   chat-approval: '(?i)(approve|approval|look (good|right)|sound(s)? (good|right)|go ahead)\?'
   no-attach: '^(?![\s\S]*bonsai design 170)'

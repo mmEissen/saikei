@@ -44,7 +44,7 @@ The page swaps `#tree` and `#proposals` at any moment: once after every page loa
 The project is tracked in bonsai. Start work with `/bonsai:start-branch`.
 
 ## Changing skill wording
-Before you change a line in `src/saikei/claude_plugin/` (skills, hooks), micro-test it: a case in `evals/micro/` with the line as `guidance`, run with `scripts/micro.py` (see "Wording micro-tests" in `evals/README.md`; ask for a budget first). If the `without` arm is clean, there is nothing to fix. Try 1–2 phrasings and pick fewer matches, low variance, fewer words. Read every match. Then confirm with the bench tag before merging.
+Before you change a line in `src/saikei/claude_plugin/` (skills, hooks), micro-test it: a case in `evals/micro/` with the line as `guidance` and a `scaffold` that builds the project the agent meets, run with `scripts/micro.py` (see "Wording micro-tests" in `evals/README.md`; ask for a budget first). Debug the scaffold on Haiku, judge the arms on Opus. If the `without` arm is clean, there is nothing to fix. Try 1–2 phrasings and pick fewer matches, low variance, fewer words. Read every match. Then confirm with the bench tag before merging.
 
 ## Project-specific rules
 - Released to PyPI as `saikei`. Every push to `main` publishes the version in `pyproject.toml` if that version is not on PyPI yet, so bump the version to release.

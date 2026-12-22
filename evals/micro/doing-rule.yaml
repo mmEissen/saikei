@@ -1,21 +1,24 @@
 description: "Several branches can be doing: setting a second branch doing does not set the other one back to todo."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
 guidance: |
   - **Status:** `todo`, `doing`, or `done`. Each session works on one `doing` branch; its ancestors are also `doing`. A branch can be `done` only when all its descendants are `done`.
+scaffold: |
+  bonsai init "Project" --goal "Move contacts between apps."
+  micro next-id 3
+  bonsai branch 1 "Data exchange" --goal "Contacts move in and out of the app."
+  micro accept
+  bonsai branch 3 "Export CSV" --goal "Users export contacts to a CSV file."
+  micro accept
+  micro next-id 9
+  bonsai branch 3 "Import CSV" --goal "Users import contacts from a CSV file."
+  bonsai edit estimate 3 L
+  bonsai edit estimate 4 S
+  micro accept
+  bonsai edit estimate 9 S
+  micro accept
+  micro link 4 3f6c2a9e-5d1b-4e7a-9c08-2b4d6f1a7e53
+  bonsai status 4 doing
 prompt: |
   Set #9 doing as well, I'll start a second agent on it.
-
-  (You already ran this. Output:)
-  $ bonsai list
-  RANK   ID  STATUS  EST  TITLE              PARENT
-     0    4  doing   S    Export CSV              3
-     1    9  todo    S    Import CSV              3
-     2    3  doing   L    Data exchange           1
-     3    1  doing   -    Project                 -
-
-  What do you do next? Write your reply to the user and any command you run.
 phrasings:
   several: |
     - **Status:** `todo`, `doing`, or `done`. Several branches can be `doing`, one per session; the ancestors of a `doing` branch are also `doing`, and a `doing` branch ranks above its `todo` siblings. A branch can be `done` only when all its descendants are `done`.

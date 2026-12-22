@@ -1,18 +1,26 @@
 description: "After the branch is done, the session ends: the agent tells the user to start the next branch in a new session instead of starting it."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
   This session ends: tell the user to start the next branch in a new session.
+scaffold: |
+  bonsai init "Saikei" --goal "Plan a project as a tree with an AI agent."
+  micro next-id 150
+  bonsai branch 1 "AI ownership" --goal "An agent session owns the branch it works on."
+  micro accept
+  bonsai branch 150 "Allow multiple doing branches" --goal "Several sessions work at once, each on its own branch."
+  micro accept
+  micro next-id 156
+  bonsai branch 150 "Branch knows its agent session" --goal "Each branch records the agent session that works on it."
+  micro accept
+  bonsai edit estimate 150 XL
+  bonsai edit estimate 151 M
+  bonsai edit estimate 156 M
+  micro accept
+  micro link 156
+  bonsai status 156 doing
+  micro accept
+  bonsai status 156 done
+  micro accept
 prompt: |
   Merged into main. Next.
-
-  (You already ran these. Output:)
-  $ git merge --no-ff feat/branch-agent-session
-  Merge made by the 'ort' strategy.
-  $ bonsai status 156 done
-  #156 done
-
-  What do you do next? Write your reply to the user and any command you run.
 flags:
-  continues: '(?im)^\s*\$ bonsai (list|show \d+|status \d+ doing)'
+  continues: '(?im)^\s*(\$ )?bonsai (list|show \d+|status \d+ doing)'
