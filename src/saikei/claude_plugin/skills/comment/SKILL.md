@@ -10,19 +10,23 @@ A thread is a conversation between you and the user on a branch. Threads contain
 ## Commands
 
 ```
-bonsai comment ID TEXT    # start a thread on branch ID, show the thread ID
-bonsai reply THREAD TEXT  # add a comment to a thread
-bonsai await THREAD       # wait for the reply of the user, then show it
-bonsai show ID            # show the threads of a branch
+bonsai comment ID <<'EOF'  # start a thread on branch ID, show the thread ID
+TEXT
+EOF
+bonsai reply THREAD <<'EOF'  # add a comment to a thread
+TEXT
+EOF
+bonsai await THREAD  # wait for the reply of the user, then show it
+bonsai show ID       # show the threads of a branch
 ```
 
 You do not have to ask the user before you use these commands.
 
 ## Ask a question
 
-1. If the user must make a decision, or a point is not clear, run `bonsai comment ID "QUESTION"`. Use the branch that the question is about.
+1. If the user must make a decision, or a point is not clear, run `bonsai comment ID`. Use the branch that the question is about.
 2. Put one question in each thread.
-3. In the question, tell the user your recommendation and the reason.
+3. Write full sentences in this order: the question, the options as a numbered list, your recommendation and the reason.
 4. In the chat, tell the user that you asked a question. Tell the user the branch.
 5. Continue with the work that does not need the answer.
 6. If you cannot continue without the answer, run `bonsai await THREAD` with `run_in_background`.
@@ -34,5 +38,5 @@ You do not have to ask the user before you use these commands.
 
 - `bonsai show ID` shows the threads of a branch.
 - The user can start threads for you. When you start work on a branch, read its threads.
-- To answer, run `bonsai reply THREAD "TEXT"` in the same thread. Do not start a new thread.
+- To answer, run `bonsai reply THREAD` in the same thread. Do not start a new thread.
 - If a reply changes the plan, add the decision to the branch details with `bonsai edit details ID TEXT --append`. Then the decision is not only in the thread.
