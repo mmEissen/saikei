@@ -37,6 +37,13 @@ _logger = logging.getLogger(__name__)
 _FREE_TEXT = {"ignore_unknown_options": True}
 
 
+def _text_or_stdin(ctx: click.Context, param: click.Parameter, value: str) -> str:
+    return sys.stdin.read().rstrip("\n") if value == "-" else value
+
+
+_TEXT_ARGUMENT = click.argument("text", default="-", callback=_text_or_stdin)
+
+
 class _Group(click.Group):
     """Prints a refusal from below the CLI as an error (exit 1), in every command."""
 
@@ -479,9 +486,10 @@ def edit_title(branch_id: int, text: str) -> None:
 
 @edit.command(name="goal", context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
-@click.argument("text")
+@_TEXT_ARGUMENT
 def edit_goal(branch_id: int, text: str) -> None:
-    """Set the goal text of branch ID to TEXT (may be empty or span lines).
+    """Set the goal text of branch ID to TEXT (may be empty or span lines; - or no
+    TEXT reads stdin).
 
     Goes into the draft proposal (see `bonsai commit`).
     """
@@ -491,14 +499,15 @@ def edit_goal(branch_id: int, text: str) -> None:
 
 @edit.command(name="details", context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
-@click.argument("text")
+@_TEXT_ARGUMENT
 @click.option(
     "--append",
     is_flag=True,
     help="Add TEXT after the existing details, separated by a blank line.",
 )
 def edit_details(branch_id: int, text: str, append: bool) -> None:
-    """Set the details of branch ID to TEXT (markdown; may be empty or span lines).
+    """Set the details of branch ID to TEXT (markdown; may be empty or span lines; - or
+    no TEXT reads stdin).
 
     Replacing goes into the draft proposal (see `bonsai commit`); --append applies at
     once unless a draft is open.
@@ -569,9 +578,10 @@ def edit_estimate(branch_id: int, size: str) -> None:
 
 @main.command(context_settings=_FREE_TEXT)
 @click.argument("branch_id", metavar="ID", type=int)
-@click.argument("text")
+@_TEXT_ARGUMENT
 def comment(branch_id: int, text: str) -> None:
-    """Start a thread on branch ID with comment TEXT (markdown); prints the thread id."""
+    """Start a thread on branch ID with comment TEXT (markdown; - or no TEXT reads
+    stdin); prints the thread id."""
     engine = _open_project()
     thread_id = core.start_thread(engine, branch_id, text)
     click.echo(thread_id)
@@ -579,9 +589,9 @@ def comment(branch_id: int, text: str) -> None:
 
 @main.command(context_settings=_FREE_TEXT)
 @click.argument("thread_id", metavar="THREAD", type=int)
-@click.argument("text")
+@_TEXT_ARGUMENT
 def reply(thread_id: int, text: str) -> None:
-    """Add comment TEXT (markdown) to thread THREAD."""
+    """Add comment TEXT (markdown; - or no TEXT reads stdin) to thread THREAD."""
     engine = _open_project()
     core.reply(engine, thread_id, text)
 
