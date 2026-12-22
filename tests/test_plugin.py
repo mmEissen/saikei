@@ -184,6 +184,16 @@ class TestSessionStartOutput:
 
         assert context == "Patched.\n\nEnd."
 
+    def test_empty_plugin_dir_override_is_unset(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        make_project(tmp_path)
+        monkeypatch.setenv("SAIKEI_PLUGIN_DIR", "")
+
+        context = _context(tmp_path)
+
+        assert "## Changes to the tree" in context
+
     def test_no_project(self, tmp_path: pathlib.Path) -> None:
         output = plugin.session_start_output(tmp_path, None)
 

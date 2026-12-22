@@ -60,7 +60,7 @@ def session_start_output(cwd: pathlib.Path, session_id: str | None) -> str | Non
         database = db.find_database(cwd)
     except db.ProjectNotFoundError:
         return None
-    plugin_dir = pathlib.Path(os.environ.get("SAIKEI_PLUGIN_DIR", PLUGIN_DIR))
+    plugin_dir = pathlib.Path(os.environ.get("SAIKEI_PLUGIN_DIR") or PLUGIN_DIR)
     template = (plugin_dir / "hooks" / "session-start.md").read_text()
     branch_line = None if session_id is None else _branch_line(database, session_id)
     if branch_line is None:

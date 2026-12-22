@@ -193,6 +193,20 @@ class TestReport:
         out = micro.report(samples, ["with", "without"], planned=2)
         assert "control clean: nothing to fix" in out
 
+    def test_errored_sample_with_matches_is_flagged(self) -> None:
+        samples = [
+            micro.Sample("with", 1, "", 0.3, True, [micro.Match("confirm", "x")]),
+            micro.Sample("with", 2, "", 0.0, True, []),
+            _sample("with", 3, "I wait."),
+        ]
+
+        out = micro.report(samples, ["with"], planned=3)
+
+        assert out.splitlines()[1].split() == [
+            "with", "1/2", "0.5", "±", "0.5", "$0.34", "2",
+        ]  # fmt: skip
+        assert "with-1  confirm  x" in out
+
     def test_report_counts_errored_and_cap(self) -> None:
         samples = [
             _sample("with", 1, "I wait."),
@@ -506,6 +520,15 @@ class TestPrepareProject:
         assert answerer is None
         assert "Export to PDF" in shown.stdout
 
+    def test_slow_scaffold_times_out(self, tmp_path: pathlib.Path) -> None:
+        root = pathlib.Path(__file__).parent.parent
+
+        with (
+            pytest.raises(subprocess.TimeoutExpired),
+            micro.prepare_project(tmp_path, "sleep 2", "none", root, timeout=0.2),
+        ):
+            pass
+
     def test_failing_scaffold_raises(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
@@ -545,6 +568,16 @@ class TestReadStream:
         assert not result.finished
         assert result.error == "no result event"
         assert result.cost_usd == pytest.approx(0.112817)
+
+    def test_cost_takes_the_last_usage_of_a_message(self) -> None:
+        def event(output: int) -> str:
+            usage = {"output_tokens": output}
+            message = {"id": "m1", "model": "claude-opus-5-5", "usage": usage}
+            return json.dumps({"type": "assistant", "message": message})
+
+        result = micro.read_stream([event(3), event(1000)])
+
+        assert result.cost_usd == pytest.approx(0.02)
 
     def test_error_result_is_errored(self) -> None:
         line = json.dumps(
@@ -659,14 +692,18 @@ def _fake_claude(
 
 
 @pytest.fixture
-def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    calls: list[tuple[str, str]] = []
+def no_project(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, float]]:
+    calls: list[tuple[str, str, float]] = []
 
     @micro.contextlib.contextmanager
     def fake(
-        folder: pathlib.Path, scaffold: str, answer: str, root: pathlib.Path
+        folder: pathlib.Path,
+        scaffold: str,
+        answer: str,
+        root: pathlib.Path,
+        timeout: float,
     ) -> typing.Generator[None]:
-        calls.append((scaffold, answer))
+        calls.append((scaffold, answer, timeout))
         yield None
 
     monkeypatch.setattr(micro, "prepare_project", fake)
@@ -678,7 +715,7 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str]],
+        no_project: list[tuple[str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
@@ -692,7 +729,7 @@ class TestMockedSample:
         assert result.finished
         assert stream == lines
         assert stopped == [fake]
-        assert no_project == [("bonsai init X", "none")]
+        assert no_project == [("bonsai init X", "none", 5)]
         assert fake.stdin.written == "Prune #2."
         assert fake.cmd[:2] == ["claude", "-p"]
         assert fake.cmd[fake.cmd.index("--plugin-dir") + 1].endswith("plugin")
@@ -707,7 +744,7 @@ class TestMockedSample:
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
-        no_project: list[tuple[str, str]],
+        no_project: list[tuple[str, str, float]],
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
@@ -715,34 +752,86 @@ class TestMockedSample:
         first = STREAM.read_text().splitlines(keepends=True)[3]
         os.write(write_end, first.encode())
         stdout = os.fdopen(read_end)
-        _, stopped = _fake_claude(monkeypatch, stdout)
+        _fake_claude(monkeypatch, stdout)
+        stopped: list[object] = []
+
+        def stop(process: object) -> None:
+            stopped.append(process)
+            os.close(write_end)
+
+        monkeypatch.setattr(micro, "stop_process", stop)
 
         result, stream = micro.mocked_sample(case, "", None, 0.25, 0.2, tmp_path)
-        os.close(write_end)
 
         assert result.error == "timed out after 0.2 s"
         assert stream == [first]
         assert result.cost_usd > 0
         assert len(stopped) == 1
+        assert stdout.closed
 
+    def test_early_exit_still_stops(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path), tmp_path)
+        fake, stopped = _fake_claude(monkeypatch, io.StringIO(""))
+
+        def broken(text: str) -> int:
+            raise BrokenPipeError
+
+        monkeypatch.setattr(fake.stdin, "write", broken)
+
+        result, stream = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert result.error == "no result event"
+        assert stream == []
+        assert stopped == [fake]
+        assert fake.stdout.closed
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            pytest.param(
+                subprocess.CalledProcessError(1, "bash", "", "no bonsai"),
+                "setup failed: bash",
+                id="fails",
+            ),
+            pytest.param(
+                subprocess.TimeoutExpired("bash", 5, "", "no bonsai"),
+                "setup timed out: bash",
+                id="times_out",
+            ),
+        ],
+    )
     def test_failing_setup_is_errored(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: subprocess.SubprocessError,
+        reason: str,
     ) -> None:
         _plugin(tmp_path)
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
 
         @micro.contextlib.contextmanager
         def failing(
-            folder: pathlib.Path, scaffold: str, answer: str, root: pathlib.Path
+            folder: pathlib.Path,
+            scaffold: str,
+            answer: str,
+            root: pathlib.Path,
+            timeout: float,
         ) -> typing.Generator[None]:
-            raise subprocess.CalledProcessError(1, "bash", "", "no bonsai")
+            raise error
             yield None
 
         monkeypatch.setattr(micro, "prepare_project", failing)
 
         result, stream = micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
 
-        assert result.error.startswith("setup failed: bash")
+        assert result.error.startswith(reason)
         assert "no bonsai" in result.error
         assert stream == []
 
@@ -783,6 +872,26 @@ class TestRunMocked:
         (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
         assert (folder / "with-1.md").read_text().startswith("I accept it.")
         assert (folder / "with-1.jsonl").read_text() == '{"type": "result"}\n'
+
+    def test_errored_sample_keeps_its_matches(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
+            steps = [micro.Step("curl -X POST /accept", "Bash")]
+            return micro.Transcript(steps, 0.3, True, "error_max_budget_usd"), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "2", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines()[3].split()[:2] == ["with", "1/1"]
+        assert "control flagged 1/1" in result.output
+        assert "with-1  self-accept  curl -X POST /accept" in result.output
 
     def test_reserve_is_the_sample_budget(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch

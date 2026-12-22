@@ -248,6 +248,11 @@ class Sample:
     """A mocked sample's stream-json lines."""
 
 
+def _counted(sample: Sample) -> bool:
+    """Whether a sample counts in its arm: it did not error, or it matched before."""
+    return not sample.errored or bool(sample.matches)
+
+
 def report(
     samples: collections.abc.Sequence[Sample],
     arm_names: collections.abc.Sequence[str],
@@ -258,17 +263,17 @@ def report(
     rows = [f"{'arm':<{width}}  flagged  matches    cost    errored"]
     for arm in arm_names:
         of_arm = [sample for sample in samples if sample.arm == arm]
-        good = [sample for sample in of_arm if not sample.errored]
+        good = [sample for sample in of_arm if _counted(sample)]
         counts = [len(sample.matches) for sample in good]
         flagged = f"{sum(1 for count in counts if count)}/{len(good)}"
         mean = statistics.fmean(counts) if counts else 0.0
         stdev = statistics.pstdev(counts) if counts else 0.0
         cost = sum(sample.cost_usd for sample in of_arm)
-        errored = len(of_arm) - len(good)
+        errored = sum(1 for sample in of_arm if sample.errored)
         rows.append(
             f"{arm:<{width}}  {flagged:<7}  {mean:.1f} ± {stdev:.1f}  ${cost:<6.2f}  {errored}"
         )
-    control = [s for s in samples if s.arm == "without" and not s.errored]
+    control = [s for s in samples if s.arm == "without" and _counted(s)]
     flagged_control = sum(1 for sample in control if sample.matches)
     rows.append("")
     if not control:
@@ -354,7 +359,11 @@ def stop_process(process: subprocess.Popen[str]) -> None:
 
 @contextlib.contextmanager
 def prepare_project(
-    folder: pathlib.Path, scaffold: str, answer: str, root: pathlib.Path
+    folder: pathlib.Path,
+    scaffold: str,
+    answer: str,
+    root: pathlib.Path,
+    timeout: float | None = None,
 ) -> collections.abc.Generator[subprocess.Popen[str] | None]:
     """Build the mocked project in ``folder`` and answer its proposals while in context.
 
@@ -366,13 +375,21 @@ def prepare_project(
     ------
     subprocess.CalledProcessError
         If the scaffold or the seeding fails.
+    subprocess.TimeoutExpired
+        If the scaffold or the seeding takes longer than ``timeout`` seconds each.
     """
     env = tool_env(root)
     python = str(root / ".venv" / "bin" / "python")
     answerer = str(root / "evals" / "answer_proposals.py")
     for cmd in (["bash", "-e", "-c", scaffold], [python, answerer, "--seed"]):
         subprocess.run(
-            cmd, cwd=folder, env=env, capture_output=True, text=True, check=True
+            cmd,
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=timeout,
         )
     if answer == "none":
         yield None
@@ -489,7 +506,7 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
     """Read stream-json events into what the agent wrote and ran.
 
     Without a ``result`` event the cost is summed from the messages' usage, each message
-    counted once.
+    counted once with its last usage (streamed events repeat it, growing).
     """
     steps: list[Step] = []
     calls: dict[str, int] = {}
@@ -502,10 +519,12 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
         if event.type == "result":
             result = event
             break
-        if event.message is None or isinstance(event.message.content, str):
+        if event.message is None:
             continue
         if event.type == "assistant":
-            costs.setdefault(event.message.id, _message_cost(event.message))
+            costs[event.message.id] = _message_cost(event.message)
+        if isinstance(event.message.content, str):
+            continue
         for block in event.message.content:
             if event.type == "assistant" and block.type == "text" and block.text:
                 steps.append(Step(block.text))
@@ -593,12 +612,15 @@ def mocked_sample(
         project.mkdir()
         patch_plugin(root / PLUGIN, plugin, case.guidance, replacement)
         try:
-            with prepare_project(project, case.scaffold, case.answer, root):
+            with prepare_project(project, case.scaffold, case.answer, root, timeout):
                 return _claude(
                     case.prompt, plugin, project, model, budget_usd, timeout, root
                 )
         except subprocess.CalledProcessError as error:
             reason = f"setup failed: {error.cmd}\n{error.stdout}{error.stderr}"
+            return Transcript([], 0.0, False, reason), []
+        except subprocess.TimeoutExpired as error:
+            reason = f"setup timed out: {error.cmd}\n{error.stdout}{error.stderr}"
             return Transcript([], 0.0, False, reason), []
 
 
@@ -622,14 +644,18 @@ def _claude(
         start_new_session=True,
     )
     assert process.stdin is not None and process.stdout is not None
-    process.stdin.write(prompt)
-    process.stdin.close()
     events: queue.Queue[str | None] = queue.Queue()
-    threading.Thread(target=_pump, args=(process.stdout, events), daemon=True).start()
+    reader = threading.Thread(target=_pump, args=(process.stdout, events), daemon=True)
+    reader.start()
     deadline = time.monotonic() + timeout
     lines: list[str] = []
     timed_out = False
     try:
+        try:
+            process.stdin.write(prompt)
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
         while True:
             try:
                 line = events.get(timeout=max(deadline - time.monotonic(), 0))
@@ -643,6 +669,8 @@ def _claude(
                 break
     finally:
         stop_process(process)
+        reader.join(5)
+        process.stdout.close()
     result = read_stream(lines)
     if timed_out:
         result = dataclasses.replace(result, error=f"timed out after {timeout:g} s")
@@ -787,7 +815,7 @@ def run(
                 loaded, systems[arm], model, sample_max_usd, timeout, root
             )
             errored = bool(result.error)
-            matches = [] if errored else find_matches(flag_text(result), loaded.flags)
+            matches = find_matches(flag_text(result), loaded.flags)
             text = render(result)
             return Sample(arm, n, text, result.cost_usd, errored, matches, stream)
         text, cost, errored = sample(systems[arm], loaded.prompt, model)
