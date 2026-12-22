@@ -92,6 +92,24 @@ class TestLoadCase:
         with pytest.raises(micro.CaseError, match="without"):
             micro.load_case(path, tmp_path)
 
+    def test_missing_prompt_names_file_and_field(self, tmp_path: pathlib.Path) -> None:
+        path = _case(tmp_path)
+        data = json.loads(path.read_text())
+        del data["prompt"]
+        path.write_text(json.dumps(data))
+
+        with pytest.raises(micro.CaseError, match=r"^demo\.yaml: .*prompt"):
+            micro.load_case(path, tmp_path)
+
+    def test_unknown_field_is_an_error(self, tmp_path: pathlib.Path) -> None:
+        path = _case(tmp_path)
+        data = json.loads(path.read_text())
+        data["promt"] = "typo"
+        path.write_text(json.dumps(data))
+
+        with pytest.raises(micro.CaseError, match=r"^demo\.yaml: .*promt"):
+            micro.load_case(path, tmp_path)
+
 
 class TestArms:
     def test_happy_path(self, tmp_path: pathlib.Path) -> None:
