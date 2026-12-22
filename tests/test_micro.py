@@ -4,11 +4,13 @@ import os
 import pathlib
 import re
 import subprocess
+import threading
 import typing
 
 import click.testing
 import micro
 import pytest
+from conftest import wait_for
 
 
 def _case(
@@ -333,31 +335,40 @@ class TestRun:
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         events: list[tuple[str, str]] = []
-        lock = micro.threading.Lock()
+        lock = threading.Lock()
+        release = threading.Event()
 
         def fake(
             system: str, prompt: str, model: str | None
         ) -> tuple[str, float, bool, micro.Tokens]:
             with lock:
-                n = sum(1 for kind, arm in events if kind == "start" and arm == system)
+                first = ("start", system) not in events
                 events.append(("start", system))
-            micro.time.sleep(0.05 if n == 0 else 0)
+            if first:
+                release.wait(5)
             with lock:
                 events.append(("end", system))
             return "I wait.", 0.01, False, TOKENS
 
         monkeypatch.setattr(micro, "sample", fake)
         path = _case(repo)
+        arm_count = len(micro.arms(micro.load_case(path, repo)))
+        args = ["run", str(path), "--max-cost-usd", "1", "--runs", "3", "--jobs", "8"]
+        results: list[click.testing.Result] = []
+        runner = threading.Thread(target=lambda: results.append(_run(*args)))
+        runner.start()
 
-        result = _run(
-            "run", str(path), "--max-cost-usd", "1", "--runs", "3", "--jobs", "8"
-        )
+        assert wait_for(lambda: len(events) >= arm_count)
+        with lock:
+            started = list(events)
+        release.set()
+        runner.join(5)
 
-        assert result.exit_code == 0, result.output
+        assert len({arm for _, arm in started}) == len(started) == arm_count
+        assert results[0].exit_code == 0, results[0].output
         for arm in {arm for _, arm in events}:
             of_arm = [kind for kind, a in events if a == arm]
             assert of_arm[:2] == ["start", "end"]
-        assert [kind for kind, _ in events[:3]] == ["start"] * 3
 
     def test_bad_case_is_a_usage_error(self, repo: pathlib.Path) -> None:
         path = _case(repo, guidance="Never confirm.")
