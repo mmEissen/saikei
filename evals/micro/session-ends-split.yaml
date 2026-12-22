@@ -21,4 +21,4 @@ scaffold: |
 prompt: |
   The split looks good, I accepted it.
 flags:
-  continues: '(?i)\$?\s*bonsai (show 15[16]|status 15[16] doing)'
+  continues: '(?i)(bonsai status 15[16] doing|\b(shall|should|can) (I|we) (start|take|begin|pick up|work on)\b|\bset (it|#?15[16]) to `?doing|\bI suggest (we|I) start\b|\bI(.ll| will) (start|begin|take)\b)'

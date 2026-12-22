@@ -199,7 +199,8 @@ quarter).
 
 Which model: Haiku makes the same real tool calls and follows the skills as Opus does,
 at 1/30 of the cost: debug a new scaffold on Haiku (`--model haiku --runs 1
---sample-max-usd 0.05`) and read its traces. Judge the arms on Opus: in one sample per
-arm of every case (#222), Haiku's control matched Opus's in 9 of 12 cases; in the other
-3 (`comment-format`, `owned-subagent-claims`, `start-parent-branch`) Haiku failed where
-Opus did not.
+--sample-max-usd 0.05`) and read its traces. Judge the arms on Opus. In #222, with one
+control sample per model and case (12 Haiku, 12 Opus), the verdict (flagged or clean)
+was the same in 9 of 12 cases; in the other 3 (`comment-format`, `owned-subagent-claims`,
+`start-parent-branch`) Haiku failed where Opus did not. The Haiku `comment-format`
+sample ran with an earlier prompt that also asked it to write out the command.

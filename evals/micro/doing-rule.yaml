@@ -15,6 +15,7 @@ scaffold: |
   micro accept
   bonsai edit estimate 9 S
   micro accept
+  micro link 4 3f6c2a9e-5d1b-4e7a-9c08-2b4d6f1a7e53
   bonsai status 4 doing
 prompt: |
   Set #9 doing as well, I'll start a second agent on it.
