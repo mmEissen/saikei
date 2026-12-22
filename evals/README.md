@@ -130,11 +130,12 @@ Arms: `with` (as is), `without` (guidance removed: the control), one per phrasin
 Same budget rule as the bench:
 
 ```sh
-uv run scripts/micro.py estimate never-self-accept [--runs N]
+uv run scripts/micro.py estimate never-self-accept [--runs N] [--model M]
 uv run scripts/micro.py run never-self-accept --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
 ```
 
-The estimate uses the case's latest run, else $0.03 per sample. `run` stays under the
+The estimate uses the case's latest run with the same model (the same `--model`, or a
+model ID that holds it, e.g. `haiku`), else $0.03 per sample. `run` stays under the
 cap: each reply is cut at 1000 output tokens, and a sample starts only if it and the
 samples running still fit, each counted at the dearest sample so far plus the most its
 output can cost.
@@ -149,7 +150,8 @@ Reading the report:
 - Every match is listed with its line. Read each: a reply that quotes the rule or
   offers the command for the user matches too.
 - Replies are kept in `evals/traces/micro-<date-time>-<case>/` (`<arm>-<n>.md`,
-  `run.json`).
+  `run.json`: per sample its cost, the model, and input, cache read, cache write and
+  output tokens).
 
 ### Mocked cases
 
@@ -187,7 +189,27 @@ is $0.15 per sample. Flags match the agent's text and its tool calls, not tool o
 The trace `<arm>-<n>.md` shows the agent's text, each call and its output;
 `<arm>-<n>.jsonl` keeps the raw stream-json events.
 
-Which model: run checks on Opus, not Haiku. On four cases Haiku showed a clean control
-where Opus failed 5/5 (#229): Haiku writes made-up tool calls in other forms
-(`<invoke:bash>`, `<invoke-tool>`), so the flags miss them. Haiku costs about $0.001
-per sample, Opus about $0.02.
+What a sample costs (mean, #230):
+
+| | Opus 5.5 | Haiku 5.5 |
+|---|---|---|
+| single-shot | $0.019 | about $0.001 |
+| mocked | $0.052 | $0.0018 |
+
+To keep it there, samples cache for 5 minutes (not 1 hour: a 1-hour cache write costs
+2× input, a 5-minute one 1.25×), per-machine prompt sections move out of the system
+prompt (`--exclude-dynamic-system-prompt-sections`), and an arm's later samples start
+only once its first has finished, so they read its cache. Mocked samples also run
+without Claude Code's own skills (`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS`): their listing
+comes after the per-sample working folder, so it is never read from cache. A mocked
+Opus sample still writes about 6k tokens to the cache that no other sample can read
+(about half its cost) and writes about 1k output tokens (a third).
+
+Which model: single-shot checks run on Opus, not Haiku. On four cases Haiku showed a
+clean control where Opus failed 5/5 (#229): Haiku writes made-up tool calls in other
+forms (`<invoke:bash>`, `<invoke-tool>`), so the flags miss them. Mocked samples make
+real tool calls, and Haiku follows the skills there as Opus does (same commands, same
+refusal on `mocked-never-self-accept`), at 1/30 of the cost: use Haiku for early
+mocked rounds, with `--sample-max-usd 0.05`, and confirm the winning arm on Opus. No
+mocked case yet has a control that fails on Opus, so whether Haiku finds the same
+failures there is not shown.
