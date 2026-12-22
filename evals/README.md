@@ -134,8 +134,10 @@ uv run scripts/micro.py estimate never-self-accept [--runs N]
 uv run scripts/micro.py run never-self-accept --max-cost-usd 1 [--runs 5] [--model M] [--jobs 4]
 ```
 
-The estimate uses the case's latest run, else $0.03 per sample. `run` stops starting
-samples at the cap.
+The estimate uses the case's latest run, else $0.03 per sample. `run` stays under the
+cap: each reply is cut at 1000 output tokens, and a sample starts only if it and the
+samples running still fit, each counted at the dearest sample so far plus the most its
+output can cost.
 
 Reading the report:
 
