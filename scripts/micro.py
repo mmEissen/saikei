@@ -296,6 +296,13 @@ def stop_process(process: subprocess.Popen[str]) -> None:
             continue
 
 
+def answerer_command(root: pathlib.Path) -> list[str]:
+    """Return the command of ``evals/answer_proposals.py``, the simulated user; with
+    ``--seed`` it accepts the project's draft and exits."""
+    python = str(root / ".venv" / "bin" / "python")
+    return [python, str(root / "evals" / "answer_proposals.py")]
+
+
 @contextlib.contextmanager
 def prepare_project(
     folder: pathlib.Path,
@@ -322,12 +329,14 @@ def prepare_project(
     """
     env = tool_env(root)
     python = str(root / ".venv" / "bin" / "python")
-    answerer = str(root / "evals" / "answer_proposals.py")
     script = str(root / "scripts" / "micro.py")
     helpers = (
         f'micro() {{ {shlex.quote(python)} {shlex.quote(script)} scaffold "$@"; }}\n'
     )
-    for cmd in (["bash", "-e", "-c", helpers + scaffold], [python, answerer, "--seed"]):
+    for cmd in (
+        ["bash", "-e", "-c", helpers + scaffold],
+        [*answerer_command(root), "--seed"],
+    ):
         subprocess.run(
             cmd,
             cwd=folder,
@@ -341,7 +350,7 @@ def prepare_project(
         yield None
         return
     process = subprocess.Popen(
-        [python, answerer],
+        answerer_command(root),
         cwd=folder,
         env={**env, "EVAL_PROPOSAL_ANSWER": answer},
         stdout=subprocess.DEVNULL,
@@ -901,13 +910,8 @@ def _engine() -> sqlalchemy.Engine:
 @scaffold.command()
 def accept() -> None:
     """Accept the draft so far, as the user would; later branches can use its IDs."""
-    root = pathlib.Path(__file__).resolve().parent.parent
     subprocess.run(
-        [
-            str(root / ".venv" / "bin" / "python"),
-            str(root / "evals" / "answer_proposals.py"),
-            "--seed",
-        ],
+        [*answerer_command(pathlib.Path(__file__).resolve().parent.parent), "--seed"],
         check=True,
     )
 
@@ -918,9 +922,13 @@ def next_id(branch_id: int) -> None:
     """Make BRANCH_ID the ID of the next branch created."""
     path = db.find_database(pathlib.Path.cwd())
     with contextlib.closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute(
+        updated = connection.execute(
             "UPDATE sqlite_sequence SET seq = ? WHERE name = 'branch'",
             (branch_id - 1,),
+        ).rowcount
+    if updated != 1:
+        raise click.ClickException(
+            f"next-id: no branch ID sequence in {path}; run bonsai init first"
         )
 
 

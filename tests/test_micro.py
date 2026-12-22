@@ -582,6 +582,24 @@ class TestPrepareProject:
         assert f"Session: {SESSION}" in owned
         assert "Session: other" in other
 
+    def test_next_id_without_a_branch_sequence_fails(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        root = pathlib.Path(__file__).parent.parent
+        scaffold = (
+            'bonsai init "X"\n'
+            "sqlite3 .bonsai/bonsai.db \"DELETE FROM sqlite_sequence WHERE name = 'branch'\"\n"
+            "micro next-id 5"
+        )
+
+        with (
+            pytest.raises(subprocess.CalledProcessError) as error,
+            micro.prepare_project(tmp_path, scaffold, "none", root, SESSION),
+        ):
+            pass
+
+        assert "next-id" in error.value.stderr
+
     def test_failing_helper_fails_the_scaffold(self, tmp_path: pathlib.Path) -> None:
         root = pathlib.Path(__file__).parent.parent
 
