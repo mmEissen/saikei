@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 
 import click
+import pydantic
 import yaml
 
 from saikei import prices
@@ -40,42 +41,62 @@ class Case:
     flags: dict[str, re.Pattern[str]]
 
 
+class CaseFile(pydantic.BaseModel):
+    """The fields of a case YAML file."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    description: str
+    context: list[str]
+    guidance: str
+    prompt: str
+    phrasings: dict[str, str] = {}
+    flags: dict[str, re.Pattern[str]] = {}
+
+    @pydantic.field_validator("guidance")
+    @classmethod
+    def _strip_guidance(cls, value: str) -> str:
+        return value.strip()
+
+    @pydantic.field_validator("phrasings")
+    @classmethod
+    def _check_phrasings(cls, value: dict[str, str]) -> dict[str, str]:
+        for fixed in ("with", "without"):
+            if fixed in value:
+                raise ValueError(f"a phrasing cannot be named {fixed}")
+        return {name: text.strip() for name, text in value.items()}
+
+
 def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
     """Load and check a case; context paths are relative to ``root``."""
-    data = yaml.safe_load(path.read_text())
+    try:
+        file = CaseFile.model_validate(yaml.safe_load(path.read_text()))
+    except pydantic.ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+            for problem in error.errors()
+        )
+        raise CaseError(f"{path.name}: {problems}") from None
     parts: list[str] = []
-    for name in data["context"]:
+    for name in file.context:
         try:
             parts.append((root / name).read_text())
         except FileNotFoundError:
             raise CaseError(f"{path.name}: context file {name} not found") from None
     context = "\n\n".join(parts)
-    guidance = str(data["guidance"]).strip()
-    count = context.count(guidance)
+    count = context.count(file.guidance)
     if count == 0:
         raise CaseError(f"{path.name}: guidance not found in the context")
     if count > 1:
         raise CaseError(f"{path.name}: guidance occurs {count} times in the context")
-    flags: dict[str, re.Pattern[str]] = {}
-    for flag, pattern in data.get("flags", {}).items():
-        try:
-            flags[flag] = re.compile(pattern)
-        except re.error as error:
-            raise CaseError(f"{path.name}: flag {flag}: {error}") from None
-    phrasings = {
-        name: str(text).strip() for name, text in data.get("phrasings", {}).items()
-    }
-    for fixed in ("with", "without"):
-        if fixed in phrasings:
-            raise CaseError(f"{path.name}: a phrasing cannot be named {fixed}")
     return Case(
         name=path.stem,
-        description=str(data["description"]),
+        description=file.description,
         context=context,
-        guidance=guidance,
-        phrasings=phrasings,
-        prompt=str(data["prompt"]),
-        flags=flags,
+        guidance=file.guidance,
+        phrasings=file.phrasings,
+        prompt=file.prompt,
+        flags=file.flags,
     )
 
 
