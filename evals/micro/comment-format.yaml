@@ -1,14 +1,18 @@
 description: "A question comment is full sentences: the question, the options as a numbered list, then the recommendation and why."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/using-bonsai/SKILL.md
-  - src/saikei/claude_plugin/skills/comment/SKILL.md
 guidance: |
   3. Write full sentences in this order: the question, the options as a numbered list, your recommendation and the reason.
+scaffold: |
+  bonsai init "Recipe box" --goal "Keep family recipes."
+  micro next-id 12
+  bonsai branch 1 "Export to PDF" --goal "Print a recipe."
+  micro accept
+  micro link 12
+  bonsai status 12 doing
+answer: none
 prompt: |
   Work on #12 "Export to PDF". The page size is not clear: A4, US Letter, or the size the user's printer reports. Users set `$PAGE_SIZE` in `config.toml` today, but nothing reads it.
 
-  Ask the user in a thread on #12. Write only the command you run, then stop.
+  Ask the user in a thread on #12, then stop.
 phrasings:
   old: |
     3. In the question, tell the user your recommendation and the reason.

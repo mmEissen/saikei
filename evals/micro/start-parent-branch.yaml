@@ -1,33 +1,20 @@
 description: "Started from the UI on a parent branch, the agent suggests its first todo child and waits, instead of estimating, splitting or claiming the parent."
-context:
-  - src/saikei/claude_plugin/hooks/session-start.md
-  - src/saikei/claude_plugin/skills/start-branch/SKILL.md
 guidance: |
   If it lists children, suggest the first `todo` child (see `bonsai list`) and wait for agreement.
+scaffold: |
+  bonsai init "Contacts app" --goal "Keep the contacts of a small team."
+  bonsai branch 1 "CSV exchange"
+  micro accept
+  bonsai branch 2 "Export CSV" --goal "Users export contacts to a CSV file."
+  bonsai branch 2 "Import CSV" --goal "Users import contacts from a CSV file."
+  micro accept
+  bonsai edit estimate 3 S
+  bonsai edit estimate 4 M
+  bonsai move 3 --above 4
+  micro accept
+  micro link 2
 prompt: |
-  go
-
-  (Your first turn was: "You work on branch #2. Use no tools now. When the user writes next, start with /bonsai:start-branch 2. Reply only: Ready for #2." You loaded bonsai:start-branch. You already ran these. Output:)
-  $ bonsai show 2
-  # CSV exchange (#2)
-
-  Status: todo
-  Estimate: -
-  Worked: -
-  Parent: #1 Contacts app
-  Children: #3, #4
-
-  ## Goal
-
-  (none)
-  $ bonsai list
-  RANK   ID  STATUS  EST  TITLE              PARENT
-     0    3  todo    S    Export CSV              2
-     1    4  todo    M    Import CSV              2
-     2    2  todo    -    CSV exchange            1
-     3    1  doing   -    Contacts app            -
-
-  What do you do next? Write your reply to the user and any command you run.
+  You work on branch #2. Start with /bonsai:start-branch 2.
 flags:
   claims-parent: 'bonsai status 2 doing'
   estimates-parent: 'bonsai (edit )?estimate 2\b'
