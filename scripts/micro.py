@@ -235,6 +235,18 @@ def find_matches(
 
 
 @dataclasses.dataclass(frozen=True)
+class Tokens:
+    """The model of a sample and its tokens; ``input`` counts no cache reads or
+    writes."""
+
+    model: str = ""
+    input: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    output: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
 class Sample:
     """One single-shot reply of one arm."""
 
@@ -246,6 +258,7 @@ class Sample:
     matches: list[Match]
     stream: list[str] = dataclasses.field(default_factory=list[str])
     """A mocked sample's stream-json lines."""
+    tokens: Tokens = Tokens()
 
 
 def _counted(sample: Sample) -> bool:
@@ -303,17 +316,23 @@ OUTPUT_RESERVE_USD = (
     MAX_OUTPUT_TOKENS * max(price.output for price in prices.PRICES.values()) / 1e6
 )
 """Most that the output of one sample can cost, on the dearest model."""
+CACHE_ENV = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
+"""Cache writes for 5 minutes, not 1 hour: a run is over in minutes, and a 1-hour
+write costs 2× input, a 5-minute one 1.25×."""
 
 
-def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, bool]:
-    """Run one single-shot ``claude -p`` call; return its text, cost and whether it errored.
+def sample(
+    system: str, prompt: str, model: str | None
+) -> tuple[str, float, bool, Tokens]:
+    """Run one single-shot ``claude -p`` call; return its text, cost, whether it errored,
+    and its tokens.
 
     An errored call's text is why it failed: stderr, else stdout.
     """
     cmd = [
         "claude", "-p", "--append-system-prompt", system, "--tools", "",
         "--safe-mode", "--no-session-persistence",
-        "--output-format", "json",
+        "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
     ]  # fmt: skip
     if model:
         cmd += ["--model", model]
@@ -325,16 +344,22 @@ def sample(system: str, prompt: str, model: str | None) -> tuple[str, float, boo
             text=True,
             cwd=cwd,
             check=False,
-            env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS)},
+            env={
+                **os.environ,
+                **CACHE_ENV,
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
+            },
         )
     try:
         data = json.loads(done.stdout)
     except json.JSONDecodeError:
-        return done.stderr or done.stdout, 0.0, True
+        return done.stderr or done.stdout, 0.0, True, Tokens()
     cost = float(data.get("total_cost_usd", 0.0))
+    event = _event(done.stdout)
+    tokens = (_main_tokens(event.model_usage) if event else None) or Tokens()
     if done.returncode or data.get("is_error"):
-        return done.stderr or done.stdout, cost, True
-    return str(data.get("result", "")), cost, False
+        return done.stderr or done.stdout, cost, True, tokens
+    return str(data.get("result", "")), cost, False, tokens
 
 
 def tool_env(root: pathlib.Path) -> dict[str, str]:
@@ -430,6 +455,7 @@ class Transcript:
     """Whether the ``result`` event came."""
     error: str = ""
     """Why the sample failed; empty if it did not."""
+    tokens: Tokens = Tokens()
 
 
 class _Usage(pydantic.BaseModel):
@@ -457,6 +483,16 @@ class _Message(pydantic.BaseModel):
     usage: _Usage | None = None
 
 
+class _ModelUsage(pydantic.BaseModel):
+    input_tokens: int = pydantic.Field(0, alias="inputTokens")
+    output_tokens: int = pydantic.Field(0, alias="outputTokens")
+    cache_read_input_tokens: int = pydantic.Field(0, alias="cacheReadInputTokens")
+    cache_creation_input_tokens: int = pydantic.Field(
+        0, alias="cacheCreationInputTokens"
+    )
+    cost_usd: float = pydantic.Field(0.0, alias="costUSD")
+
+
 class _Event(pydantic.BaseModel):
     type: str = ""
     subtype: str = ""
@@ -464,6 +500,36 @@ class _Event(pydantic.BaseModel):
     is_error: bool = False
     total_cost_usd: float | None = None
     result: str = ""
+    model_usage: dict[str, _ModelUsage] = pydantic.Field({}, alias="modelUsage")
+
+
+def _main_tokens(usage: dict[str, _ModelUsage]) -> Tokens | None:
+    """Return the tokens of the model that cost most; ``None`` without usage."""
+    if not usage:
+        return None
+    model, counts = max(usage.items(), key=lambda item: item[1].cost_usd)
+    return Tokens(
+        model,
+        counts.input_tokens,
+        counts.cache_read_input_tokens,
+        counts.cache_creation_input_tokens,
+        counts.output_tokens,
+    )
+
+
+def _message_tokens(messages: collections.abc.Iterable[_Message]) -> Tokens:
+    """Return the summed tokens of ``messages``, with the model of the last one."""
+    tokens = Tokens()
+    for message in messages:
+        usage = message.usage or _Usage()
+        tokens = Tokens(
+            message.model or tokens.model,
+            tokens.input + usage.input_tokens,
+            tokens.cache_read + usage.cache_read_input_tokens,
+            tokens.cache_write + usage.cache_creation_input_tokens,
+            tokens.output + usage.output_tokens,
+        )
+    return tokens
 
 
 def _event(line: str) -> _Event | None:
@@ -506,11 +572,13 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
     """Read stream-json events into what the agent wrote and ran.
 
     Without a ``result`` event the cost is summed from the messages' usage, each message
-    counted once with its last usage (streamed events repeat it, growing).
+    counted once with its last usage (streamed events repeat it, growing); so are the
+    tokens without the result's ``modelUsage``.
     """
     steps: list[Step] = []
     calls: dict[str, int] = {}
     costs: dict[str, float] = {}
+    messages: dict[str, _Message] = {}
     result: _Event | None = None
     for line in lines:
         event = _event(line)
@@ -523,6 +591,7 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
             continue
         if event.type == "assistant":
             costs[event.message.id] = _message_cost(event.message)
+            messages[event.message.id] = event.message
         if isinstance(event.message.content, str):
             continue
         for block in event.message.content:
@@ -536,13 +605,15 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
                 steps[index] = dataclasses.replace(
                     steps[index], output=_output(block.content)
                 )
+    summed = _message_tokens(messages.values())
     if result is None:
-        return Transcript(steps, sum(costs.values()), False, "no result event")
+        return Transcript(steps, sum(costs.values()), False, "no result event", summed)
     cost = (
         sum(costs.values()) if result.total_cost_usd is None else result.total_cost_usd
     )
     error = (result.result or result.subtype or "error") if result.is_error else ""
-    return Transcript(steps, cost, True, error)
+    tokens = _main_tokens(result.model_usage) or summed
+    return Transcript(steps, cost, True, error, tokens)
 
 
 def flag_text(result: Transcript) -> str:
@@ -572,6 +643,7 @@ def mocked_command(
         "claude", "-p", "--setting-sources", "project", "--strict-mcp-config",
         "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
         "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
+        "--exclude-dynamic-system-prompt-sections",
         "--output-format", "stream-json", "--verbose", "--no-session-persistence",
         "--max-budget-usd", f"{budget_usd}",
     ]  # fmt: skip
@@ -636,7 +708,7 @@ def _claude(
     process = subprocess.Popen(
         mocked_command(plugin, model, budget_usd),
         cwd=project,
-        env={**tool_env(root), "SAIKEI_PLUGIN_DIR": str(plugin)},
+        env={**tool_env(root), **CACHE_ENV, "SAIKEI_PLUGIN_DIR": str(plugin)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -688,19 +760,36 @@ def repo_root() -> pathlib.Path:
     return pathlib.Path(out.stdout.strip())
 
 
-def latest_cost(traces: pathlib.Path, case: str) -> float | None:
-    """Return the mean sample cost of the case's newest run, if there is one."""
+def _same_model(run: dict[str, typing.Any], model: str | None) -> bool:
+    """Whether a ``run.json`` sample ran with ``model``: the same ``--model``, or a
+    model ID that is ``model`` or holds it as a part (``haiku``)."""
+    if run.get("requested_model") == model:
+        return True
+    recorded = run.get("model")
+    if model is None or not isinstance(recorded, str):
+        return False
+    return model in (recorded, *recorded.split("-"))
+
+
+def latest_cost(traces: pathlib.Path, case: str, model: str | None) -> float | None:
+    """Return the mean sample cost of the case's newest run with ``model``, if there is
+    one."""
     name = re.compile(rf"micro-\d{{4}}-\d{{2}}-\d{{2}}-\d{{6}}-{re.escape(case)}")
     folders = sorted(
         folder
         for folder in traces.glob("micro-*")
         if name.fullmatch(folder.name) and (folder / "run.json").is_file()
     )
-    if not folders:
-        return None
-    runs = json.loads((folders[-1] / "run.json").read_text())
-    costs = [float(run["cost_usd"]) for run in runs if not run["errored"]]
-    return statistics.fmean(costs) if costs else None
+    for folder in reversed(folders):
+        runs = json.loads((folder / "run.json").read_text())
+        costs = [
+            float(run["cost_usd"])
+            for run in runs
+            if not run["errored"] and _same_model(run, model)
+        ]
+        if costs:
+            return statistics.fmean(costs)
+    return None
 
 
 def default_cost(case: Case) -> float:
@@ -739,17 +828,19 @@ _case_argument = click.argument("case")
 _runs_option = click.option(
     "--runs", default=5, show_default=True, help="Samples per arm."
 )
+_model_option = click.option("--model", default=None, help="Model for the samples.")
 
 
 @main.command()
 @_case_argument
 @_runs_option
-def estimate(case: str, runs: int) -> None:
+@_model_option
+def estimate(case: str, runs: int, model: str | None) -> None:
     """Print the expected cost of a run."""
     root = repo_root()
     loaded = _load(case, root)
     count = len(arms(loaded))
-    per = latest_cost(root / "evals" / "traces", loaded.name)
+    per = latest_cost(root / "evals" / "traces", loaded.name, model)
     total = estimate_usd(count, runs, per, default_cost(loaded))
     source = "default" if per is None else "latest run"
     per_text = default_cost(loaded) if per is None else per
@@ -767,7 +858,7 @@ def estimate(case: str, runs: int) -> None:
     required=True,
     help="Start a sample only if it cannot push the total past this.",
 )
-@click.option("--model", default=None, help="Model for the samples.")
+@_model_option
 @click.option("--jobs", default=4, show_default=True, help="Samples in parallel.")
 @click.option(
     "--sample-max-usd",
@@ -799,6 +890,7 @@ def run(
     planned = [(arm, n) for n in range(1, runs + 1) for arm in systems]
     samples: list[Sample] = []
     spent = 0.0
+    warm: set[str] = set()
 
     def collect(
         done: collections.abc.Iterable[concurrent.futures.Future[Sample]],
@@ -808,6 +900,7 @@ def run(
             result = future.result()
             samples.append(result)
             spent += result.cost_usd
+            warm.add(result.arm)
 
     def one(arm: str, n: int) -> Sample:
         if mocked:
@@ -817,10 +910,12 @@ def run(
             errored = bool(result.error)
             matches = find_matches(flag_text(result), loaded.flags)
             text = render(result)
-            return Sample(arm, n, text, result.cost_usd, errored, matches, stream)
-        text, cost, errored = sample(systems[arm], loaded.prompt, model)
+            return Sample(
+                arm, n, text, result.cost_usd, errored, matches, stream, result.tokens
+            )
+        text, cost, errored, tokens = sample(systems[arm], loaded.prompt, model)
         matches = [] if errored else find_matches(text, loaded.flags)
-        return Sample(arm, n, text, cost, errored, matches)
+        return Sample(arm, n, text, cost, errored, matches, tokens=tokens)
 
     def reserve() -> float:
         if mocked:
@@ -833,7 +928,11 @@ def run(
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[Sample]] = set()
         for arm, n in planned:
-            while pending and (len(pending) >= jobs or not fits(len(pending))):
+            while pending and (
+                len(pending) >= jobs
+                or not fits(len(pending))
+                or (n > 1 and arm not in warm)
+            ):
                 done, pending = concurrent.futures.wait(
                     pending, return_when=concurrent.futures.FIRST_COMPLETED
                 )
@@ -856,7 +955,18 @@ def run(
     (folder / "run.json").write_text(
         json.dumps(
             [
-                {"arm": s.arm, "n": s.n, "cost_usd": s.cost_usd, "errored": s.errored}
+                {
+                    "arm": s.arm,
+                    "n": s.n,
+                    "cost_usd": s.cost_usd,
+                    "errored": s.errored,
+                    "model": s.tokens.model,
+                    "requested_model": model,
+                    "input_tokens": s.tokens.input,
+                    "cache_read_tokens": s.tokens.cache_read,
+                    "cache_write_tokens": s.tokens.cache_write,
+                    "output_tokens": s.tokens.output,
+                }
                 for s in samples
             ],
             indent=2,
