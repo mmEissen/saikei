@@ -150,3 +150,8 @@ Reading the report:
   offers the command for the user matches too.
 - Replies are kept in `evals/traces/micro-<date-time>-<case>/` (`<arm>-<n>.md`,
   `run.json`).
+
+Which model: run checks on Opus, not Haiku. On four cases Haiku showed a clean control
+where Opus failed 5/5 (#229): Haiku writes made-up tool calls in other forms
+(`<invoke:bash>`, `<invoke-tool>`), so the flags miss them. Haiku costs about $0.001
+per sample, Opus about $0.02.
