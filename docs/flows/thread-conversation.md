@@ -55,5 +55,5 @@ sequenceDiagram
 - `core.await_reply`, `core._new_replies`, `core.thread_branch`
 - `core._threads`, `core._comment_view`, `core._awaiting`
 - `db.data_version`, `db.wait_for_commit`, `db.locked_session`
-- `cli._exit_on_sigterm`
+- `cli._sigterm_exits`
 - `notes.note`, `notes._comments`

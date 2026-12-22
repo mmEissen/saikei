@@ -401,7 +401,7 @@ def _prune(database: pathlib.Path, branch_id: int) -> None:
         try:
             core.prune_branch(engine, branch_id)
         except core.PruneConfirmationNeededError as error:
-            prune = error.prune
+            prune = error.change
         core.prune_branch(engine, branch_id, confirmed=prune.token)
     finally:
         engine.dispose()
@@ -1474,7 +1474,7 @@ def test_selection_survives_tree_refresh(
     engine = core.open_project(database.parent.parent)
     with pytest.raises(core.PruneConfirmationNeededError) as needed:
         core.prune_branch(engine, 3)
-    core.prune_branch(engine, 3, confirmed=needed.value.prune.token)
+    core.prune_branch(engine, 3, confirmed=needed.value.change.token)
     engine.dispose()
 
     expect(page.locator('a.branch[data-branch-id="3"]')).to_have_count(0)

@@ -2316,7 +2316,7 @@ def _prune_branch(database: pathlib.Path, branch_id: int) -> None:
     try:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, branch_id)
-        core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+        core.prune_branch(engine, branch_id, confirmed=error.value.change.token)
     finally:
         engine.dispose()
 
@@ -2791,7 +2791,7 @@ class TestProposals:
         user = db.open_database(database, actor=models.Actor.USER)
         with pytest.raises(core.PruneConfirmationNeededError) as needed:
             core.prune_branch(user, 3)
-        core.prune_branch(user, 3, confirmed=needed.value.prune.token)
+        core.prune_branch(user, 3, confirmed=needed.value.change.token)
         user.dispose()
         _propose_rename(database)
         client = web.create_app(database).test_client()
@@ -3179,3 +3179,30 @@ class TestSessionButton:
         panel = client.get("/branches/3").get_data(as_text=True)
 
         assert 'hx-post="/branches/3/session"' not in panel
+
+
+class TestIsLocalHost:
+    @pytest.mark.parametrize(
+        "host",
+        [
+            pytest.param("127.0.0.1", id="ipv4_loopback"),
+            pytest.param("localhost", id="localhost"),
+            pytest.param("::1", id="ipv6_loopback"),
+        ],
+    )
+    def test_happy_path(self, host: str) -> None:
+        actual = web.is_local_host(host)
+
+        assert actual is True
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            pytest.param("0.0.0.0", id="all_interfaces"),
+            pytest.param("192.168.1.10", id="lan_address"),
+        ],
+    )
+    def test_false_for_network_hosts(self, host: str) -> None:
+        actual = web.is_local_host(host)
+
+        assert actual is False

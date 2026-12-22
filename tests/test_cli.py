@@ -70,7 +70,7 @@ class _FakeRun:
 def fake_run(monkeypatch: pytest.MonkeyPatch) -> _FakeRun:
     fake = _FakeRun()
     monkeypatch.setattr(web, "bind", fake)
-    monkeypatch.setattr(core, "is_dev_install", lambda: False)
+    monkeypatch.setattr(cli, "is_dev_install", lambda: False)
     return fake
 
 
@@ -144,7 +144,7 @@ class TestUi:
         fake_run: _FakeRun,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(core, "is_dev_install", lambda: True)
+        monkeypatch.setattr(cli, "is_dev_install", lambda: True)
         served: list[tuple[object, bool]] = []
 
         def serve(server: object, *, reload: bool) -> None:
@@ -1447,7 +1447,7 @@ def _doing(folder: pathlib.Path, branch_id: int) -> None:
     try:
         core.link_session(engine, branch_id, "s1")
         core.set_status(engine, branch_id, models.Status.DOING)
-    except core.ConfirmationNeededError as error:
+    except core.StatusConfirmationNeededError as error:
         core.set_status(
             engine, branch_id, models.Status.DOING, confirmed=error.change.token
         )
@@ -1735,7 +1735,7 @@ def _prune(project: pathlib.Path, branch_id: int) -> None:
     try:
         with pytest.raises(core.PruneConfirmationNeededError) as error:
             core.prune_branch(engine, branch_id)
-        core.prune_branch(engine, branch_id, confirmed=error.value.prune.token)
+        core.prune_branch(engine, branch_id, confirmed=error.value.change.token)
     finally:
         engine.dispose()
 
@@ -2253,3 +2253,52 @@ class TestPreToolHook:
 
         with sqlalchemy.orm.Session(engine) as session:
             assert ownership.held_by(session, 4) is None
+
+
+class _FakeDistribution:
+    def __init__(self, direct_url: str | None) -> None:
+        self.direct_url = direct_url
+
+    def read_text(self, filename: str) -> str | None:
+        assert filename == "direct_url.json"
+        return self.direct_url
+
+
+class TestIsDevInstall:
+    @pytest.mark.parametrize(
+        ("direct_url", "expected"),
+        [
+            pytest.param(
+                '{"url": "file:///src/saikei", "dir_info": {"editable": true}}',
+                True,
+                id="editable_checkout",
+            ),
+            pytest.param(
+                '{"url": "file:///src/saikei", "dir_info": {}}',
+                False,
+                id="installed_from_checkout",
+            ),
+            pytest.param(
+                '{"url": "https://example.com/saikei.whl", "archive_info": {}}',
+                False,
+                id="installed_from_url",
+            ),
+            pytest.param(None, False, id="release_from_index"),
+        ],
+    )
+    def test_happy_path(
+        self, monkeypatch: pytest.MonkeyPatch, direct_url: str | None, expected: bool
+    ) -> None:
+
+        def distribution(name: str) -> _FakeDistribution:
+            assert name == "saikei"
+            return _FakeDistribution(direct_url)
+
+        monkeypatch.setattr(cli.importlib.metadata, "distribution", distribution)
+
+        actual = cli.is_dev_install()
+
+        assert actual is expected
+
+    def test_this_checkout_is_a_dev_install(self) -> None:
+        assert cli.is_dev_install() is True
