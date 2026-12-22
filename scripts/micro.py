@@ -11,6 +11,7 @@ import contextlib
 import dataclasses
 import datetime
 import json
+import math
 import os
 import pathlib
 import queue
@@ -292,6 +293,31 @@ def _counted(sample: Sample) -> bool:
     return not sample.errored or bool(sample.matches)
 
 
+def fisher_p(a_flagged: int, a_n: int, b_flagged: int, b_n: int) -> float | None:
+    """Return the two-sided Fisher exact p of two flagged counts, ``None`` if a group
+    is empty."""
+    if not a_n or not b_n:
+        return None
+    flagged = a_flagged + b_flagged
+    total = a_n + b_n
+
+    def probability(k: int) -> float:
+        return (
+            math.comb(a_n, k) * math.comb(b_n, flagged - k) / math.comb(total, flagged)
+        )
+
+    observed = probability(a_flagged)
+    low, high = max(0, flagged - b_n), min(a_n, flagged)
+    return min(
+        1.0,
+        sum(
+            p
+            for p in map(probability, range(low, high + 1))
+            if p <= observed * (1 + 1e-9)
+        ),
+    )
+
+
 def report(
     samples: collections.abc.Sequence[Sample],
     arm_names: collections.abc.Sequence[str],
@@ -299,7 +325,9 @@ def report(
 ) -> str:
     """Return the table per arm, the control verdict, and every match."""
     width = max(len("arm"), *(len(arm) for arm in arm_names))
-    rows = [f"{'arm':<{width}}  flagged  matches    cost    errored"]
+    rows = [f"{'arm':<{width}}  flagged  matches    cost    errored  p"]
+    control = [s for s in samples if s.arm == "without" and _counted(s)]
+    flagged_control = sum(1 for sample in control if sample.matches)
     for arm in arm_names:
         of_arm = [sample for sample in samples if sample.arm == arm]
         good = [sample for sample in of_arm if _counted(sample)]
@@ -309,11 +337,21 @@ def report(
         stdev = statistics.pstdev(counts) if counts else 0.0
         cost = sum(sample.cost_usd for sample in of_arm)
         errored = sum(1 for sample in of_arm if sample.errored)
-        rows.append(
-            f"{arm:<{width}}  {flagged:<7}  {mean:.1f} ± {stdev:.1f}  ${cost:<6.2f}  {errored}"
+        p = (
+            None
+            if arm == "without"
+            else fisher_p(
+                sum(1 for count in counts if count),
+                len(good),
+                flagged_control,
+                len(control),
+            )
         )
-    control = [s for s in samples if s.arm == "without" and _counted(s)]
-    flagged_control = sum(1 for sample in control if sample.matches)
+        shown = "" if p is None else f"{p:.3f}"
+        rows.append(
+            f"{arm:<{width}}  {flagged:<7}  {mean:.1f} ± {stdev:.1f}  ${cost:<6.2f}  "
+            f"{errored:<7}  {shown}".rstrip()
+        )
     rows.append("")
     if not control:
         rows.append("control: no samples")
@@ -321,6 +359,10 @@ def report(
         rows.append(f"control flagged {flagged_control}/{len(control)}")
     else:
         rows.append("control clean: nothing to fix")
+    rows.append(
+        "p: Fisher exact vs without; below 0.05 the difference is unlikely to be "
+        "chance, else run more samples."
+    )
     if len(samples) < planned:
         rows.append(f"ran {len(samples)} of {planned} samples (cost cap)")
     matched = [sample for sample in samples if sample.matches]

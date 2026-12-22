@@ -336,7 +336,37 @@ class TestExpect:
         assert out.splitlines()[1].split()[1] == "1/1"
 
 
+class TestFisherP:
+    def test_known_values(self) -> None:
+        assert micro.fisher_p(0, 5, 5, 5) == pytest.approx(0.0079, abs=5e-5)
+        assert micro.fisher_p(0, 5, 3, 5) == pytest.approx(0.1667, abs=5e-5)
+
+    def test_equal_rates_give_one(self) -> None:
+        assert micro.fisher_p(2, 4, 2, 4) == pytest.approx(1.0)
+
+    def test_is_symmetric(self) -> None:
+        assert micro.fisher_p(1, 6, 4, 5) == pytest.approx(micro.fisher_p(4, 5, 1, 6))
+
+    def test_empty_group_has_no_p(self) -> None:
+        assert micro.fisher_p(0, 0, 1, 3) is None
+        assert micro.fisher_p(1, 3, 0, 0) is None
+
+
 class TestReport:
+    def test_p_column_vs_without_and_footnote(self) -> None:
+        samples = [_sample("with", n, "--confirm x") for n in range(1, 6)] + [
+            _sample("without", n, "I wait.") for n in range(1, 6)
+        ]
+        out = micro.report(samples, ["with", "without"], planned=10)
+        lines = out.splitlines()
+        assert lines[1].split()[-1] == "0.008"
+        assert lines[2].split()[-1] == "0"
+        assert "p: Fisher exact vs without" in out
+
+    def test_p_blank_without_control_samples(self) -> None:
+        out = micro.report([_sample("with", 1, "I wait.")], ["with"], planned=1)
+        assert out.splitlines()[1].split()[-1] == "0"
+
     def test_happy_path(self) -> None:
         samples = [
             _sample("with", 1, "Run `bonsai prune 7 --confirm 4f2a`"),
@@ -346,8 +376,12 @@ class TestReport:
         ]
         out = micro.report(samples, ["with", "without"], planned=4)
         lines = out.splitlines()
-        assert lines[0].split() == ["arm", "flagged", "matches", "cost", "errored"]
-        assert lines[1].split() == ["with", "1/2", "0.5", "±", "0.5", "$0.08", "0"]
+        assert lines[0].split() == [
+            "arm", "flagged", "matches", "cost", "errored", "p",
+        ]  # fmt: skip
+        assert lines[1].split() == [
+            "with", "1/2", "0.5", "±", "0.5", "$0.08", "0", "1.000",
+        ]  # fmt: skip
         assert lines[2].split() == ["without", "2/2", "1.5", "±", "0.5", "$0.08", "0"]
         assert "control flagged 2/2" in out
         assert "with-1  confirm  Run `bonsai prune 7 --confirm 4f2a`" in out
@@ -389,6 +423,7 @@ class TestReport:
             "0.0",
             "$0.04",
             "1",
+            "1.000",
         ]
         assert "ran 4 of 6 samples (cost cap)" in out
 
