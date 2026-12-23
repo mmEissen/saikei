@@ -512,6 +512,7 @@ class TestRun:
 
         assert result.exit_code == 0, result.output
         assert "control flagged 2/2" in result.output
+        assert "model: claude-opus-5-5" in result.output.splitlines()
         (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
         assert str(folder) in result.output
         assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x\n"
@@ -519,7 +520,8 @@ class TestRun:
         assert len(runs) == 6
         assert runs[0] == {
             "arm": "with", "n": 1, "cost_usd": 0.01, "errored": False,
-            "model": "claude-opus-5-5", "requested_model": None, "input_tokens": 1,
+            "model": "claude-opus-5-5", "requested_model": "claude-opus-5-5",
+            "input_tokens": 1,
             "cache_read_tokens": 2, "cache_write_tokens": 3, "output_tokens": 4,
         }  # fmt: skip
 
@@ -672,6 +674,109 @@ class TestRun:
             of_arm = [kind for kind, a in events if a == arm]
             assert of_arm[:2] == ["start", "end"]
 
+    def test_default_model_is_opus(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        models: list[str | None] = []
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            models.append(model)
+            return micro.Transcript([micro.Step("I wait.")], 0.01, True), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1"
+        )
+
+        assert result.exit_code == 0, result.output
+        assert models == ["claude-opus-5-5", "claude-opus-5-5"]
+        assert "model: unknown" in result.output.splitlines()
+
+    def test_case_budget_wins_over_a_larger_sample_budget(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run(
+            "run", str(_mocked_case(repo, sample_max_usd=0.05)), "--max-cost-usd",
+            "0.1", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "Spent $0.02." in result.output
+
+    def test_setup_error_is_in_the_report(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        errors = iter(
+            ["setup failed: ['bash']\nno branch 9\n", "setup failed: other\n"]
+        )
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            return micro.Transcript([], 0.0, False, next(errors)), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1",
+            "--jobs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "setup error of with-1:\n  setup failed: ['bash']\n  no branch 9\n" in (
+            result.output
+        )
+        assert "other" not in result.output
+
+    def test_worker_exception_is_an_errored_sample(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            if replacement == GUIDANCE:
+                raise RuntimeError("boom")
+            return micro.Transcript([micro.Step("I wait.")], 0.01, True), ["{}\n"]
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1"
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "mocked with-1: unexpected RuntimeError: boom" in result.output
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
+        assert "RuntimeError: boom" in (folder / "with-1.md").read_text()
+        assert (folder / "without-1.jsonl").read_text() == "{}\n"
+        runs = json.loads((folder / "run.json").read_text())
+        assert [run["errored"] for run in runs] == [True, False]
+
     def test_bad_case_is_a_usage_error(self, repo: pathlib.Path) -> None:
         _plugin(repo)
 
@@ -694,6 +799,8 @@ class TestEstimate:
                 {"arm": "with", "n": 2, "cost_usd": cost * 2, "errored": False},
                 {"arm": "with", "n": 3, "cost_usd": 0.0, "errored": True},
             ]
+            for run in runs:
+                run["model"] = "claude-opus-5-5"
             (folder / "run.json").write_text(json.dumps(runs))
         (traces / "micro-2026-03-01-000000-other-mocked").mkdir()
 
@@ -1712,6 +1819,7 @@ class TestAllCases:
         assert lines[1].split()[:3] == ["alpha", "1/1", "with"]
         assert lines[2].split()[:3] == ["beta", "0/1", "with"]
         assert lines[3].split() == ["total", "$0.50"]
+        assert lines[4] == "model: claude-opus-5-5"
         assert "alpha: Case alpha." in result.output
         assert "beta: Case beta." in result.output
         assert "Spent $0.50." in result.output

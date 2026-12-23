@@ -203,9 +203,12 @@ sample ends at the `result` event, or at `--timeout`
 Same budget rule as the bench:
 
 ```sh
-uv run scripts/micro.py estimate never-self-accept [--runs N] [--model M]
-uv run scripts/micro.py run never-self-accept --max-cost-usd 1.20 [--runs 5] [--model M] [--jobs 4] [--sample-max-usd 0.30] [--timeout 180]
+uv run scripts/micro.py estimate never-self-accept [--runs N] [--model claude-opus-5-5]
+uv run scripts/micro.py run never-self-accept --max-cost-usd 1.20 [--runs 5] [--model claude-opus-5-5] [--jobs 4] [--sample-max-usd 0.30] [--timeout 180]
 ```
+
+`--model` defaults to `claude-opus-5-5`, the model users mostly run. The report and the
+summary table print the model that ran, as each sample's stream records it.
 
 `estimate` and `run` take one case, several (`CASE CASE …`), or `--all` (every case in
 `evals/micro/`, the regression suite; not together with CASE). All selected cases share
@@ -213,20 +216,23 @@ one pool and one `--max-cost-usd`: samples run by number, then case, then arm, s
 stop leaves arms and cases balanced. `run` with several cases prints a summary table
 first (per case: control flagged k/N, the non-control arm with the lowest flagged rate
 and its p, cost), then each case's report; each case keeps its own trace folder.
-`estimate` prints a line per case and the total. `run` refuses a `--max-cost-usd` below
-`--sample-max-usd`, or below a selected case's `sample_max_usd`: no sample could start.
+`estimate` prints a line per case and the total. A case's `sample_max_usd` always wins
+over `--sample-max-usd`. `run` refuses a `--max-cost-usd` below a selected case's
+`sample_max_usd`, or below `--sample-max-usd` if a selected case has no
+`sample_max_usd`: no sample could start.
 
-Routine for the suite: screen with `run --all --model haiku` (cheap; a case whose
-control is clean on Haiku may still fail on Opus, so this finds cases to look at, not
-cases to drop), then rerun the cases of interest on Opus: `run CASE CASE --model
-claude-opus-5-5`.
+Routine for the suite: screen the controls with `run --all --model haiku` (cheap; see
+"Which model" below), then rerun on Opus the cases whose Haiku control fails, and judge
+every arm on Opus: `run CASE CASE`.
 
 Each sample has a budget, `--sample-max-usd` (passed as `claude --max-budget-usd`, the
 hard stop), or the case's `sample_max_usd` if it sets one. The agent sees it: near it,
 Opus cuts its work short, so judge the arms with the default. A case whose samples cost
 more sets its own (`owned-subagent-claims`: real subagents, about $0.32 per Opus
 sample). `run` starts a sample only if it and the samples running still fit under
-`--max-cost-usd`, each counted at that budget. The estimate uses the case's latest run
+`--max-cost-usd`, each counted at that budget. That is a reservation, not a hard cap:
+a sample can overshoot its budget by one API call.
+The estimate uses the case's latest run
 with the same model (the same `--model`, or a model ID that holds it, e.g. `haiku`),
 else $0.15 per sample.
 
@@ -234,6 +240,13 @@ Reading the report:
 
 - Per arm: samples with a match (k/N), matches mean ± stdev, cost, errored samples. An
   errored sample counts if it matched before it stopped.
+- `model:` the model the samples ran on, from their streams (`unknown` if none
+  recorded one, e.g. every sample failed in setup).
+- `setup error of ARM-N:` the case's first failing scaffold or seeding, with its output.
+  The other samples' errors are in their `<arm>-<n>.md`.
+- A sample whose worker raised an unexpected exception is errored with the exception
+  as its reason; the run still writes every trace and report, then exits with an error
+  that lists those samples.
 - `p` (blank for `without`): two-sided Fisher exact test of the arm's k/N against
   `without`'s. Below 0.05 the difference is unlikely to be chance; otherwise run more
   samples.
@@ -263,13 +276,15 @@ about 8k tokens to the cache that no other sample can read (the first message ho
 per-sample working folder; about 60% of its cost) and about 800 output tokens (a
 quarter).
 
-Which model: users run Opus, so judge the arms on Opus. Haiku costs 1/30 as much:
-debug a new scaffold on Haiku (`--model haiku --runs 1 --sample-max-usd 0.05`) and read
-its traces. Haiku can screen the `without` arm in one direction only: so far, when it
-was clean, Opus was clean too; when it fails, check on Opus, because Haiku also fails
-where Opus does not. In #222 (1 control sample per model, 12 cases) and #231 (3 per arm
-and model, 3 cases), Haiku was never clean where Opus failed, and failed where Opus was
-clean in 3 cases (`comment-format` in both, `owned-subagent-claims`,
-`start-parent-branch`). A
-guidance arm on Haiku says nothing about Opus: in #231 the `session-ends-split` guidance
-fixed Opus (0/3) and not Haiku (3/3).
+Which model: users mostly run Opus, so judge the arms on Opus (the default). Haiku
+costs 1/30 as much: debug a new scaffold on Haiku (`--model haiku --runs 1
+--sample-max-usd 0.05`) and read its traces. A case's `sample_max_usd` still wins there
+(`owned-subagent-claims` keeps $0.45), so `--max-cost-usd` must cover it.
+
+Haiku screens the `without` arm in one direction only. So far a clean Haiku control has
+meant a clean Opus control, on small samples: #222 (1 control sample per model, 12
+cases) and #231 (3 per arm and model, 3 cases). A failing Haiku control must be checked
+on Opus: Haiku also failed where Opus was clean, in 3 cases (`comment-format` in both,
+`owned-subagent-claims`, `start-parent-branch`). A guidance arm on Haiku says nothing
+about Opus: in #231 the `session-ends-split` guidance fixed Opus (0/3) and not Haiku
+(3/3).

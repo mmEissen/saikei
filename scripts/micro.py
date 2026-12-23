@@ -313,6 +313,8 @@ class Sample:
     """The sample's stream-json lines."""
     tokens: Tokens = Tokens()
     tree: str = ""
+    error: str = ""
+    """Why the sample errored; empty if it did not."""
 
 
 def _counted(sample: Sample) -> bool:
@@ -343,6 +345,25 @@ def fisher_p(a_flagged: int, a_n: int, b_flagged: int, b_n: int) -> float | None
             if p <= observed * (1 + 1e-9)
         ),
     )
+
+
+def ran_models(samples: collections.abc.Iterable[Sample]) -> str:
+    """Return the models the samples ran on, as recorded in their streams."""
+    names = sorted({sample.tokens.model for sample in samples if sample.tokens.model})
+    return ", ".join(names) or "unknown"
+
+
+def _setup_error(samples: collections.abc.Sequence[Sample]) -> list[str]:
+    """Return the first setup error of the samples, each line indented and cut at
+    ``LINE_LIMIT``; empty without one."""
+    for sample in samples:
+        if sample.error.startswith("setup "):
+            lines = sample.error.rstrip("\n").splitlines()
+            return [
+                f"setup error of {sample.arm}-{sample.n}:",
+                *(f"  {line[:LINE_LIMIT]}".rstrip() for line in lines),
+            ]
+    return []
 
 
 def report(
@@ -380,6 +401,7 @@ def report(
             f"{errored:<7}  {shown}".rstrip()
         )
     rows.append("")
+    rows.append(f"model: {ran_models(samples)}")
     if not control:
         rows.append("control: no samples")
     elif flagged_control:
@@ -392,6 +414,9 @@ def report(
     )
     if len(samples) < planned:
         rows.append(f"ran {len(samples)} of {planned} samples (cost cap)")
+    setup = _setup_error(sorted(samples, key=lambda s: (arm_names.index(s.arm), s.n)))
+    if setup:
+        rows += ["", *setup]
     matched = [sample for sample in samples if sample.matches]
     if matched:
         rows.append("")
@@ -410,6 +435,8 @@ class SummaryRow:
     best: str
     p: float | None
     cost: float
+    model: str = "unknown"
+    """The models the case's samples ran on (``ran_models``)."""
 
 
 def summary_row(
@@ -437,6 +464,7 @@ def summary_row(
         best[1] if best else "-",
         best[2] if best else None,
         sum(s.cost_usd for s in samples),
+        ran_models(samples),
     )
 
 
@@ -455,6 +483,8 @@ def summary_table(rows: collections.abc.Sequence[SummaryRow]) -> str:
         f"{'total':<{width}}  {'':<7}  {'':<{best}}  {'':<5}  "
         f"${sum(row.cost for row in rows):.2f}"
     )
+    ran = sorted({name for row in rows for name in row.model.split(", ")})
+    lines.append(f"model: {', '.join(ran)}")
     return "\n".join(lines)
 
 
@@ -1164,7 +1194,13 @@ _all_option = click.option(
 _runs_option = click.option(
     "--runs", default=5, show_default=True, help="Samples per arm."
 )
-_model_option = click.option("--model", default=None, help="Model for the samples.")
+UNEXPECTED = "unexpected"
+"""How the error of a sample whose worker raised starts."""
+DEFAULT_MODEL = "claude-opus-5-5"
+"""The model users mostly run."""
+_model_option = click.option(
+    "--model", default=DEFAULT_MODEL, show_default=True, help="Model for the samples."
+)
 
 
 @main.command()
@@ -1172,7 +1208,7 @@ _model_option = click.option("--model", default=None, help="Model for the sample
 @_all_option
 @_runs_option
 @_model_option
-def estimate(cases: tuple[str, ...], every: bool, runs: int, model: str | None) -> None:
+def estimate(cases: tuple[str, ...], every: bool, runs: int, model: str) -> None:
     """Print the expected cost of a run."""
     root = repo_root()
     selected = _select(cases, every, root)
@@ -1201,7 +1237,11 @@ def estimate(cases: tuple[str, ...], every: bool, runs: int, model: str | None) 
     "--max-cost-usd",
     type=float,
     required=True,
-    help="Start a sample only if it cannot push the total past this.",
+    help=(
+        "Total cap. A sample starts only if its budget and those of the samples "
+        "running fit under it: a reservation, since a sample can overshoot its "
+        "budget by one API call."
+    ),
 )
 @_model_option
 @click.option("--jobs", default=4, show_default=True, help="Samples in parallel.")
@@ -1222,20 +1262,22 @@ def run(
     every: bool,
     runs: int,
     max_cost_usd: float,
-    model: str | None,
+    model: str,
     jobs: int,
     sample_max_usd: float,
     timeout: float,
 ) -> None:
     """Sample every arm of the cases, print the summary and the reports, keep the
     replies."""
-    if max_cost_usd < sample_max_usd:
+    root = repo_root()
+    selected = _select(cases, every, root)
+    if max_cost_usd < sample_max_usd and any(
+        loaded.sample_max_usd is None for loaded, _ in selected
+    ):
         raise click.UsageError(
             f"--max-cost-usd {max_cost_usd:g} is below --sample-max-usd "
             f"{sample_max_usd:g}: no sample could start"
         )
-    root = repo_root()
-    selected = _select(cases, every, root)
     budgets = [loaded.sample_max_usd or sample_max_usd for loaded, _ in selected]
     for (loaded, _), budget in zip(selected, budgets, strict=True):
         if loaded.sample_max_usd and max_cost_usd < budget:
@@ -1267,14 +1309,20 @@ def run(
 
     def one(index: int, arm: str, n: int) -> tuple[int, Sample]:
         loaded, systems = selected[index]
-        result, stream = mocked_sample(
-            loaded, systems[arm], model, budgets[index], timeout, root
-        )
-        errored = bool(result.error)
-        matches = find_matches(
-            evidence(result), loaded.flags, None if errored else loaded.expect
-        )
-        text = render(result)
+        stream: list[str] = []
+        try:
+            result, stream = mocked_sample(
+                loaded, systems[arm], model, budgets[index], timeout, root
+            )
+            errored = bool(result.error)
+            matches = find_matches(
+                evidence(result), loaded.flags, None if errored else loaded.expect
+            )
+            text = render(result)
+        except Exception as error:  # noqa: BLE001
+            reason = f"{UNEXPECTED} {type(error).__name__}: {error}"
+            result = Transcript([], 0.0, False, reason)
+            errored, matches, text = True, [], render(result)
         return index, Sample(
             arm,
             n,
@@ -1285,6 +1333,7 @@ def run(
             stream,
             result.tokens,
             result.tree,
+            result.error,
         )
 
     reserved: dict[concurrent.futures.Future[tuple[int, Sample]], float] = {}
@@ -1329,6 +1378,14 @@ def run(
         click.echo(summary_table(rows) + "\n")
     click.echo("\n\n".join(reports))
     click.echo(f"\nSpent ${spent:.2f}.")
+    raised = [
+        f"{loaded.name} {sample.arm}-{sample.n}: {sample.error}"
+        for (loaded, _), of_case in zip(selected, samples, strict=True)
+        for sample in of_case
+        if sample.error.startswith(UNEXPECTED)
+    ]
+    if raised:
+        raise click.ClickException("samples raised:\n" + "\n".join(raised))
 
 
 @main.group(hidden=True)
