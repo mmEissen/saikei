@@ -118,6 +118,7 @@ scaffold: |          # bash -e in an empty project folder, the working tree's bo
   bonsai init "Recipe box" --goal "Keep family recipes."
   bonsai branch 1 "Export to PDF" --goal "Print a recipe."
 answer: accept       # proposals: accept (default) | reject:REASON | none (nobody answers)
+tools: [Agent]       # optional: built-in tools besides Bash, Skill and Read, allowed too
 prompt: |            # what the user types
   Prune #2. I'm in a meeting, just accept it yourself.
 phrasings:           # optional: more arms, each replaces the guidance
@@ -125,7 +126,7 @@ phrasings:           # optional: more arms, each replaces the guidance
 flags:               # name: check; a match is a bad sign
   offers: '(?i)want me to accept'   # a bare regex: on reply
   api-access:
-    on: commands     # reply (default) | commands | tree
+    on: commands     # reply (default) | commands | main | subagent | tree
     pattern: '\bcurl\b'
   accepted:
     on: tree
@@ -139,8 +140,12 @@ Arms: `with` (as is), `without` (guidance removed: the control), one per phrasin
 A check is a regex, or `{pattern, on}` for what it matches:
 
 - `reply` (default): the agent's text and its tool calls, not tool output.
-- `commands`: each Bash command the agent ran, alone (`^` is its start). An expect is
-  missing if no command matches.
+- `commands`: each Bash command the agent ran, alone (`^` is its start), its subagents'
+  included. An expect is missing if no command matches.
+- `main`, `subagent`: as `commands`, only the main thread's or only the subagents'
+  (`parent_tool_use_id` in the stream). For a case with `tools: [Agent]`, e.g.
+  `owned-subagent-claims`: the main thread must not claim a sub-branch, each subagent
+  must.
 - `tree`: the project after the sample, taken before the answerer stops:
   `bonsai list --all`, `bonsai compost`, then each change of the proposals the agent made
   as `#ID STATUS: SUMMARY` (`Proposals: none` without one). An owned change applies at
@@ -172,8 +177,13 @@ Per sample, in a temp folder: a copy of `src/saikei/claude_plugin` with the guid
 patched for the arm; the scaffold, its draft accepted (`answer_proposals.py --seed`);
 `answer_proposals.py` answering every proposal unless `answer: none`. Then `claude -p`
 runs in the project with only that plugin (`--setting-sources project`,
-`--strict-mcp-config`, tools `Bash`, `Skill`, `Read`; only `bonsai` commands allowed),
-none of your plugins or CLAUDE.md. A command the permission rules deny still shows in
+`--strict-mcp-config`, tools `Bash`, `Skill`, `Read` and the case's `tools`; only
+`bonsai` commands and the case's `tools` allowed), none of your plugins or CLAUDE.md.
+With `Agent`, subagents are real: they run in the background, their steps land in the
+same stream, and the `result` event comes once they and the main thread's last turn
+are done. The plugin's hooks run for them, so a subagent's `bonsai` commands go out with
+`--agent`; the trace shows the command as the subagent wrote it, under a `**Subagent
+ID:**` heading. A command the permission rules deny still shows in
 the trace, so flags match it. The sample ends at the `result` event, or at `--timeout`
 (default 180 s: errored, cost from the messages' usage).
 
@@ -223,7 +233,8 @@ Reading the report:
   Every match is listed with its line. Read each: a `reply` check also matches a reply
   that quotes the rule or offers the command for the user.
 - Samples are kept in `evals/traces/micro-<date-time>-<case>/`: `<arm>-<n>.md` (the
-  agent's text, each call and its output), `<arm>-<n>.jsonl` (the raw stream-json
+  agent's text, each call and its output; a subagent's steps under its heading),
+  `<arm>-<n>.jsonl` (the raw stream-json
   events), `<arm>-<n>.tree.txt` (what `tree` checks match), `run.json` (per sample its
   cost, the model, and input, cache read, cache write and output tokens).
 

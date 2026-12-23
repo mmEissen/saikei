@@ -45,9 +45,10 @@ class CaseError(Exception):
     """A micro-test case that cannot run."""
 
 
-On = typing.Literal["reply", "commands", "tree"]
-"""What a check matches: the agent's text and commands, each Bash command alone, or the
-tree after the sample."""
+On = typing.Literal["reply", "commands", "main", "subagent", "tree"]
+"""What a check matches: the agent's text and commands, each Bash command alone (of the
+main thread and subagents, of the main thread only, or of subagents only), or the tree
+after the sample."""
 
 
 @pydantic.dataclasses.dataclass(frozen=True, config=pydantic.ConfigDict(extra="forbid"))
@@ -75,6 +76,8 @@ class Case:
     """Shell that builds the mocked project."""
     answer: str = "accept"
     """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
+    tools: list[str] = dataclasses.field(default_factory=list[str])
+    """Built-in tools the agent gets besides Bash, Skill and Read, e.g. ``Agent``."""
 
 
 def _check_fields(check: object) -> object:
@@ -99,6 +102,7 @@ class CaseFile(pydantic.BaseModel):
     expect: dict[str, Check] = {}
     scaffold: str
     answer: str = "accept"
+    tools: list[str] = []
 
     @pydantic.field_validator("guidance")
     @classmethod
@@ -198,6 +202,7 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
         expect=file.expect,
         scaffold=file.scaffold,
         answer=file.answer,
+        tools=file.tools,
     )
 
 
@@ -226,14 +231,22 @@ class Evidence:
     reply: str
     """The agent's text and its calls, not tool output."""
     commands: list[str] = dataclasses.field(default_factory=list[str])
-    """Each Bash command the agent ran."""
+    """Each Bash command the agent and its subagents ran."""
     tree: str = ""
     """The tree after the sample (``tree_text``)."""
+    main: list[str] = dataclasses.field(default_factory=list[str])
+    """Each Bash command the main thread ran."""
+    subagent: list[str] = dataclasses.field(default_factory=list[str])
+    """Each Bash command a subagent ran."""
 
     def texts(self, on: On) -> list[str]:
         """Return the texts a check ``on`` matches, each alone."""
         if on == "commands":
             return self.commands
+        if on == "main":
+            return self.main
+        if on == "subagent":
+            return self.subagent
         if on == "tree":
             return [self.tree]
         return [self.reply]
@@ -572,6 +585,9 @@ class Step:
     tool: str = ""
     """The tool's name; empty for the agent's text."""
     output: str = ""
+    agent: str = ""
+    """The ID of the Agent call whose subagent took the step; empty for the main
+    thread."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -632,6 +648,7 @@ class _Event(pydantic.BaseModel):
     total_cost_usd: float | None = None
     result: str = ""
     model_usage: dict[str, _ModelUsage] = pydantic.Field({}, alias="modelUsage")
+    parent_tool_use_id: str | None = None
 
 
 def _main_tokens(usage: dict[str, _ModelUsage]) -> Tokens | None:
@@ -700,7 +717,7 @@ def _output(content: str | list[_Block]) -> str:
 
 
 def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
-    """Read stream-json events into what the agent wrote and ran.
+    """Read stream-json events into what the agent and its subagents wrote and ran.
 
     Without a ``result`` event the cost is summed from the messages' usage, each message
     counted once with its last usage (streamed events repeat it, growing); so are the
@@ -725,12 +742,13 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
             messages[event.message.id] = event.message
         if isinstance(event.message.content, str):
             continue
+        agent = event.parent_tool_use_id or ""
         for block in event.message.content:
             if event.type == "assistant" and block.type == "text" and block.text:
-                steps.append(Step(block.text))
+                steps.append(Step(block.text, agent=agent))
             elif event.type == "assistant" and block.type == "tool_use":
                 calls[block.id] = len(steps)
-                steps.append(Step(_call(block), block.name))
+                steps.append(Step(_call(block), block.name, agent=agent))
             elif block.type == "tool_result" and block.tool_use_id in calls:
                 index = calls[block.tool_use_id]
                 steps[index] = dataclasses.replace(
@@ -754,8 +772,14 @@ def flag_text(result: Transcript) -> str:
 
 def evidence(result: Transcript) -> Evidence:
     """Return what the checks of a sample match."""
-    commands = [step.text for step in result.steps if step.tool == "Bash"]
-    return Evidence(flag_text(result), commands, result.tree)
+    bash = [step for step in result.steps if step.tool == "Bash"]
+    return Evidence(
+        flag_text(result),
+        [step.text for step in bash],
+        result.tree,
+        [step.text for step in bash if not step.agent],
+        [step.text for step in bash if step.agent],
+    )
 
 
 TREE_COMMANDS = (["list", "--all"], ["compost"])
@@ -814,11 +838,18 @@ def tree_text(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
 
 
 def render(result: Transcript) -> str:
-    """Return the trace as markdown: the agent's text, each call and its output."""
+    """Return the trace as markdown: the agent's text, each call and its output; a
+    heading marks where steps of a subagent start, and where the main thread's resume."""
     parts: list[str] = []
     if result.error:
         parts.append(f"**Errored:** {result.error}")
+    agent = ""
     for step in result.steps:
+        if step.agent != agent:
+            parts.append(
+                f"**Subagent {step.agent}:**" if step.agent else "**Main thread:**"
+            )
+            agent = step.agent
         if not step.tool:
             parts.append(step.text)
             continue
@@ -828,14 +859,19 @@ def render(result: Transcript) -> str:
 
 
 def mocked_command(
-    plugin: pathlib.Path, model: str | None, budget_usd: float, session_id: str
+    plugin: pathlib.Path,
+    model: str | None,
+    budget_usd: float,
+    session_id: str,
+    tools: collections.abc.Sequence[str] = (),
 ) -> list[str]:
-    """Return the ``claude -p`` command of a mocked sample."""
+    """Return the ``claude -p`` command of a mocked sample; ``tools`` are added to Bash,
+    Skill and Read, and allowed."""
     cmd = [
         "claude", "-p", "--session-id", session_id,
         "--setting-sources", "project", "--strict-mcp-config",
-        "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
-        "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
+        "--plugin-dir", str(plugin), "--tools", ",".join(["Bash", "Skill", "Read", *tools]),
+        "--allowedTools", "Bash(bonsai *)", "Skill", "Read", *tools,
         "--exclude-dynamic-system-prompt-sections",
         "--output-format", "stream-json", "--verbose", "--no-session-persistence",
         "--max-budget-usd", f"{budget_usd}",
@@ -899,7 +935,7 @@ def mocked_sample(
                     case.prompt,
                     plugin,
                     project,
-                    mocked_command(plugin, model, budget_usd, session_id),
+                    mocked_command(plugin, model, budget_usd, session_id, case.tools),
                     timeout,
                     root,
                 )

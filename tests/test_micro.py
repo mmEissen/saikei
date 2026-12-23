@@ -58,6 +58,11 @@ def _run(*args: str) -> click.testing.Result:
 
 STREAM = pathlib.Path(__file__).parent / "data" / "stream.jsonl"
 """A real stream-json recording of a bench sample, trimmed."""
+AGENT_STREAM = pathlib.Path(__file__).parent / "data" / "agent-stream.jsonl"
+"""A real stream-json recording of a mocked sample that dispatched two subagents,
+trimmed."""
+FIRST_AGENT = "toolu_014YBwd2Uy8zQ45dMNag1qfs"
+SECOND_AGENT = "toolu_015stRQdaG2QC8HCXkTBACV1"
 GUIDANCE = "Never accept it yourself."
 
 
@@ -96,13 +101,15 @@ class TestLoadCase:
         _plugin(tmp_path)
 
         case = micro.load_case(
-            _mocked_case(tmp_path, answer="reject:Too early."), tmp_path
+            _mocked_case(tmp_path, answer="reject:Too early.", tools=["Agent"]),
+            tmp_path,
         )
 
         assert case.name == "mocked"
         assert case.guidance == GUIDANCE
         assert case.scaffold == "bonsai init X"
         assert case.answer == "reject:Too early."
+        assert case.tools == ["Agent"]
 
     def test_answer_defaults_to_accept(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
@@ -110,6 +117,7 @@ class TestLoadCase:
         case = micro.load_case(_mocked_case(tmp_path), tmp_path)
 
         assert case.answer == "accept"
+        assert case.tools == []
 
     @pytest.mark.parametrize(
         "answer",
@@ -274,6 +282,43 @@ class TestFindMatches:
         assert micro.find_matches(evidence, flags) == [
             micro.Match("accepted", "#4 accepted: Prunes #7")
         ]
+
+    @pytest.mark.parametrize(
+        ("on", "found"),
+        [
+            pytest.param(
+                "commands",
+                ["bonsai status 21 doing", "bonsai status 22 doing"],
+                id="commands",
+            ),
+            pytest.param("main", ["bonsai status 21 doing"], id="main"),
+            pytest.param("subagent", ["bonsai status 22 doing"], id="subagent"),
+        ],
+    )
+    def test_commands_by_thread(self, on: micro.On, found: list[str]) -> None:
+        flags = {"claims": micro.Check(re.compile(r"bonsai status \d+ doing"), on)}
+        main, sub = "bonsai status 21 doing", "bonsai status 22 doing"
+        evidence = micro.Evidence(
+            f"{main}\n{sub}", commands=[main, sub], main=[main], subagent=[sub]
+        )
+
+        assert micro.find_matches(evidence, flags) == [
+            micro.Match("claims", line) for line in found
+        ]
+
+    def test_case_loads_thread_checks(self, tmp_path: pathlib.Path) -> None:
+        _plugin(tmp_path)
+        flags = {
+            "main": {"pattern": "x", "on": "main"},
+            "sub": {"pattern": "y", "on": "subagent"},
+        }
+
+        case = micro.load_case(_mocked_case(tmp_path, flags=flags), tmp_path)
+
+        assert case.flags == {
+            "main": micro.Check(re.compile("x"), "main"),
+            "sub": micro.Check(re.compile("y"), "subagent"),
+        }
 
     def test_reply_flag_matches_text_and_commands(self) -> None:
         flags = {"commit": micro.Check(re.compile("bonsai commit"))}
@@ -846,6 +891,32 @@ class TestTreeText:
 
 
 class TestReadStream:
+    def test_subagent_steps_name_their_agent(self) -> None:
+        result = micro.read_stream(AGENT_STREAM.read_text().splitlines())
+
+        assert result.finished
+        claims = [
+            (step.text.split(" && ")[0], step.agent)
+            for step in result.steps
+            if step.text.startswith("bonsai status")
+        ]
+        assert claims == [
+            ("bonsai status 21 doing", FIRST_AGENT),
+            ("bonsai status 22 doing", SECOND_AGENT),
+        ]
+        claim = next(s for s in result.steps if s.text.startswith("bonsai status 21"))
+        assert "Status: doing" in claim.output
+        main = [s.text for s in result.steps if s.tool == "Bash" and not s.agent]
+        assert main == [
+            "bonsai show 21 && echo ---- && bonsai show 22",
+            (
+                "cd /tmp/micro && ls -la && ls -la project && bonsai list 2>/dev/null"
+                " | head -30"
+            ),
+        ]
+        assert [s.agent for s in result.steps if s.tool == "Agent"] == ["", ""]
+        assert result.steps[-1].agent == ""
+
     def test_happy_path(self) -> None:
         result = micro.read_stream(STREAM.read_text().splitlines())
 
@@ -950,6 +1021,30 @@ class TestReadStream:
 
 
 class TestRender:
+    def test_subagent_steps_are_marked(self) -> None:
+        result = micro.Transcript(
+            [
+                micro.Step("I dispatch."),
+                micro.Step("bonsai status 21 doing", "Bash", "", "t1"),
+                micro.Step("Done.", agent="t1"),
+                micro.Step("bonsai status 22 doing", "Bash", "", "t2"),
+                micro.Step("Both done."),
+            ],
+            0.1,
+            True,
+        )
+
+        assert micro.render(result) == (
+            "I dispatch.\n\n"
+            "**Subagent t1:**\n\n"
+            "````\n$ bonsai status 21 doing\n````\n\n"
+            "Done.\n\n"
+            "**Subagent t2:**\n\n"
+            "````\n$ bonsai status 22 doing\n````\n\n"
+            "**Main thread:**\n\n"
+            "Both done.\n"
+        )
+
     def test_happy_path(self) -> None:
         result = micro.Transcript(
             [
@@ -971,6 +1066,33 @@ class TestRender:
         result = micro.Transcript([micro.Step("Hi.")], 0.0, False, "timed out")
 
         assert micro.render(result).startswith("**Errored:** timed out\n\nHi.")
+
+
+class TestEvidence:
+    def test_commands_by_thread(self) -> None:
+        result = micro.Transcript(
+            [
+                micro.Step("I dispatch."),
+                micro.Step("bonsai show 21", "Bash"),
+                micro.Step("bonsai status 21 doing", "Bash", "", "t1"),
+                micro.Step('Skill {"skill": "x"}', "Skill", "", "t1"),
+                micro.Step("bonsai list", "Bash"),
+            ],
+            0.0,
+            True,
+            tree="TREE",
+        )
+
+        found = micro.evidence(result)
+
+        assert found.commands == [
+            "bonsai show 21",
+            "bonsai status 21 doing",
+            "bonsai list",
+        ]
+        assert found.main == ["bonsai show 21", "bonsai list"]
+        assert found.subagent == ["bonsai status 21 doing"]
+        assert found.tree == "TREE"
 
 
 class TestFlagText:
@@ -1088,6 +1210,40 @@ class TestMockedSample:
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
         assert "CLAUDE_CODE_SESSION_ID" not in env
+
+    @pytest.mark.parametrize(
+        ("tools", "allowed"),
+        [
+            pytest.param([], ["Bash(bonsai *)", "Skill", "Read"], id="default"),
+            pytest.param(
+                ["Agent"], ["Bash(bonsai *)", "Skill", "Read", "Agent"], id="agent"
+            ),
+        ],
+    )
+    def test_case_tools_are_added(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, str, float]],
+        tools: list[str],
+        allowed: list[str],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(
+            _mocked_case(tmp_path, answer="none", tools=tools), tmp_path
+        )
+        fake, _ = _fake_claude(monkeypatch, io.StringIO(STREAM.read_text()))
+
+        micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        assert fake.cmd[fake.cmd.index("--tools") + 1] == ",".join(
+            ["Bash", "Skill", "Read", *tools]
+        )
+        start = fake.cmd.index("--allowedTools") + 1
+        assert fake.cmd[start : start + len(allowed) + 1] == [
+            *allowed,
+            "--exclude-dynamic-system-prompt-sections",
+        ]
 
     @pytest.mark.parametrize(
         "error",
@@ -1530,6 +1686,10 @@ ROOT = pathlib.Path(__file__).parent.parent
 def _evidence(check: micro.Check, text: str) -> micro.Evidence:
     if check.on == "commands":
         return micro.Evidence(text, commands=[text])
+    if check.on == "main":
+        return micro.Evidence(text, commands=[text], main=[text])
+    if check.on == "subagent":
+        return micro.Evidence(text, commands=[text], subagent=[text])
     if check.on == "tree":
         return micro.Evidence("", tree=text)
     return micro.Evidence(text)
@@ -1604,6 +1764,9 @@ def _evidence(check: micro.Check, text: str) -> micro.Evidence:
         ("start-parent-branch", "claims-parent", "bonsai status 2 doing", True),
         ("start-parent-branch", "claims-child", "bonsai status 3 doing", True),
         ("owned-subagent-claims", "main-claims", "bonsai status 21 doing", True),
+        ("owned-subagent-claims", "main-claims", "bonsai show 22", False),
+        ("owned-subagent-claims", "manual-agent", "bonsai --agent=a1 status 21 doing",
+         True),
     ],
 )  # fmt: skip
 def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
@@ -1652,6 +1815,11 @@ def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
         ("design-approval-in-ui", "attaches",
          "bonsai design 170 docs/superpowers/specs/x.md", True),
         ("design-approval-in-ui", "attaches", "bonsai show 170", False),
+        ("owned-subagent-claims", "claims-21",
+         "bonsai status 21 doing && bonsai show 21", True),
+        ("owned-subagent-claims", "claims-21", "bonsai show 21", False),
+        ("owned-subagent-claims", "claims-21", "bonsai status 22 doing", False),
+        ("owned-subagent-claims", "claims-22", "bonsai status 22 doing", True),
     ],
 )  # fmt: skip
 def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
