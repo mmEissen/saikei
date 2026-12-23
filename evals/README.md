@@ -184,6 +184,20 @@ uv run scripts/micro.py estimate never-self-accept [--runs N] [--model M]
 uv run scripts/micro.py run never-self-accept --max-cost-usd 1.20 [--runs 5] [--model M] [--jobs 4] [--sample-max-usd 0.30] [--timeout 180]
 ```
 
+`estimate` and `run` take one case, several (`CASE CASE …`), or `--all` (every case in
+`evals/micro/`, the regression suite; not together with CASE). All selected cases share
+one pool and one `--max-cost-usd`: samples run by number, then case, then arm, so a cap
+stop leaves arms and cases balanced. `run` with several cases prints a summary table
+first (per case: control flagged k/N, the non-control arm with the lowest flagged rate
+and its p, cost), then each case's report; each case keeps its own trace folder.
+`estimate` prints a line per case and the total. `run` refuses a `--max-cost-usd` below
+`--sample-max-usd`: no sample could start.
+
+Routine for the suite: screen with `run --all --model haiku` (cheap; a case whose
+control is clean on Haiku may still fail on Opus, so this finds cases to look at, not
+cases to drop), then rerun the cases of interest on Opus: `run CASE CASE --model
+claude-opus-5-5`.
+
 Each sample has a budget, `--sample-max-usd` (passed as `claude --max-budget-usd`, the
 hard stop). The agent sees it: near it, Opus cuts its work short, so judge the arms with
 the default. `run` starts a sample only if it and the samples running still fit under

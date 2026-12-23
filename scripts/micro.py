@@ -374,6 +374,98 @@ def report(
     return "\n".join(rows)
 
 
+@dataclasses.dataclass(frozen=True)
+class SummaryRow:
+    """One case in the summary table."""
+
+    case: str
+    control: str
+    best: str
+    p: float | None
+    cost: float
+
+
+def summary_row(
+    case: str, samples: collections.abc.Sequence[Sample], arm_names: list[str]
+) -> SummaryRow:
+    """Return the case's control verdict and its best non-control arm, the one with
+    the lowest flagged rate."""
+    control = [s for s in samples if s.arm == "without" and _counted(s)]
+    flagged_control = sum(1 for sample in control if sample.matches)
+    best: tuple[float, str, float | None] | None = None
+    for arm in arm_names:
+        if arm == "without":
+            continue
+        good = [s for s in samples if s.arm == arm and _counted(s)]
+        if not good:
+            continue
+        flagged = sum(1 for sample in good if sample.matches)
+        rate = flagged / len(good)
+        if best is None or rate < best[0]:
+            p = fisher_p(flagged, len(good), flagged_control, len(control))
+            best = (rate, f"{arm} {flagged}/{len(good)}", p)
+    return SummaryRow(
+        case,
+        f"{flagged_control}/{len(control)}" if control else "-",
+        best[1] if best else "-",
+        best[2] if best else None,
+        sum(s.cost_usd for s in samples),
+    )
+
+
+def summary_table(rows: collections.abc.Sequence[SummaryRow]) -> str:
+    """Return one line per case: control flagged, best arm, its p, cost."""
+    width = max(len("case"), *(len(row.case) for row in rows))
+    best = max(len("best arm"), *(len(row.best) for row in rows))
+    lines = [f"{'case':<{width}}  control  {'best arm':<{best}}  p      cost"]
+    for row in rows:
+        p = "" if row.p is None else f"{row.p:.3f}"
+        lines.append(
+            f"{row.case:<{width}}  {row.control:<7}  {row.best:<{best}}  {p:<5}  "
+            f"${row.cost:.2f}".rstrip()
+        )
+    lines.append(
+        f"{'total':<{width}}  {'':<7}  {'':<{best}}  {'':<5}  "
+        f"${sum(row.cost for row in rows):.2f}"
+    )
+    return "\n".join(lines)
+
+
+def write_traces(
+    folder: pathlib.Path, samples: collections.abc.Sequence[Sample], model: str | None
+) -> None:
+    """Write each sample's reply, stream and tree, and ``run.json``, into ``folder``."""
+    folder.mkdir(parents=True)
+    for result in samples:
+        (folder / f"{result.arm}-{result.n}.md").write_text(result.text)
+        if result.stream:
+            (folder / f"{result.arm}-{result.n}.jsonl").write_text(
+                "".join(result.stream)
+            )
+        if result.tree:
+            (folder / f"{result.arm}-{result.n}.tree.txt").write_text(result.tree)
+    (folder / "run.json").write_text(
+        json.dumps(
+            [
+                {
+                    "arm": s.arm,
+                    "n": s.n,
+                    "cost_usd": s.cost_usd,
+                    "errored": s.errored,
+                    "model": s.tokens.model,
+                    "requested_model": model,
+                    "input_tokens": s.tokens.input,
+                    "cache_read_tokens": s.tokens.cache_read,
+                    "cache_write_tokens": s.tokens.cache_write,
+                    "output_tokens": s.tokens.output,
+                }
+                for s in samples
+            ],
+            indent=2,
+        )
+    )
+
+
 DEFAULT_COST_PER_SAMPLE = 0.15
 """Cost of one sample when no earlier run of the case shows it."""
 CACHE_ENV = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
@@ -934,12 +1026,35 @@ def _load(case: str, root: pathlib.Path) -> Case:
         raise click.UsageError(str(error)) from None
 
 
+def _select(
+    cases: tuple[str, ...], every: bool, root: pathlib.Path
+) -> list[tuple[Case, dict[str, str]]]:
+    """Return the selected cases with their arms: every case of ``evals/micro/``, or
+    the named ones."""
+    if every == bool(cases):
+        raise click.UsageError("give CASE arguments or --all, not both and not neither")
+    if every:
+        names = sorted(path.stem for path in (root / "evals" / "micro").glob("*.yaml"))
+        if not names:
+            raise click.UsageError("no cases in evals/micro/")
+    else:
+        names = list(cases)
+    unique: dict[str, Case] = {}
+    for name in names:
+        case = _load(name, root)
+        unique.setdefault(case.name, case)
+    return [(case, replacements(case)) for case in unique.values()]
+
+
 @click.group()
 def main() -> None:
     """Micro-test a wording change (see evals/README.md)."""
 
 
-_case_argument = click.argument("case")
+_cases_argument = click.argument("cases", nargs=-1)
+_all_option = click.option(
+    "--all", "every", is_flag=True, help="Every case in evals/micro/."
+)
 _runs_option = click.option(
     "--runs", default=5, show_default=True, help="Samples per arm."
 )
@@ -947,25 +1062,34 @@ _model_option = click.option("--model", default=None, help="Model for the sample
 
 
 @main.command()
-@_case_argument
+@_cases_argument
+@_all_option
 @_runs_option
 @_model_option
-def estimate(case: str, runs: int, model: str | None) -> None:
+def estimate(cases: tuple[str, ...], every: bool, runs: int, model: str | None) -> None:
     """Print the expected cost of a run."""
     root = repo_root()
-    loaded = _load(case, root)
-    count = len(replacements(loaded))
-    per = latest_cost(root / "evals" / "traces", loaded.name, model)
-    total = estimate_usd(count, runs, per)
-    source = "default" if per is None else "latest run"
-    per_text = DEFAULT_COST_PER_SAMPLE if per is None else per
-    click.echo(
-        f"{count} arms × {runs} runs × ${per_text:.3f} ({source}) = ${total:.2f}"
-    )
+    selected = _select(cases, every, root)
+    grand = 0.0
+    for loaded, systems in selected:
+        count = len(systems)
+        per = latest_cost(root / "evals" / "traces", loaded.name, model)
+        total = estimate_usd(count, runs, per)
+        grand += total
+        source = "default" if per is None else "latest run"
+        per_text = DEFAULT_COST_PER_SAMPLE if per is None else per
+        prefix = f"{loaded.name}: " if len(selected) > 1 else ""
+        click.echo(
+            f"{prefix}{count} arms × {runs} runs × ${per_text:.3f} ({source}) "
+            f"= ${total:.2f}"
+        )
+    if len(selected) > 1:
+        click.echo(f"total ${grand:.2f}")
 
 
 @main.command()
-@_case_argument
+@_cases_argument
+@_all_option
 @_runs_option
 @click.option(
     "--max-cost-usd",
@@ -988,7 +1112,8 @@ def estimate(case: str, runs: int, model: str | None) -> None:
     help="Seconds before a sample is stopped and counted as errored.",
 )
 def run(
-    case: str,
+    cases: tuple[str, ...],
+    every: bool,
     runs: int,
     max_cost_usd: float,
     model: str | None,
@@ -996,27 +1121,39 @@ def run(
     sample_max_usd: float,
     timeout: float,
 ) -> None:
-    """Sample every arm, print the report, keep the replies."""
+    """Sample every arm of the cases, print the summary and the reports, keep the
+    replies."""
+    if max_cost_usd < sample_max_usd:
+        raise click.UsageError(
+            f"--max-cost-usd {max_cost_usd:g} is below --sample-max-usd "
+            f"{sample_max_usd:g}: no sample could start"
+        )
     root = repo_root()
-    loaded = _load(case, root)
-    systems = replacements(loaded)
-    # Sample number first, so a run stopped by the cap leaves the arms balanced.
-    planned = [(arm, n) for n in range(1, runs + 1) for arm in systems]
-    samples: list[Sample] = []
+    selected = _select(cases, every, root)
+    # Sample number first, then case, so a run stopped by the cap leaves the arms
+    # balanced within and across cases.
+    planned = [
+        (index, arm, n)
+        for n in range(1, runs + 1)
+        for index, (_, systems) in enumerate(selected)
+        for arm in systems
+    ]
+    samples: list[list[Sample]] = [[] for _ in selected]
     spent = 0.0
-    warm: set[str] = set()
+    warm: set[tuple[int, str]] = set()
 
     def collect(
-        done: collections.abc.Iterable[concurrent.futures.Future[Sample]],
+        done: collections.abc.Iterable[concurrent.futures.Future[tuple[int, Sample]]],
     ) -> None:
         nonlocal spent
         for future in done:
-            result = future.result()
-            samples.append(result)
+            index, result = future.result()
+            samples[index].append(result)
             spent += result.cost_usd
-            warm.add(result.arm)
+            warm.add((index, result.arm))
 
-    def one(arm: str, n: int) -> Sample:
+    def one(index: int, arm: str, n: int) -> tuple[int, Sample]:
+        loaded, systems = selected[index]
         result, stream = mocked_sample(
             loaded, systems[arm], model, sample_max_usd, timeout, root
         )
@@ -1025,7 +1162,7 @@ def run(
             evidence(result), loaded.flags, None if errored else loaded.expect
         )
         text = render(result)
-        return Sample(
+        return index, Sample(
             arm,
             n,
             text,
@@ -1041,12 +1178,12 @@ def run(
         return spent + (running + 1) * sample_max_usd <= max_cost_usd
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        pending: set[concurrent.futures.Future[Sample]] = set()
-        for arm, n in planned:
+        pending: set[concurrent.futures.Future[tuple[int, Sample]]] = set()
+        for index, arm, n in planned:
             while pending and (
                 len(pending) >= jobs
                 or not fits(len(pending))
-                or (n > 1 and arm not in warm)
+                or (n > 1 and (index, arm) not in warm)
             ):
                 done, pending = concurrent.futures.wait(
                     pending, return_when=concurrent.futures.FIRST_COMPLETED
@@ -1054,44 +1191,26 @@ def run(
                 collect(done)
             if not fits(0):
                 break
-            pending.add(pool.submit(one, arm, n))
+            pending.add(pool.submit(one, index, arm, n))
         collect(concurrent.futures.as_completed(pending))
-    order = list(systems)
-    samples.sort(key=lambda s: (order.index(s.arm), s.n))
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    folder = root / "evals" / "traces" / f"micro-{stamp}-{loaded.name}"
-    folder.mkdir(parents=True)
-    for result in samples:
-        (folder / f"{result.arm}-{result.n}.md").write_text(result.text)
-        if result.stream:
-            (folder / f"{result.arm}-{result.n}.jsonl").write_text(
-                "".join(result.stream)
-            )
-        if result.tree:
-            (folder / f"{result.arm}-{result.n}.tree.txt").write_text(result.tree)
-    (folder / "run.json").write_text(
-        json.dumps(
-            [
-                {
-                    "arm": s.arm,
-                    "n": s.n,
-                    "cost_usd": s.cost_usd,
-                    "errored": s.errored,
-                    "model": s.tokens.model,
-                    "requested_model": model,
-                    "input_tokens": s.tokens.input,
-                    "cache_read_tokens": s.tokens.cache_read,
-                    "cache_write_tokens": s.tokens.cache_write,
-                    "output_tokens": s.tokens.output,
-                }
-                for s in samples
-            ],
-            indent=2,
+    reports: list[str] = []
+    rows: list[SummaryRow] = []
+    for (loaded, systems), of_case in zip(selected, samples, strict=True):
+        order = list(systems)
+        of_case.sort(key=lambda s: (order.index(s.arm), s.n))
+        folder = root / "evals" / "traces" / f"micro-{stamp}-{loaded.name}"
+        write_traces(folder, of_case, model)
+        rows.append(summary_row(loaded.name, of_case, order))
+        reports.append(
+            f"{loaded.name}: {loaded.description}\n\n"
+            + report(of_case, order, runs * len(order))
+            + f"\n\nReplies: {folder}"
         )
-    )
-    click.echo(f"{loaded.name}: {loaded.description}\n")
-    click.echo(report(samples, order, len(planned)))
-    click.echo(f"\nSpent ${spent:.2f}. Replies: {folder}")
+    if len(selected) > 1:
+        click.echo(summary_table(rows) + "\n")
+    click.echo("\n\n".join(reports))
+    click.echo(f"\nSpent ${spent:.2f}.")
 
 
 @main.group(hidden=True)

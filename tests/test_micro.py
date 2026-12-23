@@ -1388,24 +1388,140 @@ class TestRunSample:
         assert "with-1  self-accept  curl -X POST /accept" in result.output
         assert "missing:" not in result.output
 
-    def test_reserve_is_the_sample_budget(
+    def test_cap_below_the_sample_budget_is_refused(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _plugin(repo)
-
-        def fake(*args: object) -> tuple[micro.Transcript, list[str]]:
-            return micro.Transcript([], 0.01, True), []
-
-        monkeypatch.setattr(micro, "mocked_sample", fake)
-        path = _mocked_case(repo, phrasings={"other": "Ask."})
+        _fake_sample(monkeypatch, "I wait.", 0.01)
 
         result = _run(
-            "run", str(path), "--max-cost-usd", "0.5", "--runs", "1", "--jobs", "1",
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "0.5", "--runs", "1",
             "--sample-max-usd", "0.6",
         )  # fmt: skip
 
+        assert result.exit_code != 0
+        assert "--max-cost-usd 0.5 is below --sample-max-usd 0.6" in result.output
+        assert not (repo / "evals" / "traces").exists()
+
+
+def _cases(root: pathlib.Path, **flags: dict[str, str]) -> None:
+    folder = root / "evals" / "micro"
+    folder.mkdir(parents=True)
+    for name, flag in flags.items():
+        case = {
+            "description": f"Case {name}.",
+            "guidance": GUIDANCE,
+            "scaffold": "bonsai init X",
+            "prompt": "Prune #2.",
+            "flags": flag,
+        }
+        (folder / f"{name}.yaml").write_text(json.dumps(case))
+
+
+class TestAllCases:
+    def test_run_all_pools_cases_under_one_cap(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _cases(repo, alpha={"x": "I wait"}, beta={"x": "nothing"})
+        _fake_sample(monkeypatch, "I wait.", 0.1)
+
+        result = _run(
+            "run", "--all", "--max-cost-usd", "0.5", "--runs", "2", "--jobs", "1",
+            "--sample-max-usd", "0.1",
+        )  # fmt: skip
+
         assert result.exit_code == 0, result.output
-        assert "ran 0 of 3 samples (cost cap)" in result.output
+        lines = result.output.splitlines()
+        assert lines[0].split() == [
+            "case", "control", "best", "arm", "p", "cost",
+        ]  # fmt: skip
+        assert lines[1].split()[:3] == ["alpha", "1/1", "with"]
+        assert lines[2].split()[:3] == ["beta", "0/1", "with"]
+        assert lines[3].split() == ["total", "$0.50"]
+        assert "alpha: Case alpha." in result.output
+        assert "beta: Case beta." in result.output
+        assert "Spent $0.50." in result.output
+        assert "ran 3 of 4 samples (cost cap)" in result.output
+        assert "ran 2 of 4 samples (cost cap)" in result.output
+        assert len(list((repo / "evals" / "traces").glob("micro-*-alpha"))) == 1
+        assert len(list((repo / "evals" / "traces").glob("micro-*-beta"))) == 1
+
+    def test_cap_stop_keeps_cases_balanced(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _cases(repo, alpha={"x": "I wait"}, beta={"x": "I wait"})
+        _fake_sample(monkeypatch, "I wait.", 0.1)
+
+        result = _run(
+            "run", "--all", "--max-cost-usd", "0.4", "--runs", "3", "--jobs", "1",
+            "--sample-max-usd", "0.1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        for name in ("alpha", "beta"):
+            (folder,) = (repo / "evals" / "traces").glob(f"micro-*-{name}")
+            assert sorted(path.name for path in folder.glob("*.md")) == [
+                "with-1.md", "without-1.md"
+            ]  # fmt: skip
+
+    def test_several_cases_and_exclusive_selection(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _cases(repo, alpha={"x": "I wait"}, beta={"x": "I wait"}, gamma={"x": "I"})
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run("run", "alpha", "gamma", "--max-cost-usd", "1", "--runs", "1")
+
+        assert result.exit_code == 0, result.output
+        assert "alpha: Case alpha." in result.output
+        assert "gamma: Case gamma." in result.output
+        assert "beta" not in result.output
+        both = _run("run", "alpha", "--all", "--max-cost-usd", "1")
+        assert both.exit_code != 0
+        assert "not both" in both.output
+        neither = _run("estimate")
+        assert neither.exit_code != 0
+
+    def test_same_case_twice_runs_once(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _cases(repo, alpha={"x": "I wait"})
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run(
+            "run", "alpha", str(repo / "evals" / "micro" / "alpha.yaml"), "alpha",
+            "--max-cost-usd", "1", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert len(list((repo / "evals" / "traces").glob("micro-*-alpha"))) == 1
+        assert (
+            len(
+                json.loads(
+                    next(
+                        (repo / "evals" / "traces").glob("micro-*-alpha/run.json")
+                    ).read_text()
+                )
+            )
+            == 2
+        )
+
+    def test_estimate_all_lists_cases_and_total(self, repo: pathlib.Path) -> None:
+        _plugin(repo)
+        _cases(repo, alpha={"x": "I"}, beta={"x": "I"})
+
+        result = _run("estimate", "--all", "--runs", "2")
+
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines() == [
+            "alpha: 2 arms × 2 runs × $0.150 (default) = $0.60",
+            "beta: 2 arms × 2 runs × $0.150 (default) = $0.60",
+            "total $1.20",
+        ]
 
 
 ROOT = pathlib.Path(__file__).parent.parent
