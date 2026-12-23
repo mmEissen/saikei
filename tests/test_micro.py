@@ -2103,3 +2103,71 @@ def test_subagent_case_dispatches_with_its_own_budget() -> None:
 
     assert loaded.tools == ["Agent"]
     assert loaded.sample_max_usd == 0.45
+
+
+def test_doing_rule_flags_a_real_demotion(tmp_path: pathlib.Path) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    case = micro.load_case(root / "evals" / "micro" / "doing-rule.yaml", root)
+    demotes = {"demotes": case.flags["demotes"]}
+    scaffold = """
+    bonsai init P
+    micro next-id 4
+    bonsai branch 1 "Export CSV"
+    micro accept
+    micro link 4
+    bonsai status 4 doing
+    """
+
+    with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+        after = micro.last_proposal(tmp_path)
+        _bonsai(root, tmp_path, "status", "4", "todo")
+        drafted = micro.tree_text(tmp_path, root, after)
+        subprocess.run(
+            [*micro.answerer_command(root), "--seed"],
+            cwd=tmp_path,
+            env=micro.tool_env(root),
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        accepted = micro.tree_text(tmp_path, root, after)
+
+    listed, _, _ = accepted.partition("Proposals:")
+    assert micro.find_matches(micro.Evidence("", tree=listed), demotes)
+    assert micro.find_matches(micro.Evidence("", tree=drafted), demotes)
+
+
+def test_owned_split_applied_expect_matches_a_real_split(
+    tmp_path: pathlib.Path,
+) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    case = micro.load_case(root / "evals" / "micro" / "owned-split-applies.yaml", root)
+
+    scaffold = """
+    bonsai init C
+    micro next-id 20
+    bonsai branch 1 "CSV import"
+    micro accept
+    micro link 20
+    bonsai status 20 doing
+    micro accept
+    micro own 20
+    """
+
+    with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+        after = micro.last_proposal(tmp_path)
+        subprocess.run(
+            ["bonsai", "branch", "20", "Parse rows"],
+            cwd=tmp_path,
+            env={**micro.tool_env(root), "CLAUDE_CODE_SESSION_ID": SESSION},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        tree = micro.tree_text(tmp_path, root, after)
+
+    assert "Proposals: none" in tree
+    assert not micro.find_matches(
+        micro.Evidence("", tree=tree), {}, {"applied": case.expect["applied"]}
+    )
