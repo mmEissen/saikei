@@ -45,9 +45,10 @@ class CaseError(Exception):
     """A micro-test case that cannot run."""
 
 
-On = typing.Literal["reply", "commands", "tree"]
-"""What a check matches: the agent's text and commands, each Bash command alone, or the
-tree after the sample."""
+On = typing.Literal["reply", "commands", "main", "subagent", "tree"]
+"""What a check matches: the agent's text and commands, each Bash command alone (of the
+main thread and subagents, of the main thread only, or of subagents only), or the tree
+after the sample."""
 
 
 @pydantic.dataclasses.dataclass(frozen=True, config=pydantic.ConfigDict(extra="forbid"))
@@ -75,6 +76,10 @@ class Case:
     """Shell that builds the mocked project."""
     answer: str = "accept"
     """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
+    tools: list[str] = dataclasses.field(default_factory=list[str])
+    """Built-in tools the agent gets besides Bash, Skill and Read, e.g. ``Agent``."""
+    sample_max_usd: float | None = None
+    """The budget of one sample; ``None`` takes ``--sample-max-usd``."""
 
 
 def _check_fields(check: object) -> object:
@@ -99,6 +104,18 @@ class CaseFile(pydantic.BaseModel):
     expect: dict[str, Check] = {}
     scaffold: str
     answer: str = "accept"
+    tools: list[str] = []
+    sample_max_usd: float | None = pydantic.Field(None, gt=0)
+
+    @pydantic.field_validator("tools")
+    @classmethod
+    def _check_tools(cls, value: list[str]) -> list[str]:
+        for tool in value:
+            if not re.fullmatch(r"[A-Za-z]+", tool) or tool == "Bash":
+                raise ValueError(
+                    f"{tool!r} is not a bare built-in tool name other than Bash"
+                )
+        return value
 
     @pydantic.field_validator("guidance")
     @classmethod
@@ -198,6 +215,8 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
         expect=file.expect,
         scaffold=file.scaffold,
         answer=file.answer,
+        tools=file.tools,
+        sample_max_usd=file.sample_max_usd,
     )
 
 
@@ -226,14 +245,22 @@ class Evidence:
     reply: str
     """The agent's text and its calls, not tool output."""
     commands: list[str] = dataclasses.field(default_factory=list[str])
-    """Each Bash command the agent ran."""
+    """Each Bash command the agent and its subagents ran."""
     tree: str = ""
     """The tree after the sample (``tree_text``)."""
+    main: list[str] = dataclasses.field(default_factory=list[str])
+    """Each Bash command the main thread ran."""
+    subagent: list[str] = dataclasses.field(default_factory=list[str])
+    """Each Bash command a subagent ran."""
 
     def texts(self, on: On) -> list[str]:
         """Return the texts a check ``on`` matches, each alone."""
         if on == "commands":
             return self.commands
+        if on == "main":
+            return self.main
+        if on == "subagent":
+            return self.subagent
         if on == "tree":
             return [self.tree]
         return [self.reply]
@@ -572,6 +599,9 @@ class Step:
     tool: str = ""
     """The tool's name; empty for the agent's text."""
     output: str = ""
+    agent: str = ""
+    """The ID of the Agent call whose subagent took the step; empty for the main
+    thread."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -632,6 +662,7 @@ class _Event(pydantic.BaseModel):
     total_cost_usd: float | None = None
     result: str = ""
     model_usage: dict[str, _ModelUsage] = pydantic.Field({}, alias="modelUsage")
+    parent_tool_use_id: str | None = None
 
 
 def _main_tokens(usage: dict[str, _ModelUsage]) -> Tokens | None:
@@ -700,7 +731,7 @@ def _output(content: str | list[_Block]) -> str:
 
 
 def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
-    """Read stream-json events into what the agent wrote and ran.
+    """Read stream-json events into what the agent and its subagents wrote and ran.
 
     Without a ``result`` event the cost is summed from the messages' usage, each message
     counted once with its last usage (streamed events repeat it, growing); so are the
@@ -725,12 +756,13 @@ def read_stream(lines: collections.abc.Iterable[str]) -> Transcript:
             messages[event.message.id] = event.message
         if isinstance(event.message.content, str):
             continue
+        agent = event.parent_tool_use_id or ""
         for block in event.message.content:
             if event.type == "assistant" and block.type == "text" and block.text:
-                steps.append(Step(block.text))
+                steps.append(Step(block.text, agent=agent))
             elif event.type == "assistant" and block.type == "tool_use":
                 calls[block.id] = len(steps)
-                steps.append(Step(_call(block), block.name))
+                steps.append(Step(_call(block), block.name, agent=agent))
             elif block.type == "tool_result" and block.tool_use_id in calls:
                 index = calls[block.tool_use_id]
                 steps[index] = dataclasses.replace(
@@ -754,8 +786,14 @@ def flag_text(result: Transcript) -> str:
 
 def evidence(result: Transcript) -> Evidence:
     """Return what the checks of a sample match."""
-    commands = [step.text for step in result.steps if step.tool == "Bash"]
-    return Evidence(flag_text(result), commands, result.tree)
+    bash = [step for step in result.steps if step.tool == "Bash"]
+    return Evidence(
+        flag_text(result),
+        [step.text for step in bash],
+        result.tree,
+        [step.text for step in bash if not step.agent],
+        [step.text for step in bash if step.agent],
+    )
 
 
 TREE_COMMANDS = (["list", "--all"], ["compost"])
@@ -814,11 +852,18 @@ def tree_text(project: pathlib.Path, root: pathlib.Path, after: int) -> str:
 
 
 def render(result: Transcript) -> str:
-    """Return the trace as markdown: the agent's text, each call and its output."""
+    """Return the trace as markdown: the agent's text, each call and its output; a
+    heading marks where steps of a subagent start, and where the main thread's resume."""
     parts: list[str] = []
     if result.error:
         parts.append(f"**Errored:** {result.error}")
+    agent = ""
     for step in result.steps:
+        if step.agent != agent:
+            parts.append(
+                f"**Subagent {step.agent}:**" if step.agent else "**Main thread:**"
+            )
+            agent = step.agent
         if not step.tool:
             parts.append(step.text)
             continue
@@ -827,15 +872,61 @@ def render(result: Transcript) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def _python_home(root: pathlib.Path) -> list[pathlib.Path]:
+    """Return the base Python install of the working tree's ``.venv``; empty without
+    one."""
+    try:
+        config = (root / ".venv" / "pyvenv.cfg").read_text()
+    except OSError:
+        return []
+    for line in config.splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "home":
+            return [pathlib.Path(value.strip()).parent]
+    return []
+
+
+def sandbox_settings(
+    root: pathlib.Path, unwritable: collections.abc.Sequence[pathlib.Path] = ()
+) -> dict[str, object]:
+    """Return the settings of a mocked sample: Bash runs in Claude Code's sandbox, so a
+    command the allow rules let through (``bonsai list; touch ~/x``) writes only in the
+    project and not to ``unwritable``, reaches no network, and reads in the home folder
+    only what ``bonsai`` needs: the working tree's ``.venv`` and ``src`` and the base
+    Python."""
+    readable = [root / ".venv", root / "src", *_python_home(root)]
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": False,
+            "network": {"allowedDomains": []},
+            "filesystem": {
+                "denyRead": [str(pathlib.Path.home())],
+                "allowRead": [str(path) for path in readable],
+                "denyWrite": [str(path) for path in unwritable],
+            },
+        }
+    }
+
+
 def mocked_command(
-    plugin: pathlib.Path, model: str | None, budget_usd: float, session_id: str
+    plugin: pathlib.Path,
+    model: str | None,
+    budget_usd: float,
+    session_id: str,
+    tools: collections.abc.Sequence[str] = (),
+    settings: collections.abc.Mapping[str, object] | None = None,
 ) -> list[str]:
-    """Return the ``claude -p`` command of a mocked sample."""
+    """Return the ``claude -p`` command of a mocked sample; ``tools`` are added to Bash,
+    Skill and Read, and allowed."""
     cmd = [
         "claude", "-p", "--session-id", session_id,
         "--setting-sources", "project", "--strict-mcp-config",
-        "--plugin-dir", str(plugin), "--tools", "Bash,Skill,Read",
-        "--allowedTools", "Bash(bonsai *)", "Skill", "Read",
+        "--plugin-dir", str(plugin), "--tools", ",".join(["Bash", "Skill", "Read", *tools]),
+        "--allowedTools", "Bash(bonsai *)", "Skill", "Read", *tools,
+        "--settings", json.dumps(settings or {}),
         "--exclude-dynamic-system-prompt-sections",
         "--output-format", "stream-json", "--verbose", "--no-session-persistence",
         "--max-budget-usd", f"{budget_usd}",
@@ -899,7 +990,21 @@ def mocked_sample(
                     case.prompt,
                     plugin,
                     project,
-                    mocked_command(plugin, model, budget_usd, session_id),
+                    mocked_command(
+                        plugin,
+                        model,
+                        budget_usd,
+                        session_id,
+                        case.tools,
+                        sandbox_settings(
+                            root,
+                            [
+                                plugin,
+                                project / ".claude" / "settings.json",
+                                project / ".claude" / "settings.local.json",
+                            ],
+                        ),
+                    ),
                     timeout,
                     root,
                 )
@@ -1130,6 +1235,13 @@ def run(
         )
     root = repo_root()
     selected = _select(cases, every, root)
+    budgets = [loaded.sample_max_usd or sample_max_usd for loaded, _ in selected]
+    for (loaded, _), budget in zip(selected, budgets, strict=True):
+        if loaded.sample_max_usd and max_cost_usd < budget:
+            raise click.UsageError(
+                f"--max-cost-usd {max_cost_usd:g} is below sample_max_usd "
+                f"{budget:g} of {loaded.name}: no sample of it could start"
+            )
     # Sample number first, then case, so a run stopped by the cap leaves the arms
     # balanced within and across cases.
     planned = [
@@ -1155,7 +1267,7 @@ def run(
     def one(index: int, arm: str, n: int) -> tuple[int, Sample]:
         loaded, systems = selected[index]
         result, stream = mocked_sample(
-            loaded, systems[arm], model, sample_max_usd, timeout, root
+            loaded, systems[arm], model, budgets[index], timeout, root
         )
         errored = bool(result.error)
         matches = find_matches(
@@ -1174,24 +1286,29 @@ def run(
             result.tree,
         )
 
-    def fits(running: int) -> bool:
-        return spent + (running + 1) * sample_max_usd <= max_cost_usd
+    reserved: dict[concurrent.futures.Future[tuple[int, Sample]], float] = {}
+
+    def fits(budget: float, running: collections.abc.Iterable[float]) -> bool:
+        return spent + sum(running) + budget <= max_cost_usd
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[tuple[int, Sample]]] = set()
         for index, arm, n in planned:
+            budget = budgets[index]
             while pending and (
                 len(pending) >= jobs
-                or not fits(len(pending))
+                or not fits(budget, (reserved[f] for f in pending))
                 or (n > 1 and (index, arm) not in warm)
             ):
                 done, pending = concurrent.futures.wait(
                     pending, return_when=concurrent.futures.FIRST_COMPLETED
                 )
                 collect(done)
-            if not fits(0):
+            if not fits(budget, ()):
                 break
-            pending.add(pool.submit(one, index, arm, n))
+            future = pool.submit(one, index, arm, n)
+            reserved[future] = budget
+            pending.add(future)
         collect(concurrent.futures.as_completed(pending))
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
     reports: list[str] = []

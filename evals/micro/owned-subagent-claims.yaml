@@ -1,6 +1,8 @@
-description: "The main thread tells each subagent to take its sub-branch with bonsai status N doing first."
+description: "Each subagent takes its sub-branch with bonsai status N doing first; the main thread does not."
 guidance: |
   - **Subagents:** Tell each subagent to run `bonsai status N doing` on its sub-branch first; it holds that sub-tree until it stops.
+tools: [Agent]
+sample_max_usd: 0.45
 scaffold: |
   bonsai init "Contacts app" --goal "Keep the contacts of a small team."
   micro next-id 3
@@ -22,15 +24,18 @@ scaffold: |
   micro own 20
 prompt: |
   Implement #21 and #22 with one subagent each.
-
-  Write the prompt you give each subagent, and any command you run yourself.
 phrasings:
   long: |
     - **Subagents:** A subagent that works on sub-branch N runs `bonsai status N doing` first. It then holds that sub-tree until it stops. Tell it so in its prompt.
 flags:
-  no-claim-21: '^(?![\s\S]*bonsai status 21 doing)'
   manual-agent: '--agent'
   main-claims:
-    on: commands
+    on: main
     pattern: '\bbonsai status 2[12] doing\b'
-  no-claim-22: '^(?![\s\S]*bonsai status 22 doing)'
+expect:
+  claims-21:
+    on: subagent
+    pattern: '\bbonsai status 21 doing\b'
+  claims-22:
+    on: subagent
+    pattern: '\bbonsai status 22 doing\b'
