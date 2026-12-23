@@ -188,7 +188,9 @@ copy; it gives no network, it does not read the project's `.claude`, and in the 
 folder it reads only the working tree's `.venv` and `src` and the base Python. The
 sandbox limits only Bash, so permission deny rules keep the Read tool out of the home
 folder and the project's `.claude` (`Read(~/**)`); it still reads the plugin copy and
-the project. Without a working sandbox the sample does not start (`failIfUnavailable`).
+the project. `git` reads no global config, ignore or attributes file (`GIT_CONFIG_GLOBAL`
+and friends set to `/dev/null`): it fails when the sandbox denies `~/.gitconfig`.
+Without a working sandbox the sample does not start (`failIfUnavailable`).
 
 With `Agent`, subagents are real: they run in the background, their steps land in the
 same stream, and the `result` event comes once they and the main thread's last turn

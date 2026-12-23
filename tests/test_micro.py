@@ -1383,6 +1383,7 @@ class TestMockedSample:
         assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
+        assert env["GIT_CONFIG_GLOBAL"] == os.devnull
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
         assert "CLAUDE_CODE_SESSION_ID" not in env
 

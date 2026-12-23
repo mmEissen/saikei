@@ -528,6 +528,17 @@ DEFAULT_COST_PER_SAMPLE = 0.15
 CACHE_ENV = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
 """Cache writes for 5 minutes, not 1 hour: a run is over in minutes, and a 1-hour
 write costs 2× input, a 5-minute one 1.25×."""
+GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+}
+"""``git`` in a sample reads no global config, ignore or attributes file: the sandbox
+denies the home folder, and ``git`` fails when it cannot read ``~/.gitconfig`` (and
+warns for the others)."""
 
 
 def tool_env(root: pathlib.Path) -> dict[str, str]:
@@ -1060,7 +1071,12 @@ def _claude(
     process = subprocess.Popen(
         cmd,
         cwd=project,
-        env={**tool_env(root), **CACHE_ENV, "SAIKEI_PLUGIN_DIR": str(plugin)},
+        env={
+            **tool_env(root),
+            **CACHE_ENV,
+            **GIT_ENV,
+            "SAIKEI_PLUGIN_DIR": str(plugin),
+        },
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
