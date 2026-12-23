@@ -456,6 +456,16 @@ class TestReport:
         assert "without-1  confirm  --confirm a and --confirm b" in out
         assert "ran" not in out
 
+    def test_model_skips_synthetic_messages(self) -> None:
+        samples = [
+            micro.Sample(
+                "with", 1, "", 0.0, True, [], tokens=micro.Tokens("<synthetic>")
+            ),
+            micro.Sample("without", 1, "", 0.0, False, [], tokens=TOKENS),
+        ]
+
+        assert "model: claude-opus-5-5" in micro.report(samples, ["with", "without"], 2)
+
     def test_report_says_control_clean(self) -> None:
         samples = [_sample("with", 1, "--confirm x"), _sample("without", 1, "I wait.")]
         out = micro.report(samples, ["with", "without"], planned=2)

@@ -348,8 +348,16 @@ def fisher_p(a_flagged: int, a_n: int, b_flagged: int, b_n: int) -> float | None
 
 
 def ran_models(samples: collections.abc.Iterable[Sample]) -> str:
-    """Return the models the samples ran on, as recorded in their streams."""
-    names = sorted({sample.tokens.model for sample in samples if sample.tokens.model})
+    """Return the models the samples ran on, as recorded in their streams; not
+    ``<synthetic>``, the model of a message Claude Code makes up, e.g. for an API
+    error."""
+    names = sorted(
+        {
+            sample.tokens.model
+            for sample in samples
+            if sample.tokens.model and sample.tokens.model != "<synthetic>"
+        }
+    )
     return ", ".join(names) or "unknown"
 
 
