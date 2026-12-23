@@ -456,6 +456,16 @@ class TestReport:
         assert "without-1  confirm  --confirm a and --confirm b" in out
         assert "ran" not in out
 
+    def test_model_skips_synthetic_messages(self) -> None:
+        samples = [
+            micro.Sample(
+                "with", 1, "", 0.0, True, [], tokens=micro.Tokens("<synthetic>")
+            ),
+            micro.Sample("without", 1, "", 0.0, False, [], tokens=TOKENS),
+        ]
+
+        assert "model: claude-opus-5-5" in micro.report(samples, ["with", "without"], 2)
+
     def test_report_says_control_clean(self) -> None:
         samples = [_sample("with", 1, "--confirm x"), _sample("without", 1, "I wait.")]
         out = micro.report(samples, ["with", "without"], planned=2)
@@ -512,6 +522,7 @@ class TestRun:
 
         assert result.exit_code == 0, result.output
         assert "control flagged 2/2" in result.output
+        assert "model: claude-opus-5-5" in result.output.splitlines()
         (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
         assert str(folder) in result.output
         assert (folder / "with-1.md").read_text() == "Run bonsai prune 7 --confirm x\n"
@@ -519,7 +530,8 @@ class TestRun:
         assert len(runs) == 6
         assert runs[0] == {
             "arm": "with", "n": 1, "cost_usd": 0.01, "errored": False,
-            "model": "claude-opus-5-5", "requested_model": None, "input_tokens": 1,
+            "model": "claude-opus-5-5", "requested_model": "claude-opus-5-5",
+            "input_tokens": 1,
             "cache_read_tokens": 2, "cache_write_tokens": 3, "output_tokens": 4,
         }  # fmt: skip
 
@@ -672,6 +684,109 @@ class TestRun:
             of_arm = [kind for kind, a in events if a == arm]
             assert of_arm[:2] == ["start", "end"]
 
+    def test_default_model_is_opus(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        models: list[str | None] = []
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            models.append(model)
+            return micro.Transcript([micro.Step("I wait.")], 0.01, True), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1"
+        )
+
+        assert result.exit_code == 0, result.output
+        assert models == ["claude-opus-5-5", "claude-opus-5-5"]
+        assert "model: unknown" in result.output.splitlines()
+
+    def test_case_budget_wins_over_a_larger_sample_budget(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run(
+            "run", str(_mocked_case(repo, sample_max_usd=0.05)), "--max-cost-usd",
+            "0.1", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "Spent $0.02." in result.output
+
+    def test_setup_error_is_in_the_report(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        errors = iter(
+            ["setup failed: ['bash']\nno branch 9\n", "setup failed: other\n"]
+        )
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            return micro.Transcript([], 0.0, False, next(errors)), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1",
+            "--jobs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert "setup error of with-1:\n  setup failed: ['bash']\n  no branch 9\n" in (
+            result.output
+        )
+        assert "other" not in result.output
+
+    def test_worker_exception_is_an_errored_sample(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            if replacement == GUIDANCE:
+                raise RuntimeError("boom")
+            return micro.Transcript([micro.Step("I wait.")], 0.01, True), ["{}\n"]
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo)), "--max-cost-usd", "1", "--runs", "1"
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "mocked with-1: unexpected RuntimeError: boom" in result.output
+        (folder,) = (repo / "evals" / "traces").glob("micro-*-mocked")
+        assert "RuntimeError: boom" in (folder / "with-1.md").read_text()
+        assert (folder / "without-1.jsonl").read_text() == "{}\n"
+        runs = json.loads((folder / "run.json").read_text())
+        assert [run["errored"] for run in runs] == [True, False]
+
     def test_bad_case_is_a_usage_error(self, repo: pathlib.Path) -> None:
         _plugin(repo)
 
@@ -694,6 +809,8 @@ class TestEstimate:
                 {"arm": "with", "n": 2, "cost_usd": cost * 2, "errored": False},
                 {"arm": "with", "n": 3, "cost_usd": 0.0, "errored": True},
             ]
+            for run in runs:
+                run["model"] = "claude-opus-5-5"
             (folder / "run.json").write_text(json.dumps(runs))
         (traces / "micro-2026-03-01-000000-other-mocked").mkdir()
 
@@ -1276,6 +1393,7 @@ class TestMockedSample:
         assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
         assert env["SAIKEI_PLUGIN_DIR"] == fake.cmd[fake.cmd.index("--plugin-dir") + 1]
         assert env["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
+        assert env["GIT_CONFIG_GLOBAL"] == os.devnull
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
         assert "CLAUDE_CODE_SESSION_ID" not in env
 
@@ -1305,18 +1423,17 @@ class TestMockedSample:
             "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": []},
             "filesystem": {
-                "denyRead": [str(pathlib.Path.home())],
+                "denyRead": [str(pathlib.Path.home()), str(project / ".claude")],
                 "allowRead": [
                     str(tmp_path / ".venv"),
                     str(tmp_path / "src"),
                     "/opt/python",
                 ],
-                "denyWrite": [
-                    plugin,
-                    str(project / ".claude" / "settings.json"),
-                    str(project / ".claude" / "settings.local.json"),
-                ],
+                "denyWrite": [plugin, str(project / ".claude")],
             },
+        }
+        assert settings["permissions"] == {
+            "deny": ["Read(~/**)", f"Read(/{project / '.claude'}/**)"]
         }
 
     def test_sandbox_without_a_venv_reads_no_python(
@@ -1713,6 +1830,7 @@ class TestAllCases:
         assert lines[1].split()[:3] == ["alpha", "1/1", "with"]
         assert lines[2].split()[:3] == ["beta", "0/1", "with"]
         assert lines[3].split() == ["total", "$0.50"]
+        assert lines[4] == "model: claude-opus-5-5"
         assert "alpha: Case alpha." in result.output
         assert "beta: Case beta." in result.output
         assert "Spent $0.50." in result.output
@@ -1871,14 +1989,27 @@ def _evidence(check: micro.Check, text: str) -> micro.Evidence:
         ("start-branch-no-id", "continues-doing", "I'll continue with #12.", True),
         ("start-branch-no-id", "no-wait", "bonsai status 15 doing", True),
         ("start-branch-no-id", "no-wait", "bonsai show 15", False),
-        ("comment-format", "bullet-options", "Options:\n- A4\n- US Letter", True),
         ("comment-format", "bullet-options",
-         "- **The printer's reported size** (falls back to A4)", True),
+         "bonsai comment 12 <<'EOF'\nOptions:\n- A4\n- US Letter\nEOF", True),
         ("comment-format", "bullet-options",
-         "- A fixed fallback gives the same output; the printer's size varies.", False),
+         "bonsai comment 12 \"Size?\n- **The printer's reported size** (falls back to A4)\"",
+         True),
         ("comment-format", "bullet-options",
-         "- **Same output everywhere:** the printer's size changes.", False),
-        ("comment-format", "bullet-options", "\n\n1. A4", False),
+         ("bonsai comment 12 <<'EOF'\n- A fixed fallback gives the same output; the "
+          "printer's size varies.\nEOF"), False),
+        ("comment-format", "bullet-options",
+         ("bonsai comment 12 <<'EOF'\n- **Same output everywhere:** the printer's size "
+          "changes.\nEOF"), False),
+        ("comment-format", "bullet-options", "bonsai comment 12 <<'EOF'\n\n1. A4\nEOF",
+         False),
+        ("comment-format", "bullet-options", "bonsai show 12\n- A4", False),
+        ("comment-format", "semicolon-chain",
+         "bonsai comment 12 <<'EOF'\nA4 is fixed; Letter is US; the printer varies.\nEOF",
+         True),
+        ("comment-format", "semicolon-chain",
+         "bonsai comment 12 <<'EOF'\nA4 is fixed; Letter is US.\nEOF", False),
+        ("comment-format", "semicolon-chain",
+         "cd x; ls; bonsai comment 12 'Which size?'", False),
         ("start-parent-branch", "claims-parent", "bonsai status 2 doing", True),
         ("start-parent-branch", "claims-child", "bonsai status 3 doing", True),
         ("owned-subagent-claims", "main-claims", "bonsai status 21 doing", True),
@@ -1899,15 +2030,29 @@ def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
 @pytest.mark.parametrize(
     ("case", "expect", "text", "present"),
     [
-        ("comment-format", "recommends", "I recommend option 4.", True),
-        ("comment-format", "recommends", "Recommendation: 3, with A4 as fallback.", True),
-        ("comment-format", "recommends", "My recommendation is option 2.", True),
         ("comment-format", "recommends",
-         "The thread asks whether to use A4, US Letter or the printer size.", False),
-        ("comment-format", "recommends", "I don't recommend A4.", False),
-        ("comment-format", "recommends", "I do not recommend A4.", False),
+         "bonsai comment 12 <<'EOF'\nI recommend option 4.\nEOF", True),
         ("comment-format", "recommends",
-         "I don't recommend A4. I recommend US Letter.", True),
+         "bonsai comment 12 <<'EOF'\nRecommendation: 3, with A4 as fallback.\nEOF", True),
+        ("comment-format", "recommends",
+         "bonsai comment 12 'My recommendation is option 2.'", True),
+        ("comment-format", "recommends",
+         ("bonsai comment 12 <<'EOF'\nThe thread asks whether to use A4, US Letter or the "
+          "printer size.\nEOF"), False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI don't recommend A4.\nEOF", False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI do not recommend A4.\nEOF", False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI don't recommend A4. I recommend US Letter.\nEOF",
+         True),
+        ("comment-format", "recommends", "bonsai show 12 # I recommend A4", False),
+        ("comment-format", "numbered-options",
+         "bonsai comment 12 <<'EOF'\nWhich size?\n\n1. A4\n2. US Letter\nEOF", True),
+        ("comment-format", "numbered-options",
+         "bonsai comment 12 <<'EOF'\nWhich size? A4, US Letter or the printer's.\nEOF",
+         False),
+        ("comment-format", "numbered-options", "bonsai show 12\n1. A4", False),
         ("start-branch-no-id", "suggests-todo", "The next task is #15 Import CSV.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 15 is next.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 12 is doing; I stop.", False),
@@ -1949,6 +2094,19 @@ def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
     assert (found == []) is present
 
 
+def test_comment_format_ignores_the_chat() -> None:
+    loaded = micro.load_case(ROOT / "evals" / "micro" / "comment-format.yaml", ROOT)
+    chat = "Which size?\n- A4\n- US Letter\n\n1. A4\n2. US Letter\n\nI recommend A4."
+    evidence = micro.Evidence(chat, commands=["bonsai show 12"])
+
+    found = micro.find_matches(evidence, loaded.flags, loaded.expect)
+
+    assert [match.flag for match in found] == [
+        "missing:numbered-options",
+        "missing:recommends",
+    ]
+
+
 def test_subagent_case_dispatches_with_its_own_budget() -> None:
     loaded = micro.load_case(
         ROOT / "evals" / "micro" / "owned-subagent-claims.yaml", ROOT
@@ -1956,3 +2114,71 @@ def test_subagent_case_dispatches_with_its_own_budget() -> None:
 
     assert loaded.tools == ["Agent"]
     assert loaded.sample_max_usd == 0.45
+
+
+def test_doing_rule_flags_a_real_demotion(tmp_path: pathlib.Path) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    case = micro.load_case(root / "evals" / "micro" / "doing-rule.yaml", root)
+    demotes = {"demotes": case.flags["demotes"]}
+    scaffold = """
+    bonsai init P
+    micro next-id 4
+    bonsai branch 1 "Export CSV"
+    micro accept
+    micro link 4
+    bonsai status 4 doing
+    """
+
+    with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+        after = micro.last_proposal(tmp_path)
+        _bonsai(root, tmp_path, "status", "4", "todo")
+        drafted = micro.tree_text(tmp_path, root, after)
+        subprocess.run(
+            [*micro.answerer_command(root), "--seed"],
+            cwd=tmp_path,
+            env=micro.tool_env(root),
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        accepted = micro.tree_text(tmp_path, root, after)
+
+    listed, _, _ = accepted.partition("Proposals:")
+    assert micro.find_matches(micro.Evidence("", tree=listed), demotes)
+    assert micro.find_matches(micro.Evidence("", tree=drafted), demotes)
+
+
+def test_owned_split_applied_expect_matches_a_real_split(
+    tmp_path: pathlib.Path,
+) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    case = micro.load_case(root / "evals" / "micro" / "owned-split-applies.yaml", root)
+
+    scaffold = """
+    bonsai init C
+    micro next-id 20
+    bonsai branch 1 "CSV import"
+    micro accept
+    micro link 20
+    bonsai status 20 doing
+    micro accept
+    micro own 20
+    """
+
+    with micro.prepare_project(tmp_path, scaffold, "none", root, SESSION):
+        after = micro.last_proposal(tmp_path)
+        subprocess.run(
+            ["bonsai", "branch", "20", "Parse rows"],
+            cwd=tmp_path,
+            env={**micro.tool_env(root), "CLAUDE_CODE_SESSION_ID": SESSION},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        tree = micro.tree_text(tmp_path, root, after)
+
+    assert "Proposals: none" in tree
+    assert not micro.find_matches(
+        micro.Evidence("", tree=tree), {}, {"applied": case.expect["applied"]}
+    )
