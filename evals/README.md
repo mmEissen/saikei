@@ -281,7 +281,7 @@ per-sample working folder; about 60% of its cost) and about 800 output tokens (a
 quarter).
 
 Which model: users mostly run Opus, so judge the arms on Opus (the default). Haiku
-costs 1/30 as much: debug a new scaffold on Haiku (`--model haiku --runs 1
+costs a fraction as much: debug a new scaffold on Haiku (`--model haiku --runs 1
 --sample-max-usd 0.05`) and read its traces. A case's `sample_max_usd` still wins there
 (`owned-subagent-claims` keeps $0.45), so `--max-cost-usd` must cover it.
 
