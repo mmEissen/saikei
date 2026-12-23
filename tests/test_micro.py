@@ -1305,18 +1305,17 @@ class TestMockedSample:
             "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": []},
             "filesystem": {
-                "denyRead": [str(pathlib.Path.home())],
+                "denyRead": [str(pathlib.Path.home()), str(project / ".claude")],
                 "allowRead": [
                     str(tmp_path / ".venv"),
                     str(tmp_path / "src"),
                     "/opt/python",
                 ],
-                "denyWrite": [
-                    plugin,
-                    str(project / ".claude" / "settings.json"),
-                    str(project / ".claude" / "settings.local.json"),
-                ],
+                "denyWrite": [plugin, str(project / ".claude")],
             },
+        }
+        assert settings["permissions"] == {
+            "deny": ["Read(~/**)", f"Read(/{project / '.claude'}/**)"]
         }
 
     def test_sandbox_without_a_venv_reads_no_python(

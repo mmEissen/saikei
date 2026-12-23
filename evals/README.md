@@ -183,10 +183,12 @@ runs in the project with only that plugin (`--setting-sources project`,
 `bonsai` commands and the case's `tools` allowed), none of your plugins or CLAUDE.md.
 Bash runs in Claude Code's sandbox (`--settings`, `micro.sandbox_settings`):
 `Bash(bonsai *)` also lets through a compound command such as `bonsai list; touch ~/x`.
-The sandbox keeps writes in the project, but not in `.claude/settings*.json` or the
-plugin copy; it gives no network, and in the home folder it reads only the working
-tree's `.venv` and `src` and the base Python. Without a working sandbox the sample does
-not start (`failIfUnavailable`).
+The sandbox keeps writes in the project, but not in its `.claude` folder or the plugin
+copy; it gives no network, it does not read the project's `.claude`, and in the home
+folder it reads only the working tree's `.venv` and `src` and the base Python. The
+sandbox limits only Bash, so permission deny rules keep the Read tool out of the home
+folder and the project's `.claude` (`Read(~/**)`); it still reads the plugin copy and
+the project. Without a working sandbox the sample does not start (`failIfUnavailable`).
 
 With `Agent`, subagents are real: they run in the background, their steps land in the
 same stream, and the `result` event comes once they and the main thread's last turn

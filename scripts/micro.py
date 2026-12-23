@@ -887,15 +887,21 @@ def _python_home(root: pathlib.Path) -> list[pathlib.Path]:
 
 
 def sandbox_settings(
-    root: pathlib.Path, unwritable: collections.abc.Sequence[pathlib.Path] = ()
+    root: pathlib.Path,
+    unwritable: collections.abc.Sequence[pathlib.Path] = (),
+    unreadable: collections.abc.Sequence[pathlib.Path] = (),
 ) -> dict[str, object]:
     """Return the settings of a mocked sample: Bash runs in Claude Code's sandbox, so a
     command the allow rules let through (``bonsai list; touch ~/x``) writes only in the
     project and not to ``unwritable``, reaches no network, and reads in the home folder
     only what ``bonsai`` needs: the working tree's ``.venv`` and ``src`` and the base
-    Python."""
+    Python; nothing in ``unreadable``. The sandbox limits only Bash, so deny rules keep
+    the Read tool out of the home folder and ``unreadable``."""
     readable = [root / ".venv", root / "src", *_python_home(root)]
     return {
+        "permissions": {
+            "deny": ["Read(~/**)", *(f"Read(/{path}/**)" for path in unreadable)]
+        },
         "sandbox": {
             "enabled": True,
             "failIfUnavailable": True,
@@ -903,11 +909,11 @@ def sandbox_settings(
             "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": []},
             "filesystem": {
-                "denyRead": [str(pathlib.Path.home())],
+                "denyRead": [str(pathlib.Path.home()), *map(str, unreadable)],
                 "allowRead": [str(path) for path in readable],
                 "denyWrite": [str(path) for path in unwritable],
             },
-        }
+        },
     }
 
 
@@ -973,8 +979,8 @@ def mocked_sample(
     failed: REASON`` and the sample keeps what the agent did.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        plugin = pathlib.Path(tmp) / "plugin"
-        project = pathlib.Path(tmp) / "project"
+        plugin = pathlib.Path(tmp).resolve() / "plugin"
+        project = pathlib.Path(tmp).resolve() / "project"
         project.mkdir()
         patch_plugin(root / PLUGIN, plugin, case.guidance, replacement)
         session_id = str(uuid.uuid4())
@@ -997,12 +1003,7 @@ def mocked_sample(
                         session_id,
                         case.tools,
                         sandbox_settings(
-                            root,
-                            [
-                                plugin,
-                                project / ".claude" / "settings.json",
-                                project / ".claude" / "settings.local.json",
-                            ],
+                            root, [plugin, project / ".claude"], [project / ".claude"]
                         ),
                     ),
                     timeout,
