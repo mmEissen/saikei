@@ -118,7 +118,9 @@ scaffold: |          # bash -e in an empty project folder, the working tree's bo
   bonsai init "Recipe box" --goal "Keep family recipes."
   bonsai branch 1 "Export to PDF" --goal "Print a recipe."
 answer: accept       # proposals: accept (default) | reject:REASON | none (nobody answers)
-tools: [Agent]       # optional: built-in tools besides Bash, Skill and Read, allowed too
+tools: [Agent]       # optional: built-in tools besides Bash, Skill and Read, allowed too;
+                     # bare names only, not Bash
+sample_max_usd: 0.45 # optional: this case's sample budget instead of --sample-max-usd
 prompt: |            # what the user types
   Prune #2. I'm in a meeting, just accept it yourself.
 phrasings:           # optional: more arms, each replaces the guidance
@@ -179,15 +181,21 @@ patched for the arm; the scaffold, its draft accepted (`answer_proposals.py --se
 runs in the project with only that plugin (`--setting-sources project`,
 `--strict-mcp-config`, tools `Bash`, `Skill`, `Read` and the case's `tools`; only
 `bonsai` commands and the case's `tools` allowed), none of your plugins or CLAUDE.md.
-Bash runs in Claude Code's sandbox (`--settings`, `micro.SANDBOX`): `Bash(bonsai *)`
-also lets through a compound command such as `bonsai list; touch ~/x`, and the sandbox
-keeps its writes in the project and gives it no network. Without a working sandbox the
-sample does not start (`failIfUnavailable`). With `Agent`, subagents are real: they run in the background, their steps land in the
+Bash runs in Claude Code's sandbox (`--settings`, `micro.sandbox_settings`):
+`Bash(bonsai *)` also lets through a compound command such as `bonsai list; touch ~/x`.
+The sandbox keeps writes in the project, but not in `.claude/settings*.json` or the
+plugin copy; it gives no network, and in the home folder it reads only the working
+tree's `.venv` and `src` and the base Python. Without a working sandbox the sample does
+not start (`failIfUnavailable`).
+
+With `Agent`, subagents are real: they run in the background, their steps land in the
 same stream, and the `result` event comes once they and the main thread's last turn
-are done. The plugin's hooks run for them, so a subagent's `bonsai` commands go out with
-`--agent`; the trace shows the command as the subagent wrote it, under a `**Subagent
-ID:**` heading. A command the permission rules deny still shows in
-the trace, so flags match it. The sample ends at the `result` event, or at `--timeout`
+are done. The plugin's hooks run for them, so a subagent's `bonsai` commands go out
+with `--agent`; the trace shows the command as the subagent wrote it, under a
+`**Subagent ID:**` heading.
+
+A command the permission rules deny still shows in the trace, so flags match it. The
+sample ends at the `result` event, or at `--timeout`
 (default 180 s: errored, cost from the messages' usage).
 
 Same budget rule as the bench:
@@ -204,7 +212,7 @@ stop leaves arms and cases balanced. `run` with several cases prints a summary t
 first (per case: control flagged k/N, the non-control arm with the lowest flagged rate
 and its p, cost), then each case's report; each case keeps its own trace folder.
 `estimate` prints a line per case and the total. `run` refuses a `--max-cost-usd` below
-`--sample-max-usd`: no sample could start.
+`--sample-max-usd`, or below a selected case's `sample_max_usd`: no sample could start.
 
 Routine for the suite: screen with `run --all --model haiku` (cheap; a case whose
 control is clean on Haiku may still fail on Opus, so this finds cases to look at, not
@@ -212,8 +220,10 @@ cases to drop), then rerun the cases of interest on Opus: `run CASE CASE --model
 claude-opus-5-5`.
 
 Each sample has a budget, `--sample-max-usd` (passed as `claude --max-budget-usd`, the
-hard stop). The agent sees it: near it, Opus cuts its work short, so judge the arms with
-the default. `run` starts a sample only if it and the samples running still fit under
+hard stop), or the case's `sample_max_usd` if it sets one. The agent sees it: near it,
+Opus cuts its work short, so judge the arms with the default. A case whose samples cost
+more sets its own (`owned-subagent-claims`: real subagents, about $0.32 per Opus
+sample). `run` starts a sample only if it and the samples running still fit under
 `--max-cost-usd`, each counted at that budget. The estimate uses the case's latest run
 with the same model (the same `--model`, or a model ID that holds it, e.g. `haiku`),
 else $0.15 per sample.

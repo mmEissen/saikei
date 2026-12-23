@@ -2,6 +2,7 @@ description: "Each subagent takes its sub-branch with bonsai status N doing firs
 guidance: |
   - **Subagents:** Tell each subagent to run `bonsai status N doing` on its sub-branch first; it holds that sub-tree until it stops.
 tools: [Agent]
+sample_max_usd: 0.45
 scaffold: |
   bonsai init "Contacts app" --goal "Keep the contacts of a small team."
   micro next-id 3

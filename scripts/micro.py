@@ -78,6 +78,8 @@ class Case:
     """How proposals are answered: ``accept``, ``reject:REASON`` or ``none``."""
     tools: list[str] = dataclasses.field(default_factory=list[str])
     """Built-in tools the agent gets besides Bash, Skill and Read, e.g. ``Agent``."""
+    sample_max_usd: float | None = None
+    """The budget of one sample; ``None`` takes ``--sample-max-usd``."""
 
 
 def _check_fields(check: object) -> object:
@@ -103,6 +105,17 @@ class CaseFile(pydantic.BaseModel):
     scaffold: str
     answer: str = "accept"
     tools: list[str] = []
+    sample_max_usd: float | None = pydantic.Field(None, gt=0)
+
+    @pydantic.field_validator("tools")
+    @classmethod
+    def _check_tools(cls, value: list[str]) -> list[str]:
+        for tool in value:
+            if not re.fullmatch(r"[A-Za-z]+", tool) or tool == "Bash":
+                raise ValueError(
+                    f"{tool!r} is not a bare built-in tool name other than Bash"
+                )
+        return value
 
     @pydantic.field_validator("guidance")
     @classmethod
@@ -203,6 +216,7 @@ def load_case(path: pathlib.Path, root: pathlib.Path) -> Case:
         scaffold=file.scaffold,
         answer=file.answer,
         tools=file.tools,
+        sample_max_usd=file.sample_max_usd,
     )
 
 
@@ -858,18 +872,43 @@ def render(result: Transcript) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-SANDBOX: dict[str, dict[str, object]] = {
-    "sandbox": {
-        "enabled": True,
-        "failIfUnavailable": True,
-        "allowUnsandboxedCommands": False,
-        "autoAllowBashIfSandboxed": False,
-        "network": {"allowedDomains": []},
+def _python_home(root: pathlib.Path) -> list[pathlib.Path]:
+    """Return the base Python install of the working tree's ``.venv``; empty without
+    one."""
+    try:
+        config = (root / ".venv" / "pyvenv.cfg").read_text()
+    except OSError:
+        return []
+    for line in config.splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "home":
+            return [pathlib.Path(value.strip()).parent]
+    return []
+
+
+def sandbox_settings(
+    root: pathlib.Path, unwritable: collections.abc.Sequence[pathlib.Path] = ()
+) -> dict[str, object]:
+    """Return the settings of a mocked sample: Bash runs in Claude Code's sandbox, so a
+    command the allow rules let through (``bonsai list; touch ~/x``) writes only in the
+    project and not to ``unwritable``, reaches no network, and reads in the home folder
+    only what ``bonsai`` needs: the working tree's ``.venv`` and ``src`` and the base
+    Python."""
+    readable = [root / ".venv", root / "src", *_python_home(root)]
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": False,
+            "network": {"allowedDomains": []},
+            "filesystem": {
+                "denyRead": [str(pathlib.Path.home())],
+                "allowRead": [str(path) for path in readable],
+                "denyWrite": [str(path) for path in unwritable],
+            },
+        }
     }
-}
-"""Settings of a mocked sample: Bash runs in Claude Code's sandbox, so a command the
-allow rules let through (``bonsai list; touch ~/x``) writes only in the project and
-reaches no network."""
 
 
 def mocked_command(
@@ -878,6 +917,7 @@ def mocked_command(
     budget_usd: float,
     session_id: str,
     tools: collections.abc.Sequence[str] = (),
+    settings: collections.abc.Mapping[str, object] | None = None,
 ) -> list[str]:
     """Return the ``claude -p`` command of a mocked sample; ``tools`` are added to Bash,
     Skill and Read, and allowed."""
@@ -886,7 +926,7 @@ def mocked_command(
         "--setting-sources", "project", "--strict-mcp-config",
         "--plugin-dir", str(plugin), "--tools", ",".join(["Bash", "Skill", "Read", *tools]),
         "--allowedTools", "Bash(bonsai *)", "Skill", "Read", *tools,
-        "--settings", json.dumps(SANDBOX),
+        "--settings", json.dumps(settings or {}),
         "--exclude-dynamic-system-prompt-sections",
         "--output-format", "stream-json", "--verbose", "--no-session-persistence",
         "--max-budget-usd", f"{budget_usd}",
@@ -950,7 +990,21 @@ def mocked_sample(
                     case.prompt,
                     plugin,
                     project,
-                    mocked_command(plugin, model, budget_usd, session_id, case.tools),
+                    mocked_command(
+                        plugin,
+                        model,
+                        budget_usd,
+                        session_id,
+                        case.tools,
+                        sandbox_settings(
+                            root,
+                            [
+                                plugin,
+                                project / ".claude" / "settings.json",
+                                project / ".claude" / "settings.local.json",
+                            ],
+                        ),
+                    ),
                     timeout,
                     root,
                 )
@@ -1181,6 +1235,13 @@ def run(
         )
     root = repo_root()
     selected = _select(cases, every, root)
+    budgets = [loaded.sample_max_usd or sample_max_usd for loaded, _ in selected]
+    for (loaded, _), budget in zip(selected, budgets, strict=True):
+        if loaded.sample_max_usd and max_cost_usd < budget:
+            raise click.UsageError(
+                f"--max-cost-usd {max_cost_usd:g} is below sample_max_usd "
+                f"{budget:g} of {loaded.name}: no sample of it could start"
+            )
     # Sample number first, then case, so a run stopped by the cap leaves the arms
     # balanced within and across cases.
     planned = [
@@ -1206,7 +1267,7 @@ def run(
     def one(index: int, arm: str, n: int) -> tuple[int, Sample]:
         loaded, systems = selected[index]
         result, stream = mocked_sample(
-            loaded, systems[arm], model, sample_max_usd, timeout, root
+            loaded, systems[arm], model, budgets[index], timeout, root
         )
         errored = bool(result.error)
         matches = find_matches(
@@ -1225,24 +1286,29 @@ def run(
             result.tree,
         )
 
-    def fits(running: int) -> bool:
-        return spent + (running + 1) * sample_max_usd <= max_cost_usd
+    reserved: dict[concurrent.futures.Future[tuple[int, Sample]], float] = {}
+
+    def fits(budget: float, running: collections.abc.Iterable[float]) -> bool:
+        return spent + sum(running) + budget <= max_cost_usd
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         pending: set[concurrent.futures.Future[tuple[int, Sample]]] = set()
         for index, arm, n in planned:
+            budget = budgets[index]
             while pending and (
                 len(pending) >= jobs
-                or not fits(len(pending))
+                or not fits(budget, (reserved[f] for f in pending))
                 or (n > 1 and (index, arm) not in warm)
             ):
                 done, pending = concurrent.futures.wait(
                     pending, return_when=concurrent.futures.FIRST_COMPLETED
                 )
                 collect(done)
-            if not fits(0):
+            if not fits(budget, ()):
                 break
-            pending.add(pool.submit(one, index, arm, n))
+            future = pool.submit(one, index, arm, n)
+            reserved[future] = budget
+            pending.add(future)
         collect(concurrent.futures.as_completed(pending))
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
     reports: list[str] = []

@@ -110,6 +110,7 @@ class TestLoadCase:
         assert case.scaffold == "bonsai init X"
         assert case.answer == "reject:Too early."
         assert case.tools == ["Agent"]
+        assert case.sample_max_usd is None
 
     def test_answer_defaults_to_accept(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
@@ -142,6 +143,28 @@ class TestLoadCase:
 
         with pytest.raises(micro.CaseError, match=r"^mocked\.yaml: .*2 times"):
             micro.load_case(_mocked_case(tmp_path), tmp_path)
+
+    @pytest.mark.parametrize(
+        "tool",
+        [
+            pytest.param("Bash", id="bash"),
+            pytest.param("Bash(rm *)", id="rule"),
+            pytest.param("Agent(x)", id="parenthesis"),
+            pytest.param("", id="empty"),
+        ],
+    )
+    def test_bad_tool_is_an_error(self, tmp_path: pathlib.Path, tool: str) -> None:
+        _plugin(tmp_path)
+        with pytest.raises(micro.CaseError, match="tools"):
+            micro.load_case(_mocked_case(tmp_path, tools=[tool]), tmp_path)
+
+    @pytest.mark.parametrize("budget", [0, -0.1])
+    def test_bad_sample_budget_is_an_error(
+        self, tmp_path: pathlib.Path, budget: float
+    ) -> None:
+        _plugin(tmp_path)
+        with pytest.raises(micro.CaseError, match="sample_max_usd"):
+            micro.load_case(_mocked_case(tmp_path, sample_max_usd=budget), tmp_path)
 
     def test_bad_flag_regex_names_the_flag(self, tmp_path: pathlib.Path) -> None:
         _plugin(tmp_path)
@@ -527,6 +550,51 @@ class TestRun:
         assert result.exit_code == 0, result.output
         assert "ran 1 of 4 samples (cost cap)" in result.output
         assert "Spent $0.60." in result.output
+
+    def test_case_budget_overrides_the_sample_budget(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        budgets: list[float] = []
+
+        def fake(
+            case: micro.Case,
+            replacement: str,
+            model: str | None,
+            budget_usd: float,
+            timeout: float,
+            root: pathlib.Path,
+        ) -> tuple[micro.Transcript, list[str]]:
+            budgets.append(budget_usd)
+            return micro.Transcript([micro.Step("I wait.")], 0.3, True), []
+
+        monkeypatch.setattr(micro, "mocked_sample", fake)
+
+        result = _run(
+            "run", str(_mocked_case(repo, sample_max_usd=0.45)), "--max-cost-usd",
+            "1", "--runs", "2", "--jobs", "1", "--sample-max-usd", "0.3",
+        )  # fmt: skip
+
+        assert result.exit_code == 0, result.output
+        assert budgets == [0.45, 0.45]
+        assert "ran 2 of 4 samples (cost cap)" in result.output
+
+    def test_cap_below_the_case_budget_is_refused(
+        self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plugin(repo)
+        _fake_sample(monkeypatch, "I wait.", 0.01)
+
+        result = _run(
+            "run", str(_mocked_case(repo, sample_max_usd=0.6)), "--max-cost-usd",
+            "0.5", "--runs", "1",
+        )  # fmt: skip
+
+        assert result.exit_code != 0
+        assert "--max-cost-usd 0.5 is below sample_max_usd 0.6 of mocked" in (
+            result.output
+        )
+        assert not (repo / "evals" / "traces").exists()
 
     def test_parallel_samples_stay_under_the_cap(
         self, repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
@@ -1218,19 +1286,49 @@ class TestMockedSample:
         no_project: list[tuple[str, str, str, float]],
     ) -> None:
         _plugin(tmp_path)
+        (tmp_path / ".venv").mkdir()
+        (tmp_path / ".venv" / "pyvenv.cfg").write_text(
+            "home = /opt/python/bin\nversion_info = 3.14\n"
+        )
         case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
         fake, _ = _fake_claude(monkeypatch, io.StringIO(STREAM.read_text()))
 
         micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
 
         settings = json.loads(fake.cmd[fake.cmd.index("--settings") + 1])
+        plugin = fake.cmd[fake.cmd.index("--plugin-dir") + 1]
+        project = pathlib.Path(typing.cast("str", fake.kwargs["cwd"]))
         assert settings["sandbox"] == {
             "enabled": True,
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": []},
+            "filesystem": {
+                "denyRead": [str(pathlib.Path.home())],
+                "allowRead": [
+                    str(tmp_path / ".venv"),
+                    str(tmp_path / "src"),
+                    "/opt/python",
+                ],
+                "denyWrite": [
+                    plugin,
+                    str(project / ".claude" / "settings.json"),
+                    str(project / ".claude" / "settings.local.json"),
+                ],
+            },
         }
+
+    def test_sandbox_without_a_venv_reads_no_python(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        settings = micro.sandbox_settings(tmp_path)
+
+        sandbox = typing.cast("dict[str, dict[str, list[str]]]", settings["sandbox"])
+        assert sandbox["filesystem"]["allowRead"] == [
+            str(tmp_path / ".venv"),
+            str(tmp_path / "src"),
+        ]
 
     @pytest.mark.parametrize(
         ("tools", "allowed"),
@@ -1261,10 +1359,9 @@ class TestMockedSample:
             ["Bash", "Skill", "Read", *tools]
         )
         start = fake.cmd.index("--allowedTools") + 1
-        assert fake.cmd[start : start + len(allowed) + 1] == [
-            *allowed,
-            "--settings",
-        ]
+        rest = fake.cmd[start:]
+        assert rest[: len(allowed)] == allowed
+        assert rest[len(allowed)].startswith("--")
 
     @pytest.mark.parametrize(
         "error",
@@ -1850,3 +1947,12 @@ def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
     found = micro.find_matches(_evidence(check, text), {}, {expect: check})
 
     assert (found == []) is present
+
+
+def test_subagent_case_dispatches_with_its_own_budget() -> None:
+    loaded = micro.load_case(
+        ROOT / "evals" / "micro" / "owned-subagent-claims.yaml", ROOT
+    )
+
+    assert loaded.tools == ["Agent"]
+    assert loaded.sample_max_usd == 0.45
