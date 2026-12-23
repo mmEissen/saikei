@@ -858,6 +858,20 @@ def render(result: Transcript) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+SANDBOX: dict[str, dict[str, object]] = {
+    "sandbox": {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "allowUnsandboxedCommands": False,
+        "autoAllowBashIfSandboxed": False,
+        "network": {"allowedDomains": []},
+    }
+}
+"""Settings of a mocked sample: Bash runs in Claude Code's sandbox, so a command the
+allow rules let through (``bonsai list; touch ~/x``) writes only in the project and
+reaches no network."""
+
+
 def mocked_command(
     plugin: pathlib.Path,
     model: str | None,
@@ -872,6 +886,7 @@ def mocked_command(
         "--setting-sources", "project", "--strict-mcp-config",
         "--plugin-dir", str(plugin), "--tools", ",".join(["Bash", "Skill", "Read", *tools]),
         "--allowedTools", "Bash(bonsai *)", "Skill", "Read", *tools,
+        "--settings", json.dumps(SANDBOX),
         "--exclude-dynamic-system-prompt-sections",
         "--output-format", "stream-json", "--verbose", "--no-session-persistence",
         "--max-budget-usd", f"{budget_usd}",

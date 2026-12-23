@@ -179,7 +179,10 @@ patched for the arm; the scaffold, its draft accepted (`answer_proposals.py --se
 runs in the project with only that plugin (`--setting-sources project`,
 `--strict-mcp-config`, tools `Bash`, `Skill`, `Read` and the case's `tools`; only
 `bonsai` commands and the case's `tools` allowed), none of your plugins or CLAUDE.md.
-With `Agent`, subagents are real: they run in the background, their steps land in the
+Bash runs in Claude Code's sandbox (`--settings`, `micro.SANDBOX`): `Bash(bonsai *)`
+also lets through a compound command such as `bonsai list; touch ~/x`, and the sandbox
+keeps its writes in the project and gives it no network. Without a working sandbox the
+sample does not start (`failIfUnavailable`). With `Agent`, subagents are real: they run in the background, their steps land in the
 same stream, and the `result` event comes once they and the main thread's last turn
 are done. The plugin's hooks run for them, so a subagent's `bonsai` commands go out with
 `--agent`; the trace shows the command as the subagent wrote it, under a `**Subagent

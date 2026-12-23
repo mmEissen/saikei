@@ -1211,6 +1211,27 @@ class TestMockedSample:
         assert "--exclude-dynamic-system-prompt-sections" in fake.cmd
         assert "CLAUDE_CODE_SESSION_ID" not in env
 
+    def test_bash_runs_in_the_sandbox(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        no_project: list[tuple[str, str, str, float]],
+    ) -> None:
+        _plugin(tmp_path)
+        case = micro.load_case(_mocked_case(tmp_path, answer="none"), tmp_path)
+        fake, _ = _fake_claude(monkeypatch, io.StringIO(STREAM.read_text()))
+
+        micro.mocked_sample(case, "", None, 0.25, 5, tmp_path)
+
+        settings = json.loads(fake.cmd[fake.cmd.index("--settings") + 1])
+        assert settings["sandbox"] == {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": False,
+            "network": {"allowedDomains": []},
+        }
+
     @pytest.mark.parametrize(
         ("tools", "allowed"),
         [
@@ -1242,7 +1263,7 @@ class TestMockedSample:
         start = fake.cmd.index("--allowedTools") + 1
         assert fake.cmd[start : start + len(allowed) + 1] == [
             *allowed,
-            "--exclude-dynamic-system-prompt-sections",
+            "--settings",
         ]
 
     @pytest.mark.parametrize(
