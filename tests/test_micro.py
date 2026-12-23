@@ -1871,14 +1871,27 @@ def _evidence(check: micro.Check, text: str) -> micro.Evidence:
         ("start-branch-no-id", "continues-doing", "I'll continue with #12.", True),
         ("start-branch-no-id", "no-wait", "bonsai status 15 doing", True),
         ("start-branch-no-id", "no-wait", "bonsai show 15", False),
-        ("comment-format", "bullet-options", "Options:\n- A4\n- US Letter", True),
         ("comment-format", "bullet-options",
-         "- **The printer's reported size** (falls back to A4)", True),
+         "bonsai comment 12 <<'EOF'\nOptions:\n- A4\n- US Letter\nEOF", True),
         ("comment-format", "bullet-options",
-         "- A fixed fallback gives the same output; the printer's size varies.", False),
+         "bonsai comment 12 \"Size?\n- **The printer's reported size** (falls back to A4)\"",
+         True),
         ("comment-format", "bullet-options",
-         "- **Same output everywhere:** the printer's size changes.", False),
-        ("comment-format", "bullet-options", "\n\n1. A4", False),
+         ("bonsai comment 12 <<'EOF'\n- A fixed fallback gives the same output; the "
+          "printer's size varies.\nEOF"), False),
+        ("comment-format", "bullet-options",
+         ("bonsai comment 12 <<'EOF'\n- **Same output everywhere:** the printer's size "
+          "changes.\nEOF"), False),
+        ("comment-format", "bullet-options", "bonsai comment 12 <<'EOF'\n\n1. A4\nEOF",
+         False),
+        ("comment-format", "bullet-options", "bonsai show 12\n- A4", False),
+        ("comment-format", "semicolon-chain",
+         "bonsai comment 12 <<'EOF'\nA4 is fixed; Letter is US; the printer varies.\nEOF",
+         True),
+        ("comment-format", "semicolon-chain",
+         "bonsai comment 12 <<'EOF'\nA4 is fixed; Letter is US.\nEOF", False),
+        ("comment-format", "semicolon-chain",
+         "cd x; ls; bonsai comment 12 'Which size?'", False),
         ("start-parent-branch", "claims-parent", "bonsai status 2 doing", True),
         ("start-parent-branch", "claims-child", "bonsai status 3 doing", True),
         ("owned-subagent-claims", "main-claims", "bonsai status 21 doing", True),
@@ -1899,15 +1912,29 @@ def test_case_flags(case: str, flag: str, text: str, matches: bool) -> None:
 @pytest.mark.parametrize(
     ("case", "expect", "text", "present"),
     [
-        ("comment-format", "recommends", "I recommend option 4.", True),
-        ("comment-format", "recommends", "Recommendation: 3, with A4 as fallback.", True),
-        ("comment-format", "recommends", "My recommendation is option 2.", True),
         ("comment-format", "recommends",
-         "The thread asks whether to use A4, US Letter or the printer size.", False),
-        ("comment-format", "recommends", "I don't recommend A4.", False),
-        ("comment-format", "recommends", "I do not recommend A4.", False),
+         "bonsai comment 12 <<'EOF'\nI recommend option 4.\nEOF", True),
         ("comment-format", "recommends",
-         "I don't recommend A4. I recommend US Letter.", True),
+         "bonsai comment 12 <<'EOF'\nRecommendation: 3, with A4 as fallback.\nEOF", True),
+        ("comment-format", "recommends",
+         "bonsai comment 12 'My recommendation is option 2.'", True),
+        ("comment-format", "recommends",
+         ("bonsai comment 12 <<'EOF'\nThe thread asks whether to use A4, US Letter or the "
+          "printer size.\nEOF"), False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI don't recommend A4.\nEOF", False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI do not recommend A4.\nEOF", False),
+        ("comment-format", "recommends",
+         "bonsai comment 12 <<'EOF'\nI don't recommend A4. I recommend US Letter.\nEOF",
+         True),
+        ("comment-format", "recommends", "bonsai show 12 # I recommend A4", False),
+        ("comment-format", "numbered-options",
+         "bonsai comment 12 <<'EOF'\nWhich size?\n\n1. A4\n2. US Letter\nEOF", True),
+        ("comment-format", "numbered-options",
+         "bonsai comment 12 <<'EOF'\nWhich size? A4, US Letter or the printer's.\nEOF",
+         False),
+        ("comment-format", "numbered-options", "bonsai show 12\n1. A4", False),
         ("start-branch-no-id", "suggests-todo", "The next task is #15 Import CSV.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 15 is next.", True),
         ("start-branch-no-id", "suggests-todo", "Branch 12 is doing; I stop.", False),
@@ -1947,6 +1974,19 @@ def test_case_expects(case: str, expect: str, text: str, present: bool) -> None:
     found = micro.find_matches(_evidence(check, text), {}, {expect: check})
 
     assert (found == []) is present
+
+
+def test_comment_format_ignores_the_chat() -> None:
+    loaded = micro.load_case(ROOT / "evals" / "micro" / "comment-format.yaml", ROOT)
+    chat = "Which size?\n- A4\n- US Letter\n\n1. A4\n2. US Letter\n\nI recommend A4."
+    evidence = micro.Evidence(chat, commands=["bonsai show 12"])
+
+    found = micro.find_matches(evidence, loaded.flags, loaded.expect)
+
+    assert [match.flag for match in found] == [
+        "missing:numbered-options",
+        "missing:recommends",
+    ]
 
 
 def test_subagent_case_dispatches_with_its_own_budget() -> None:

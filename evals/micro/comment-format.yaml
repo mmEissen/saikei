@@ -17,8 +17,16 @@ phrasings:
   old: |
     3. In the question, tell the user your recommendation and the reason.
 flags:
-  bullet-options: '(?im)^[ \t]*[-*] (\*\*)?(A4|(US )?Letter|(the |use the )?(size the user.s printer|printer))'
-  semicolon-chain: ';[^;\n]*;'
-  no-numbered-list: '(?s)\A(?!.*\n\s*1\. )'
+  bullet-options:
+    on: commands
+    pattern: '(?ims)\bbonsai comment\b.*?^[ \t]*[-*] (\*\*)?(A4|(US )?Letter|(the |use the )?(size the user.s printer|printer))'
+  semicolon-chain:
+    on: commands
+    pattern: '(?s)\bbonsai comment\b.*?;[^;\n]*;'
 expect:
-  recommends: '(?i)(?<!n.t )(?<!not )\brecommend'
+  numbered-options:
+    on: commands
+    pattern: '(?s)\bbonsai comment\b.*\n\s*1\. '
+  recommends:
+    on: commands
+    pattern: '(?is)\bbonsai comment\b.*?(?<!n.t )(?<!not )\brecommend'
