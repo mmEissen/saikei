@@ -268,7 +268,9 @@ Reading the report:
   events), `<arm>-<n>.tree.txt` (what `tree` checks match), `run.json` (per sample its
   cost, the model, and input, cache read, cache write and output tokens).
 
-What a sample costs (mean, #230): Opus 5.5 $0.065, Haiku 5.5 about $0.002.
+What a sample costs (mean): Opus 5.5 $0.065 (#230, measured before the sandbox), Haiku
+5.5 about $0.004 under the sandbox (#214: 62 samples of all cases, median $0.003;
+`owned-subagent-claims` about $0.015).
 
 To keep it there, samples cache for 5 minutes (not 1 hour: a 1-hour cache write costs
 2× input, a 5-minute one 1.25×), per-machine prompt sections move out of the system
